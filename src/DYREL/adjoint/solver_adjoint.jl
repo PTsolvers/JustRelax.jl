@@ -98,9 +98,11 @@ function solve_VariationalDYREL_adjoint!(
 
     ## 2. Adjoint residual
 
+    ρg_tangent = buoyancy_pressure_tangent(ρg, phase_ratios, rheology, args, ni; air_phase)
     sweep!() = variational_adjoint_residual!(
         stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, _di, ni, dt,
-        λ_relaxation, free_surface, air_phase, maskP, constitutive_scratch, viscosity_cutoff,
+        λ_relaxation, free_surface, air_phase, maskP, constitutive_scratch, viscosity_cutoff;
+        ρg_tangent,
     )
     # Adjoint residuals r_V (in `stokes_ad.V`) and r_P (in `stokes_ad.P`) at (λV_at, λP_at).
     # `seed` adds the objective as −∂J/∂y; `schur` adds the penalty term A_pvᵀ γ r_P to r_V, the
@@ -247,11 +249,12 @@ norm_rows(A, periodic) =
 function variational_adjoint_residual!(
         stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, _di, ni, dt,
         λ_relaxation, free_surface, air_phase, maskP, constitutive_scratch,
-        viscosity_cutoff,
+        viscosity_cutoff;
+        ρg_tangent = buoyancy_pressure_tangent(ρg, phase_ratios, rheology, args, ni; air_phase),
     )
     enzyme_compute_PH_residual_V!(
         stokes, stokes_ad, ρg, ϕ, _di, ni, rheology, phase_ratios, args;
-        free_surface_dt = dt * free_surface, air_phase,
+        free_surface_dt = dt * free_surface, air_phase, ρg_tangent,
     )
     enzyme_compute_stress_DRYEL!(
         stokes, stokes_ad, rheology, phase_ratios, ϕ, λ_relaxation, dt, args,

@@ -121,10 +121,11 @@ the pressure-dependent density into `adjoint.P`. `air_phase` must match the forw
 function enzyme_compute_PH_residual_V!(
         stokes, adjoint, ρg, ϕ::JustRelax.RockRatio, _di, ni, rheology, phases, args;
         free_surface_dt = 0, air_phase::Integer = 0,
+        ρg_tangent = buoyancy_pressure_tangent(ρg, phases, rheology, args, ni; air_phase),
     )
     zero_buoyancy_adjoint!(adjoint)
     enzyme_compute_PH_residual_V!(stokes, adjoint, ρg, ϕ, _di, ni; free_surface_dt)
-    enzyme_compute_ρg!(ρg, adjoint, phases, rheology, args, ni; air_phase)
+    apply_buoyancy_tangent!(adjoint, ρg_tangent)
     return nothing
 end
 
@@ -435,6 +436,38 @@ function enzyme_compute_ρg!(
             ni => nothing,
         ),
     )
+    return nothing
+end
+
+# ρg reads only the pressure of its own cell, so ∂ρg/∂P is diagonal, one value per cell and
+# component, and fixed during an adjoint solve. Computed once by forward mode, a sweep applies
+# it as P̄ += ∂ρg/∂P · ρ̄g instead of reversing the buoyancy kernel. `nothing` when ρg does not
+# depend on P, as in `enzyme_compute_ρg!`.
+function buoyancy_pressure_tangent(ρg, phases, rheology, args, ni; air_phase::Integer = 0)
+    isconstant(rheology) isa ConstantDensityTrait && return nothing
+    args_without_P, P = split_pressure_arg(args)
+    isnothing(P) && return nothing
+    tangent = map(A -> fill!(similar(A), 0), ρg)
+    enzyme_forward_pointwise!(
+        compute_ρg_kernel_point!,
+        ni,
+        (
+            # a copy, so the forward ρg is not overwritten
+            map(copy, ρg) => tangent,
+            phases.center => nothing,
+            rheology => nothing,
+            args_without_P => nothing,
+            P => fill!(similar(P), 1),
+            air_phase => nothing,
+            ni => nothing,
+        ),
+    )
+    return tangent
+end
+
+apply_buoyancy_tangent!(adjoint, ::Nothing) = nothing
+function apply_buoyancy_tangent!(adjoint, tangent)
+    @. adjoint.P += tangent[1] * adjoint.dρgx + tangent[2] * adjoint.ρ
     return nothing
 end
 

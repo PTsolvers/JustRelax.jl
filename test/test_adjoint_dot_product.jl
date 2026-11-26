@@ -232,6 +232,12 @@ end
         outputs = (ρg[1] => adjoint.dρgx, ρg[2] => adjoint.ρ)
         Jv_w, v_JTw = dot_product_test(forward!, reverse!, inputs, outputs, (stokes, ρg), (adjoint,))
         @test Jv_w ≈ v_JTw rtol = 1.0e-7
+        # the adjoint sweep applies ∂ρg/∂P computed once per solve
+        tangent = JR2K.buoyancy_pressure_tangent(ρg, phase_ratios, rheology, args, ni)
+        @test !isnothing(tangent)
+        reverse_tangent!() = JR2K.apply_buoyancy_tangent!(adjoint, tangent)
+        Jv_w, v_JTw = dot_product_test(forward!, reverse_tangent!, inputs, outputs, (stokes, ρg), (adjoint,))
+        @test Jv_w ≈ v_JTw rtol = 1.0e-7
     end
 
     # The implicit viscosity pullback, from local derivatives computed once per solve, against

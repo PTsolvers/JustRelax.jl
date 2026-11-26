@@ -97,7 +97,7 @@ function AdjointDR(stokes_ad, dyrel, maskV, maskRi, periodic, constitutive_scrat
         nothing
     else
         F = constitutive_scratch.feedback
-        @. max(one(eltype(F)), abs(inv(1 - F)))
+        max.(one(eltype(F)), abs.(inv.(1 .- F)))
     end
     dr = AdjointDR(
         (stokes_ad.λV.Vx, stokes_ad.λV.Vy), (stokes_ad.V.Vx, stokes_ad.V.Vy), dyrel, masks,

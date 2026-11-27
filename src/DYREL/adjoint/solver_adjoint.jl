@@ -47,14 +47,16 @@ function solve_VariationalDYREL_adjoint!(
         penalty_factor = nothing,
         inner_solver = :bicgstab,
         deflation = 0,
-        outer_solver = :ph,
-        precond_sweeps = 20,
+        outer_solver = :fgmres,
+        precond_sweeps = 300,
         kwargs...,
     ) where {N}
     outer_solver in (:ph, :fgmres) || throw(ArgumentError("outer_solver must be :ph or :fgmres"))
     outer_solver === :fgmres && !iszero(deflation) &&
         throw(ArgumentError("deflation requires outer_solver = :ph"))
-    factor = adjoint_penalty_factor(penalty_scaling, penalty_factor)
+    # FGMRES preconditions the pressure step by the Schur scaling, so it wants a small penalty;
+    # the PH loop steps pressure by γ itself and needs a large one
+    factor = adjoint_penalty_factor(penalty_scaling, penalty_factor, outer_solver === :fgmres ? 20.0 : 320.0)
     dim = Val(N)
     # Differentiate the unrelaxed plastic multiplier: at convergence λ equals its trial value,
     # and holding the relaxed history constant would scale the plastic tangent by the relaxation.

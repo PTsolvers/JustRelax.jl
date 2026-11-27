@@ -167,7 +167,7 @@ stiff body that a weak layer separates from its surroundings. Such modes dominat
 inexact velocity solve leaves behind, so the solver can recycle its own work to remove them:
 
 ```julia
-adjoint_kwargs = (; deflation = 16)
+adjoint_kwargs = (; outer_solver = :ph, deflation = 16)  # deflation needs the PH loop
 ```
 
 keeps the solution increments of the last 16 pressure passes and deflates them from the
@@ -180,13 +180,14 @@ default is `deflation = 0`.
 The adjoint uses its own numerical penalty, set through `adjoint_kwargs`:
 
 ```julia
-adjoint_kwargs = (; penalty_scaling = :local, penalty_factor = 320.0)  # the default
-adjoint_kwargs = (; penalty_scaling = :global)                         # the forward penalty
+adjoint_kwargs = (; penalty_scaling = :local)   # the default: penalty_factor = 20.0 with FGMRES
+adjoint_kwargs = (; penalty_scaling = :global)  # the forward penalty
 # Include this keyword in solve_VariationalDYREL!(...; adjoint = true, ...).
 ```
 
 With the default `:local`, the numerical scale is `penalty_factor * η` at each cell, where
-`η` is the converged forward viscosity. The factor defaults to `320.0`. It must be finite
+`η` is the converged forward viscosity. The factor defaults to `20.0` with the default
+`outer_solver = :fgmres` and to `320.0` with `outer_solver = :ph`. It must be finite
 and positive and can only be specified with `:local`. `penalty_scaling = :global` inherits
 the converged forward penalty unchanged.
 
@@ -197,7 +198,10 @@ The adjoint rebuilds its diagonal preconditioner, eigenvalue bounds and pseudo-t
 including free-surface stabilization and the nonlinear constitutive tangent correction.
 The physical viscosity, bulk viscosity and forward DYREL state are unchanged.
 
-A small factor (about 20) is fastest in connected weak zones with large viscosity contrasts,
-while a pressure objective inside an enclosed weak region favors a large factor or the global
-penalty; the default is a compromise that converged in every tested case. The penalty stays fixed during each adjoint solve; adaptive updates between
-pressure passes remain a separate diagnostic experiment.
+With the Powell–Hestenes loop the penalty also sets the pressure step, so a small factor
+(about 20) is fastest in connected weak zones with large viscosity contrasts, while a pressure
+objective inside an enclosed weak region favors a large factor or the global penalty. FGMRES
+scales the pressure step by the cellwise Schur complement instead, and the default factor
+converged in every tested case (Andes subduction, Dora Maira collision, plastic shear); a
+factor of 1 was cheaper on Andes but stalled with plasticity.
+The penalty stays fixed during each adjoint solve.

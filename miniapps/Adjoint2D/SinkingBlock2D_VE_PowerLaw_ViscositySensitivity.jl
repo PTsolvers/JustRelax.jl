@@ -251,7 +251,6 @@ function sinking_block2D_VE_powerlaw_viscosity_sensitivity(
                 rel_drop = 0.1,
                 inner_solver = :bicgstab, # or :dr
                 # inner_solver = :dr, # or :dr
-                penalty_factor = 20.0,
                 deflation = 0,            # BiCGStab only: number of recycled vectors
             ),
         )

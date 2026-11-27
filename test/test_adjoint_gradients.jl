@@ -275,25 +275,25 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         )
         # recycled deflation changes the iteration, not the result
         deflated = @suppress sinking_block(
-            igg; observation, adjoint = true, adjoint_kwargs = (; deflation = 4),
+            igg; observation, adjoint = true, adjoint_kwargs = (; outer_solver = :ph, deflation = 4),
         )
         @test deflated.gradient ≈ baseline.gradient rtol = 1.0e-6
         @test_throws ArgumentError @suppress sinking_block(
             igg; observation, adjoint = true,
-            adjoint_kwargs = (; deflation = 4, inner_solver = :dr),
+            adjoint_kwargs = (; outer_solver = :ph, deflation = 4, inner_solver = :dr),
         )
     end
 
-    # FGMRES on the full adjoint system reaches the same gradient as the Powell–Hestenes loop,
-    # also with the nonlinear viscosity seed
+    # The default FGMRES on the full adjoint system reaches the same gradient as the
+    # Powell–Hestenes loop, also with the nonlinear viscosity seed
     @testset "outer solvers, $field" for field in (:Vy, :P)
         observation = (; field, center = (0.5, 0.75), half_width = (0.1, 0.1))
-        fgmres = (; outer_solver = :fgmres, penalty_scaling = :local, penalty_factor = 20.0)
+        fgmres = (; outer_solver = :fgmres)
         for activation_volume in (nothing, 8.3145)
-            baseline = @suppress sinking_block(igg; observation, adjoint = true, activation_volume)
-            krylov = @suppress sinking_block(
-                igg; observation, adjoint = true, activation_volume, adjoint_kwargs = fgmres,
+            baseline = @suppress sinking_block(
+                igg; observation, adjoint = true, activation_volume, adjoint_kwargs = (; outer_solver = :ph),
             )
+            krylov = @suppress sinking_block(igg; observation, adjoint = true, activation_volume)
             @test krylov.J == baseline.J
             @test krylov.gradient ≈ baseline.gradient rtol = 1.0e-6
         end

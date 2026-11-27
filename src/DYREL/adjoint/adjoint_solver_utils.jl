@@ -35,14 +35,14 @@ end
 
 # The local numerical penalty leaves the physical bulk viscosity and the constitutive tangent
 # unchanged. `:global` inherits the forward operator exactly.
-function adjoint_penalty_factor(scaling, factor)
+function adjoint_penalty_factor(scaling, factor, default = 320.0)
     scaling in (:global, :local) ||
         throw(ArgumentError("penalty_scaling must be :global or :local"))
     if scaling === :global
         isnothing(factor) || throw(ArgumentError("penalty_factor requires penalty_scaling = :local"))
         return nothing
     end
-    factor = something(factor, 320.0)
+    factor = something(factor, default)
     factor isa Real && isfinite(factor) && factor > 0 ||
         throw(ArgumentError("penalty_factor must be finite and positive"))
     return factor

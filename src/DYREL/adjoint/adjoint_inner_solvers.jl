@@ -516,3 +516,104 @@ function adjoint_bicgstab!(
     end
     return err, iter
 end
+
+#### Flexible GMRES on the full adjoint system
+
+# Krylov acceleration of the Powell–Hestenes passes: restarted FGMRES on the full system
+# A (λV, λP) = b, right-preconditioned by one pass (an inner solve of `sweeps` sweeps, then the
+# λP update) applied to the Krylov vector. The λP update scales r_P by harm(η, ηb) + γ, the
+# cellwise inverse Schur complement of the penalized system, so that γ only has to condition the inner
+# solve and the pressure step is right for any penalty. The inner product
+# is weighted by `error_weights()` (momentum components, pressure) at the start of each cycle,
+# so that the norm GMRES minimizes follows the convergence measure. Returns
+# `(err, iter, converged)` with the seeded residual of the final λ in place.
+function adjoint_fgmres!(
+        outer_error!, error_weights, residual!, rhs, inner, problem, P, λP, dyrel, maskP, η,
+        pressure_relaxation, ϵ, sweeps, total_iterMax; restart = 30,
+    )
+    (; λVi, R, D) = problem
+    # with a physical bulk viscosity ηb the Schur complement is softened to harm(η, ηb)
+    schur = ifelse.(maskP, inv.(inv.(η) .+ inv.(dyrel.ηb)) .+ dyrel.γ_eff, 0.0)
+    newvec() = (map(zero, D)..., zero(λP))
+    masks = (map(D -> D .> 0, D)..., maskP)
+    weights = newvec()
+    wdot(a, b) = sum(map((a, b, w) -> sum_mpi((x, y, w) -> x * y * w, a, b, w), a, b, weights))
+    axpy!(y, α, x) = foreach((y, x) -> y .+= α .* x, y, x)
+    # A z, from the unseeded residual R = −A z of the point z (zero ghost rows)
+    direction = map(A -> zero(parent(A)), λVi)
+    direction_i = map((A, D) -> @view(A[2:(size(D, 1) + 1), 2:(size(D, 2) + 1)]), direction, D)
+    function apply!(out, z)
+        foreach(copyto!, direction_i, z[1:2])
+        residual!(direction, z[3]; seed = false, schur = false)
+        foreach((o, r) -> o .= .-r, out, (R..., P))
+        return nothing
+    end
+    # z ≈ A⁻¹ v: one pass from λ = 0 on the right-hand side v, in the storage of λ
+    pproblem = merge(problem, (; iterMax = sweeps, total_iterMax = typemax(Int), verbose = false))
+    function precondition!(z, v)
+        rhs[] = v
+        foreach(A -> fill!(A, 0), (λVi..., λP))
+        after_pressure_update!(inner)
+        _, used = inner_solve!(inner, pproblem, Inf, 0.0, 0)
+        @. λP += pressure_relaxation * schur * P
+        foreach(copyto!, z, (λVi..., λP))
+        rhs[] = nothing
+        return used + 2
+    end
+
+    x = newvec()
+    V = [newvec() for _ in 1:(restart + 1)]
+    Z = [newvec() for _ in 1:restart]
+    H = zeros(restart + 1, restart)
+    cs, sn, g = zeros(restart), zeros(restart), zeros(restart + 1)
+    # start from one pass, so that λV has a scale for the continuity weight
+    foreach(A -> fill!(A, 0), (λVi..., λP))
+    outer_error!(1, 0)
+    foreach(copyto!, V[1], (R..., P))
+    iter = 1 + precondition!(x, V[1])
+    cycle = 1
+    err, converged = Inf, false
+    while true
+        cycle += 1
+        # true residual b − A x of the iterate, which is then also λ
+        foreach(copyto!, (λVi..., λP), x)
+        err, _ = outer_error!(cycle, iter)
+        iter += 1
+        err < ϵ && (converged = true; break)
+        iter ≥ total_iterMax && break
+        foreach((W, m, w) -> W .= ifelse.(m, isfinite(w) ? w : 0.0, 0.0), weights, masks, error_weights())
+        foreach(copyto!, V[1], (R..., P))
+        β = sqrt(wdot(V[1], V[1]))
+        iszero(β) && (converged = true; break)
+        foreach(A -> A ./= β, V[1])
+        fill!(g, 0)
+        g[1] = β
+        k = 0
+        for j in 1:restart
+            k = j
+            iter += precondition!(Z[j], V[j])
+            apply!(V[j + 1], Z[j])
+            iter += 1
+            for i in 1:j
+                H[i, j] = wdot(V[j + 1], V[i])
+                axpy!(V[j + 1], -H[i, j], V[i])
+            end
+            H[j + 1, j] = sqrt(wdot(V[j + 1], V[j + 1]))
+            H[j + 1, j] > 0 && foreach(A -> A ./= H[j + 1, j], V[j + 1])
+            for i in 1:(j - 1)
+                H[i, j], H[i + 1, j] = cs[i] * H[i, j] + sn[i] * H[i + 1, j], -sn[i] * H[i, j] + cs[i] * H[i + 1, j]
+            end
+            r = hypot(H[j, j], H[j + 1, j])
+            cs[j], sn[j] = H[j, j] / r, H[j + 1, j] / r
+            H[j, j], H[j + 1, j] = r, 0.0
+            g[j], g[j + 1] = cs[j] * g[j], -sn[j] * g[j]
+            # the weighted norm is a mean, err a maximum: stop below ϵ and let the true check decide
+            (abs(g[j + 1]) < 0.5 * ϵ || iter ≥ total_iterMax) && break
+        end
+        y = UpperTriangular(H[1:k, 1:k]) \ g[1:k]
+        for j in 1:k
+            axpy!(x, y[j], Z[j])
+        end
+    end
+    return err, iter, converged
+end

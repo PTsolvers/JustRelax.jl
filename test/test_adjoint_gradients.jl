@@ -284,6 +284,27 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         )
     end
 
+    # FGMRES on the full adjoint system reaches the same gradient as the Powell–Hestenes loop,
+    # also with the nonlinear viscosity seed
+    @testset "outer solvers, $field" for field in (:Vy, :P)
+        observation = (; field, center = (0.5, 0.75), half_width = (0.1, 0.1))
+        fgmres = (; outer_solver = :fgmres, penalty_scaling = :local, penalty_factor = 20.0)
+        for activation_volume in (nothing, 8.3145)
+            baseline = @suppress sinking_block(igg; observation, adjoint = true, activation_volume)
+            krylov = @suppress sinking_block(
+                igg; observation, adjoint = true, activation_volume, adjoint_kwargs = fgmres,
+            )
+            @test krylov.J == baseline.J
+            @test krylov.gradient ≈ baseline.gradient rtol = 1.0e-6
+        end
+        @test_throws ArgumentError @suppress sinking_block(
+            igg; observation, adjoint = true, adjoint_kwargs = (; outer_solver = :unknown),
+        )
+        @test_throws ArgumentError @suppress sinking_block(
+            igg; observation, adjoint = true, adjoint_kwargs = (; fgmres..., deflation = 4),
+        )
+    end
+
     # τII in the block depends on its viscosity directly, which the adjoint adds as an
     # explicit term
     @testset "stress invariant objective" begin

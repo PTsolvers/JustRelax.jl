@@ -47,8 +47,13 @@ function solve_VariationalDYREL_adjoint!(
         penalty_factor = nothing,
         inner_solver = :bicgstab,
         deflation = 0,
+        outer_solver = :ph,
+        precond_sweeps = 20,
         kwargs...,
     ) where {N}
+    outer_solver in (:ph, :fgmres) || throw(ArgumentError("outer_solver must be :ph or :fgmres"))
+    outer_solver === :fgmres && !iszero(deflation) &&
+        throw(ArgumentError("deflation requires outer_solver = :ph"))
     factor = adjoint_penalty_factor(penalty_scaling, penalty_factor)
     dim = Val(N)
     # Differentiate the unrelaxed plastic multiplier: at convergence λ equals its trial value,
@@ -105,12 +110,17 @@ function solve_VariationalDYREL_adjoint!(
         ρg_tangent,
     )
     # Adjoint residuals r_V (in `stokes_ad.V`) and r_P (in `stokes_ad.P`) at (λV_at, λP_at).
-    # `seed` adds the objective as −∂J/∂y; `schur` adds the penalty term A_pvᵀ γ r_P to r_V, the
-    # residual the inner solvers iterate on.
+    # `seed` adds the objective as −∂J/∂y, or the right-hand side `rhs[]` (momentum rows, λP)
+    # when one is set; `schur` adds the penalty term A_pvᵀ γ r_P to r_V, the residual the inner
+    # solvers iterate on.
+    rhs = Ref{Any}(nothing)
     function residual!(λV_at = λV, λP_at = stokes_ad.λP; seed = true, schur = true)
         reset_adjoint_residuals!(stokes_ad, ni, λV_at, λP_at)
-        seed && seed_observation!(observation)
+        seed && isnothing(rhs[]) && seed_observation!(observation)
         sweep!()
+        if seed && !isnothing(rhs[])
+            foreach((r, b) -> r .+= b, (rV..., stokes_ad.P), rhs[])
+        end
         schur && @parallel (@idx ni) adjoint_schur_correction!(
             stokes_ad.V.Vx, stokes_ad.V.Vy, stokes_ad.P, dyrel.γ_eff, dyrel.Dx, dyrel.Dy,
             ϕ, _di.center,
@@ -177,18 +187,13 @@ function solve_VariationalDYREL_adjoint!(
 
     ## 5. Powell–Hestenes iteration
 
-    ϵ = something(ϵ, dyrel.ϵ)
-    err = 2 * ϵ
-    errV_min = Inf
-    iter = 0
-    converged = false
-    for itPH in 1:Int(iterMax_PH)
+    # The full convergence measure at the current λ; leaves the seeded residual of λ in place.
+    function outer_error!(itPH, iter)
         residual!(; schur = false)
         norms = momentum_norms()
         errV = momentum_error(norms)
         errP = continuity_error()
         err = max(errV, errP)
-
         if verbose_PH && igg.me == 0
             errV_msg = join(
                 ntuple(d -> @sprintf("R%d=%1.3e %1.3e", d, norms[d], norms[d] / momentum_reference[]), dim),
@@ -198,6 +203,27 @@ function solve_VariationalDYREL_adjoint!(
         end
         isnan(err) && error("NaN detected in outer loop")
         err > 1.0e10 && error("Kaboom! Error > 1e10 in outer loop")
+        return err, errV
+    end
+
+    ϵ = something(ϵ, dyrel.ϵ)
+    err = 2 * ϵ
+    errV_min = Inf
+    iter = 0
+    converged = false
+    if outer_solver === :fgmres
+        # weights that turn the squared residual into the squared convergence measure
+        error_weights = () -> (
+            map(n -> inv(n * momentum_reference[]^2), nV)...,
+            (lx / maximum(map(masked_value_scale, maskV, λVi)))^2 / nP,
+        )
+        err, iter, converged = adjoint_fgmres!(
+            outer_error!, error_weights, residual!, rhs, inner, inner_problem, stokes_ad.P, stokes_ad.λP, dyrel,
+            maskP, stokes.viscosity.η_vep, pressure_relaxation, ϵ, precond_sweeps, total_iterMax,
+        )
+    end
+    for itPH in 1:(outer_solver === :ph ? Int(iterMax_PH) : 0)
+        err, errV = outer_error!(itPH, iter)
         # A pressure-only objective has no initial momentum residual: its first outer pass
         # transfers the pressure seed into λP. Do not accept that pre-update state as converged.
         pending_pressure_seed = isone(itPH) && observation.field === :P

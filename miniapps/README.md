@@ -113,3 +113,8 @@ solver" docs page).
 - `subduction/` — subduction with DYREL (`Subduction2D_DYREL.jl`; setup/rheology alongside).
 - `thermal_stress/Thermal_Stress_Magma_Chamber_nondim.jl` — magma chamber thermal stress with DYREL.
 - `volcano/Caldera2D.jl` — caldera collapse with DYREL (setup/rheology alongside).
+- `volcano/Caldera2D_Aellig2026.jl` — 2D caldera collapse above a magma chamber that is
+  recharged until it reaches a critical overpressure and then erupts, with variational DYREL
+  and a marker-chain free surface. The models are described in Aellig, de Montserrat & Kaus
+  (2026), JGR Solid Earth, https://doi.org/10.1029/2026JB034434. Setup in
+  `Caldera_setup_Aellig2026.jl`, rheology in `Caldera_rheology_Aellig2026.jl`.

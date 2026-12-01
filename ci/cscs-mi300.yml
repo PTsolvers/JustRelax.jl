@@ -10,6 +10,8 @@ include:
     SLURM_GPUS_PER_TASK: 1
     SLURM_TIMELIMIT: "00:30:00"
     JULIA_DEPOT_PATH: "${CI_PROJECT_DIR}/.julia" # overrides default ~/.julia
+    # AMDGPU.jl >= 2.12 uses its own ROCm, which fails next to the ROCm of the uenv: use the latter (local preference of ROCm_Runtime)
+    JULIA_LOAD_PATH: ":${CI_PROJECT_DIR}/ci/beverin_rocm_prefs"
   script:
     - echo "Preparing the AMDGPU test environment"
     - export JULIA_JUSTRELAX_BACKEND=AMDGPU

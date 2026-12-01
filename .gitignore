@@ -3,6 +3,8 @@ Manifest.toml
 Manifest-v*.toml
 docs/Manifest-v*.toml
 LocalPreferences.toml
+# except the ROCm preferences of the beverin CI jobs
+!ci/beverin_rocm_prefs/LocalPreferences.toml
 
 # Coverage
 *.jl.cov

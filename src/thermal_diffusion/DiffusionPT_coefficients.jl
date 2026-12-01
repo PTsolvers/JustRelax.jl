@@ -214,3 +214,25 @@ function update_thermal_coeffs!(
     )
     return nothing
 end
+
+# Enthalpy formulation: stores ΔE and the capacity c at the current iterate for the update
+# kernel, and builds the pseudo-time step from the same c. c never decreases within a solve.
+@parallel_indices (I...) function compute_pt_thermal_arrays!(
+        θr_dτ::AbstractArray, dτ_ρ, ΔE, c, T, Told, rheology, phase, args, max_lxyz, Vpdτ, _dt,
+        formulation::Val{true},
+    )
+    I1 = I .+ 1
+    args_I = (; getindex_NamedTuple(args, size(dτ_ρ), I...)..., T = T[I1...], Told = Told[I1...])
+    phase_I = getindex_phase(phase, I...)
+    ΔE_I, c_I = enthalpy_change_and_capacity(rheology, phase_I, args_I)
+    c_I = ratchet_capacity(c_I, c[I...])
+    ΔE[I...] = ΔE_I
+    c[I...] = c_I
+    _K = inv(compute_phase(compute_conductivity, rheology, phase_I, args_I))
+
+    _Re = inv(π + √(π * π + c_I * max_lxyz^2 * _K * _dt)) # Numerical Reynolds number
+    θr_dτ[I...] = max_lxyz / Vpdτ * _Re
+    dτ_ρ[I...] = Vpdτ * max_lxyz * _K * _Re
+
+    return nothing
+end

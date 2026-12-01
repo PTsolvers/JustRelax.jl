@@ -320,6 +320,50 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         @test interior(Array(thermal.T)) ≈ expected
     end
 
+    # Enthalpy formulation: ΔE = ρ(T_old, P) [Cp (T - T_old) + Q_L Δϕ], and the update divides
+    # by max(ΔE / (T - T_old), ∂E/∂T).
+    melt = MeltingParam_Quadratic(; T_s = 1.0, T_l = 1.4)
+    Q_L, Cp_L = 0.8, 1.5
+    rheo_L = SetMaterialParams(;
+        Phase = 1,
+        Density = PT_Density(; ρ0 = ρ0[1], α = α[1], β = β[1], T0 = 0.0, P0 = 0.0),
+        HeatCapacity = Latent_HeatCapacity(; Cp = ConstantHeatCapacity(; Cp = Cp_L), Q_L),
+        Conductivity = ConstantConductivity(; k = k[1]),
+        Melting = melt,
+    )
+    ϕ(T) = clamp(compute_meltfraction(melt, (; T)), 0, 1)
+    Tc, Toldc = interior(Th), interior(Toldh)
+    ΔE_latent = [ρ(1, Toldc[I], Ph[I]) * (Cp_L * (Tc[I] - Toldc[I]) + Q_L * (ϕ(Tc[I]) - ϕ(Toldc[I]))) for I in CartesianIndices(ni)]
+    tangent_latent = [ρ(1, Toldc[I], Ph[I]) * (Cp_L + Q_L * compute_dϕdT(melt, (; T = Tc[I]))) for I in CartesianIndices(ni)]
+    enthalpy_cases = (
+        ("phase ratios, constant Cp", rheology, phase_ratios.center, ρCp_mix(Toldh) .* (Tc .- Toldc), ρCp_mix(Toldh), Hh .+ Hr_mix .+ Ah .* Tc),
+        ("single phase, latent heat", rheo_L, nothing, ΔE_latent, tangent_latent, Hh .+ Ah .* Tc),
+    )
+    @testset "enthalpy update and residual with $name" for (name, rheo, phase, ΔE, tangent, Hsrc) in enthalpy_cases
+        @test minimum(abs, Tc .- Toldc) > 1.0e-6
+        secant = ΔE ./ (Tc .- Toldc)
+        c = max.(secant, tangent)
+        R = reference_residual(Th, Toldh, q0, Hsrc, SHh, secant, dt, di)
+        expected = Tc .+ dτh .* R ./ (1 .+ dτh .* c ./ dt)
+
+        thermal = thermal_with(; Told = Toldh, q2 = q0)
+        copyto!(thermal.H, Hh)
+        copyto!(thermal.shear_heating, SHh)
+        copyto!(thermal.adiabatic, Ah)
+        JR3K.thermal_residual!(
+            thermal, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, ni, args,
+            Val(true),
+        )
+        @test Array(thermal.ResT) ≈ R
+        copyto!(thermal.ΔE, ΔE)
+        copyto!(thermal.capacity, c)
+        JR3K.update_T(
+            nothing, nothing, thermal, rheo, phase, (; dτ_ρ = to_device(dτh)),
+            JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, ni, args, Val(true),
+        )
+        @test interior(Array(thermal.T)) ≈ expected
+    end
+
     @testset "adiabatic heating term α (P - P0) / Δt" begin
         thermal = ThermalArrays(backend, ni)
         P0h = Ph .- [0.1 * cos(i * j - k) for i in 1:nx, j in 1:ny, k in 1:nz]

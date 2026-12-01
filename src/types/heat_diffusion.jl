@@ -13,6 +13,8 @@ struct ThermalArrays{_T}
     H::_T # source terms
     shear_heating::_T # shear heating terms
     ResT::_T
+    ΔE::_T # enthalpy change per unit volume over the step
+    capacity::_T # volumetric heat capacity of the enthalpy update
 end
 
 ThermalArrays(::Type{CPUBackend}, ni::NTuple{N, Number}) where {N} = ThermalArrays(ni...)

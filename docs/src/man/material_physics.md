@@ -63,6 +63,55 @@ The Stokes and thermal solvers call the first three internally when they are
 given `rheology`; calling them directly is useful to initialize a model or to
 diagnose a state between time steps.
 
+## Latent heat and the thermal formulation
+
+`heatdiffusion_PT!` stores energy in one of two ways, chosen with the
+`enthalpy` keyword. Both solve for temperature and accept the same `rheology`,
+`args` and boundary conditions.
+
+- `enthalpy = false` (the default), the temperature formulation, stores `ρCp (T - Told) / Δt`.
+  Latent heat enters through an apparent heat capacity: a
+  `Latent_HeatCapacity` phase adds `Q_L dϕ/dT`, read from a `dϕdT` field in
+  `args` that is computed before the solve (`compute_melt_fraction_derivative!`)
+  and held fixed during it. A cell that crosses part of the melting interval in
+  one step therefore absorbs the latent heat of the old temperature.
+- `enthalpy = true`, the enthalpy formulation, stores the enthalpy change over the step,
+  `ρ(Told) [h(T) - h(Told) + Q_L (ϕ(T) - ϕ(Told))]`, with the melt fraction at
+  the current iterate. Here `h` is the specific enthalpy of the heat-capacity
+  law, the integral of `Cp` over temperature returned by GeoParams' `compute_enthalpy`. The
+  latent heat follows the converged temperature, and a converged step conserves
+  sensible plus latent energy to the solver tolerance for any heat-capacity law
+  with an enthalpy. It ignores `dϕdT`, takes `Q_L` from `Latent_HeatCapacity`,
+  and needs the `rheology` method of the solver.
+
+A phase diagram from MAGEMin tabulates a heat capacity that already contains the
+latent heat of melting, and its enthalpy is built from that heat capacity. Give
+such a phase its `Cp` from the phase diagram alone, never wrapped in
+`Latent_HeatCapacity`, or the latent heat is counted twice.
+
+In the enthalpy formulation, the density is evaluated at `Told` and the current
+pressure, and held fixed during the solve. Both melt fractions, `ϕ(T)` and
+`ϕ(Told)`, are also evaluated at the current pressure, so melting driven by a
+pressure change at constant temperature, such as decompression melting, adds no
+latent heat. The temperature formulation has the same limitation.
+
+Use the enthalpy formulation for models with latent heat, especially when a time
+step can move cells across a large part of the melting interval:
+
+```julia
+heatdiffusion_PT!(
+    thermal, pt_thermal, thermal_bc, rheology, args, dt, grid;
+    kwargs = (; phase = phase_ratios, enthalpy = true),
+)
+```
+
+After such a solve, `thermal.ΔE` holds the enthalpy change per unit volume between
+`Told` and the returned `T` at cell centers, for diagnostics and plots. The temperature
+formulation does not write it.
+
+Without latent heat and with constant `ρ` and `Cp` the two formulations give
+the same temperature.
+
 ## Tensile cap plasticity
 
 `DruckerPragerCap` uses a local damped Newton return map in the PT and DYREL

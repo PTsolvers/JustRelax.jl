@@ -8,7 +8,7 @@ include:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS_PER_NODE: 4
     SLURM_GPUS_PER_TASK: 1
-    SLURM_TIMELIMIT: "00:30:00"
+    SLURM_TIMELIMIT: "01:00:00" # setup (instantiate, precompilation) takes ~8 min; with 30 min, the tests were cut off after 41 to 65 of 69 files
     JULIA_DEPOT_PATH: "${CI_PROJECT_DIR}/.julia" # overrides default ~/.julia
   script:
     - echo "Preparing the AMDGPU test environment"

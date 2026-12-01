@@ -10,12 +10,13 @@ include:
     SLURM_GPUS_PER_TASK: 1
     SLURM_TIMELIMIT: "00:30:00"
     JULIA_DEPOT_PATH: "${CI_PROJECT_DIR}/.julia" # overrides default ~/.julia
-    # AMDGPU.jl >= 2.12 uses its own ROCm, which fails next to the ROCm of the uenv: use the latter (local preference of ROCm_Runtime)
-    JULIA_LOAD_PATH: ":${CI_PROJECT_DIR}/ci/beverin_rocm_prefs"
   script:
     - echo "Preparing the AMDGPU test environment"
     - export JULIA_JUSTRELAX_BACKEND=AMDGPU
     - export JULIA_CSCS_CI=true
+    # AMDGPU.jl >= 2.12 uses its own ROCm, which fails next to the ROCm of the uenv: use the latter (local preference of ROCm_Runtime).
+    # test/runtests.jl adds AMDGPU and ROCm_Runtime to the project of the package (first on LOAD_PATH), next to which the preference applies.
+    - cp ci/beverin_rocm_prefs/LocalPreferences.toml .
     # The uenv view sets FI_PROVIDER=cxi, which MPICH_jll cannot use; set it inside Julia as the view overrides earlier exports
     - srun -n 1 --uenv $UENV --view=default $JULIA --project -e '
       ENV["FI_PROVIDER"] = "tcp";

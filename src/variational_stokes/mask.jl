@@ -350,7 +350,8 @@ halo exchange.
 Inactive faces take no part in the reduced operator, so the extension leaves the
 converged solution unchanged. It gives a face that the marker chain activates in the
 next time step the value of its neighbours as initial guess instead of zero. Faces with
-no active neighbour stay at zero.
+no active neighbour stay at zero. Particle and marker-chain advection after the solve see
+the extended values in the first air layer.
 """
 function extend_velocity_into_air!(stokes, ϕ::JustRelax.RockRatio, flow_bcs)
     ϕV = (ϕ.Vx, ϕ.Vy, ϕ.Vz)

@@ -22,6 +22,14 @@ else
     JustRelax.CPUBackend
 end
 
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
 using JustPIC
 const backend_JP = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     AMDGPU.ROCBackend
@@ -333,7 +341,7 @@ end
         stokes.V.Vy .= PTArray(backend)(Vy)
 
         bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
-        JustRelax2D.extend_velocity_into_air!(stokes, ϕ, bcs)
+        JR2K.extend_velocity_into_air!(stokes, ϕ, bcs)
         Vx = Array(stokes.V.Vx)
         Vy = Array(stokes.V.Vy)
 

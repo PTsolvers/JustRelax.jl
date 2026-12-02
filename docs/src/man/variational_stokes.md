@@ -163,7 +163,7 @@ is binary. A zero-weight unknown is removed from the reduced system; a positive
 weight remains active. For a cell-centred pressure unknown, the 2D rule
 requires the pressure cell and all four surrounding velocity faces to be active:
 
-\`\`\`text
+```text
                  Vy[i, j+1]
                        o
                        |
@@ -173,7 +173,7 @@ requires the pressure cell and all four surrounding velocity faces to be active:
                  Vy[i, j]
 
        p[i,j] is retained only when all four o faces have liquid weight > 0
-\`\`\`
+```
 
 Thus a pressure cell cut away by the surface is not merely assigned a small
 coefficient. Its pressure row and residual are eliminated (P = RP = 0), and
@@ -189,7 +189,7 @@ by the shear stencil are active. Consequently, the surface system is a reduced
 staggered system, not a full-grid system with air material properties assigned
 to the missing rows.
 
-\`\`\`text
+```text
                  liquid surface
              ~~~~~~~~~~~~~~~~~~~~~
              x   x   o   o   x   x
@@ -197,11 +197,11 @@ to the missing rows.
           eliminated   retained
           pressure/    pressure/
           face rows    face rows
-\`\`\`
+```
 
 The marker chain supplies the geometry used to compute these fractions. The
-solver applies the reduced-space rule locally through isvalid_c, isvalid_v,
-isvalid_vx, and isvalid_vy; no global sparse matrix containing air unknowns is
+solver applies the reduced-space rule locally through `isvalid_c`, `isvalid_v`,
+`isvalid_vx`, and `isvalid_vy`; no global sparse matrix containing air unknowns is
 assembled.
 
 ## Density-gradient free-surface correction

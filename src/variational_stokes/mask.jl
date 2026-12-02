@@ -341,6 +341,50 @@ end
 end
 
 """
+    extend_velocity_into_air!(stokes, ϕ::JustRelax.RockRatio, flow_bcs)
+
+Fill every inactive interior velocity face that borders an active face of the same
+component with the mean of those active neighbours, then reapply `flow_bcs` and the
+halo exchange.
+
+Inactive faces take no part in the reduced operator, so the extension leaves the
+converged solution unchanged. It gives a face that the marker chain activates in the
+next time step the value of its neighbours as initial guess instead of zero. Faces with
+no active neighbour stay at zero.
+"""
+function extend_velocity_into_air!(stokes, ϕ::JustRelax.RockRatio, flow_bcs)
+    ϕV = (ϕ.Vx, ϕ.Vy, ϕ.Vz)
+    for (d, V) in enumerate(@velocity(stokes))
+        @parallel (@idx size(ϕV[d])) _extend_velocity_into_air!(V, ϕV[d], d)
+    end
+    flow_bcs!(stokes, flow_bcs)
+    update_halo!(@velocity(stokes)...)
+    return nothing
+end
+
+# Reads only active faces and writes only inactive ones, so the threads do not race.
+@parallel_indices (I...) function _extend_velocity_into_air!(V, ϕV, d)
+    N = Val(length(I))
+    # V carries a ghost layer along every axis except its own: ϕV[I...] sits at V[I .+ offset...]
+    offset = ntuple(k -> Int(k != d), N)
+    if 1 < I[d] < size(ϕV, d) && !isvalid(ϕV, I...)
+        s = zero(eltype(V))
+        n = 0
+        for k in 1:length(I), o in (-1, 1)
+            K = ntuple(m -> I[m] + (m == k) * o, N)
+            if all(1 .≤ K .≤ size(ϕV)) && isvalid(ϕV, K...)
+                s += V[(K .+ offset)...]
+                n += 1
+            end
+        end
+        if n > 0
+            V[(I .+ offset)...] = s / n
+        end
+    end
+    return nothing
+end
+
+"""
     isvalid_vz(ϕ::JustRelax.RockRatio, inds...)
 
 Check whether the z-velocity degree of freedom at `inds` is not a nullspace.

@@ -382,6 +382,8 @@ function _solve_VariationalDYREL!(
     # compute vorticity
     compute_vorticity!(stokes, _di, ni, dim)
 
+    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
+
     # the last Powell-Hestenes pass leaves the outermost vertex stresses one-sided
     update_variational_stress_halo!(stokes, dim, linear_viscosity)
     update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)

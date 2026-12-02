@@ -361,6 +361,8 @@ function _solve_VS!(
         stokes.ω.xy, @velocity(stokes)..., _di.velocity[1], _di.velocity[2]
     )
 
+    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
+
     update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)
 
     # Interpolate shear components to cell center arrays

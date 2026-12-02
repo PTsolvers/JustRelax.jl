@@ -307,4 +307,45 @@ end
         # vertex / Vx / Vy all populated (sum across rock/air half ≈ nx·ny/2)
         @test sum(Base.Array(ϕ.center)) ≈ (nx * ny) / 2
     end
+
+    @testset "extend_velocity_into_air! 2D" begin
+        # Rock fills cell rows 1:j0 and pure air lies above. Every face of the air cell
+        # (i, j0 + 1) must carry a value, so that it does not start from zero once that
+        # cell turns to rock; the faces one row higher stay at zero.
+        nx, ny = 8, 8
+        j0, i = 4, 4
+        init_global_grid(nx, ny, 1; init_MPI = !JustRelax.MPI.Initialized())
+        stokes = StokesArrays(backend, (nx, ny))
+        ϕ = JustRelax2D.RockRatio(backend, nx, ny)
+        ϕVx = zeros(nx + 1, ny)
+        ϕVx[:, 1:j0] .= 1.0
+        ϕVy = zeros(nx, ny + 1)
+        ϕVy[:, 1:(j0 + 1)] .= 1.0 # row j0 + 1 is the top face of the last rock row
+        ϕ.Vx .= PTArray(backend)(ϕVx)
+        ϕ.Vy .= PTArray(backend)(ϕVy)
+
+        # converged state: each active face holds its x-index, inactive faces hold zero
+        Vx = zeros(size(stokes.V.Vx))
+        Vx[:, 2:(end - 1)] .= (1:(nx + 1)) .* (ϕVx .> 0)
+        Vy = zeros(size(stokes.V.Vy))
+        Vy[2:(end - 1), :] .= (1:nx) .* (ϕVy .> 0)
+        stokes.V.Vx .= PTArray(backend)(Vx)
+        stokes.V.Vy .= PTArray(backend)(Vy)
+
+        bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+        JustRelax2D.extend_velocity_into_air!(stokes, ϕ, bcs)
+        Vx = Array(stokes.V.Vx)
+        Vy = Array(stokes.V.Vy)
+
+        # each dry face has a single active neighbour: the same face one row below
+        @test Vx[i, j0 + 2] == i         # left face
+        @test Vx[i + 1, j0 + 2] == i + 1 # right face
+        @test Vy[i + 1, j0 + 1] == i     # bottom face, already active
+        @test Vy[i + 1, j0 + 2] == i     # top face
+        # the extension reaches one layer only
+        @test Vx[i, j0 + 3] == 0
+        @test Vy[i + 1, j0 + 3] == 0
+
+        finalize_global_grid(; finalize_MPI = false)
+    end
 end

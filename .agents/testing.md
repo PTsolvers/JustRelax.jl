@@ -1,17 +1,20 @@
----
-paths:
-  - test/**/*.jl
----
+# Testing
 
-# Testing Rules
-
-How to run tests: the `running-tests` skill.
+Read before writing, selecting, or running tests. Sources:
+[`test/runtests.jl`](../test/runtests.jl),
+[`test/add_backend_package.jl`](../test/add_backend_package.jl), and
+[`Project.toml`](../Project.toml). Commands and test-selection map:
+[justrelax-running-tests](skills/justrelax-running-tests/SKILL.md).
+For numerical changes, use [maths.md](maths.md)'s verification map and change
+checklist to select independent accuracy checks as well as convergence checks.
 
 ## How the suite is assembled (`test/runtests.jl`)
 
 - Only `test_*.jl` files are collected, so a new test needs no registration — but a file not named `test_*.jl` is silently skipped (`deprecated_*.jl` are skipped on purpose).
 - Files with `MPI` in the name are pulled out of the parallel run and executed one at a time under `mpiexec -n 2`. A test-name filter does not apply to them; pass `--no-mpi` to skip them (the CSCS MI300 jobs do, since they run in a single-task `srun` step).
-- Each non-MPI test runs in its own worker process, except the light tests named in `test_worker` (traits, types, conversions, mask, mini kernels, interpolations, boundary conditions, JustPIC interface), which run in the main process. A light test must not call `@init_parallel_stencil` or depend on IGG state; a new light test has to be added to that list.
+- Each non-MPI test runs in its own worker process, except the light tests named in `test_worker` (traits, types, conversions, mask, mini kernels, interpolations, boundary conditions, JustPIC interface), which run in the main process. A new test defaults to its own worker. Add it to `test_worker` only after
+  checking its initialization and cleanup can safely share the main process;
+  do not infer isolation from the word "light".
 - On GPU backends `runtests.jl` deletes the CPU-only tests (`test_variational_operators_2D`, `test_rheology`, `test_dyrel_solver_3D`, `test_dyrel_taylor_green_MPI`). These are legacy exclusions, not a pattern for new tests: all new or modified tests must run on CPU, CUDA, and AMDGPU. Fix backend incompatibilities rather than excluding tests.
 - `test_stokes_burstedde` and `test_VanKeken` are dropped from the default full run because they are slow; they run when named.
 - Test-only packages (`ParallelTestRunner`, `Suppressor`, `SpecialFunctions`, `GeophysicalModelGenerator`, `Pkg`, `Test`) are declared in the root `Project.toml` (`[extras]` + `[targets]`); there is no `test/Project.toml`. Add a new one there, with a `[compat]` entry.
@@ -35,5 +38,6 @@ How to run tests: the `running-tests` skill.
 
 ## Debugging
 
-- A GPU-only failure: reproduce on CPU first. If CPU is green, suspect a name missing from a GPU module's import list ([backend-rules](backend-rules.md)) or a type-unstable/non-inlined call in a kernel ("dynamic invocation").
-- Every test file needs a fresh process (`@init_parallel_stencil` runs once per module per session).
+- A GPU-only failure: reproduce on CPU first. If CPU is green, suspect a name missing from a GPU module's import list ([backends](backends.md)) or a type-unstable/non-inlined call in a kernel ("dynamic invocation").
+- For direct invocation use one fresh process per file. The suite has intentional
+  main-process exceptions listed in `test_worker`.

@@ -3,7 +3,9 @@
 Companion to [`AGENTS.md`](../AGENTS.md). Covers the four solver families, what they
 expect, and how their iteration loops are structured. Calling conventions are in
 [`api.md`](api.md), field layout in [`grid.md`](grid.md), distributed behavior in
-[`mpi.md`](mpi.md).
+[`mpi.md`](mpi.md). Read [maths.md](maths.md) before changing equations,
+constitutive behavior, solver coefficients, or convergence definitions; it maps
+mathematical conventions and assumptions to source and verification cases.
 
 All solvers are matrix-free accelerated pseudo-transient (APT) iterations: the steady
 equations are augmented with pseudo-time derivatives and relaxed to a fixed point. They
@@ -163,8 +165,9 @@ the PT coefficients from the local phase ratios each iteration. Shear heating co
 
 - Kernels go in `src/common.jl` or a file it includes; the 2D and 3D kernel files are
   strictly separated and must not cross-include.
-- A change to the shared iteration structure hits all four module variants and both GPU
-  extensions — check that each still includes the file you touched.
+- A change to shared iteration structure affects every CPU/GPU dimension module
+  that includes it. Inspect the six module headers rather than assuming symmetry;
+  see [backends.md](backends.md).
 - Solvers assume `stokes`, `thermal`, `ρg`, and `phase_ratios` are all on the same backend.
   Mixing raises a `MethodError` at the trait dispatch, which is the intended behavior.
 - Convergence-affecting changes need a miniapp or benchmark run, not just unit tests; see

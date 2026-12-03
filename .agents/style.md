@@ -1,13 +1,21 @@
----
-paths:
-  - src/**/*.jl
-  - ext/**/*.jl
-  - test/**/*.jl
-  - miniapps/**/*.jl
-  - docs/**/*.jl
----
+# Julia style
 
-# Style Rules
+Read before editing Julia. Sources: surrounding code,
+[format workflow](../.github/workflows/format_check.yml), and
+[typos configuration](../_typos.toml).
+
+## Implementation choices
+
+- Minimize redundant code and verbose comments/documentation. Reuse existing
+  helpers; keep explanations focused on information the reader needs.
+- In `src/`, prefer the simplest, least invasive complete solution. Avoid unrelated
+  refactors, speculative abstractions, and new dependencies when existing code suffices.
+- Always write type-stable Julia code with inferable return types and appropriate
+  concrete or parametric storage. Check inference for affected numerical paths
+  when uncertain; a CPU inference check alone does not establish GPU compatibility.
+- Use multiple dispatch for type-dependent behavior. Avoid `isa` branching when
+  separate methods can express the selection; retain ordinary branches for
+  value-dependent decisions. Follow existing backend traits for device dispatch.
 
 ## Formatting
 
@@ -15,8 +23,8 @@ paths:
 - Without `git-runic`, install Runic once and call it directly:
 
   ```sh
-  julia --project=@runic -e 'using Pkg; Pkg.add("Runic")'
-  julia --project=@runic -e 'using Runic; exit(Runic.main(["--inplace", "path/to/file.jl"]))'
+  julia --project=@runic --startup-file=no -e 'using Pkg; Pkg.add("Runic")'
+  julia --project=@runic --startup-file=no -e 'using Runic; exit(Runic.main(["--inplace", "path/to/file.jl"]))'
   ```
 
 - Respect `#! format: off` regions (e.g. the banner in `src/JustRelax.jl`).
@@ -37,7 +45,7 @@ Match the surrounding code. The package has a strong house vocabulary — reuse 
 Be sparing. Code should read from its names and structure.
 
 - Default to no comment. Add one only for a non-obvious invariant, a staggered-index offset, a sign convention, a numerical-stability detail, or a workaround for a specific upstream bug — one line, exactly at the confusing step.
-- Never restate what the next line does, narrate the task ("added for X", "fixes Y"), or refer to callers. No TODOs unless asked.
+- Never restate what the next line does, narrate the task ("added for X", "fixes Y"), or refer to callers. Use TODOs only for a concrete deferred issue with enough context to act on it.
 - ❌ `# loop over cells`
 - ✅ `# Vx sits on x-faces: one more entry than cells along x`
 

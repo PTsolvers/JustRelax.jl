@@ -156,6 +156,12 @@ skills/adapters, implementation plan, and handoff; excludes personal settings,
 simulation files, and numerical source. Final pre-PR checks passed for 23 Markdown
 files, 204 local links/anchors, seven skill YAML blocks, adapters, and whitespace.
 Fresh-subagent discovery passed; standalone-client limitations remain above.
+Published as [PR #583](https://github.com/PTsolvers/JustRelax.jl/pull/583),
+`[DOC] Unify Codex and Claude project guidance`, following the repository template.
+The signed-off implementation commit is `871e6053`. The branch was pushed;
+the GitHub connector lacked PR-create permission, so the local GitHub CLI created
+the PR successfully. The follow-up handoff publication record is committed on
+the same branch. CI results have not been audited for this PR.
 
 The requested `src/`/`miniapps/` rules audit was interrupted by this PR request.
 Only an initial inventory/pattern scan was performed (89 source and 176 miniapp

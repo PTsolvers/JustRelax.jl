@@ -29,7 +29,7 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `nout = 500`: check convergence every `nout` iterations.
 - `viscosity_cutoff = (-Inf, Inf)`: clamp bounds for the effective viscosity.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
-- `λ_relaxation = 0.2`: relaxation factor for the plastic multiplier.
+- `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `strain_increment = false`: accumulate strain increments instead of overwriting.
 - `free_surface = false`: enable free-surface stabilization.
 - `b_width = (4, 4, 0)`: halo width used when overlapping communication and computation.
@@ -423,7 +423,7 @@ function _solve!(
         strain_increment = false,
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
-        λ_relaxation = 0.2,
+        λ_relaxation = 1,
         iterMax = 50.0e3,
         iterMin = 1.0e2,
         free_surface = false,

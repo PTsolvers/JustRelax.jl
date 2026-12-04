@@ -45,7 +45,7 @@ instability.
 - `air_phase`: Phase index excluded from material averages; `0` disables the correction. Default: `0`.
 - `viscosity_cutoff`: Limits for viscosity `(min, max)`. Default: `(-Inf, Inf)`.
 - `viscosity_relaxation`: Relaxation factor for viscosity updates. Default: `1.0e-2`.
-- `λ_relaxation`: Relaxation factor for the plastic multiplier. Default: `0.2`.
+- `λ_relaxation`: Relaxation factor for the plastic multiplier; `1` means no relaxation. Default: `1`.
 - `strain_increment`: Solve for displacement increments alongside velocity. Default: `false`.
 - `iterMax`: Maximum number of pseudo-transient iterations. Default: `50.0e3`.
 - `iterMin`: Minimum number of pseudo-transient iterations. Default: `1.0e2`.
@@ -86,7 +86,7 @@ function _solve_VS!(
         air_phase::Integer = 0,
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
-        λ_relaxation = 0.2,
+        λ_relaxation = 1,
         iterMax = 50.0e3,
         iterMin = 1.0e2,
         nout = 500,

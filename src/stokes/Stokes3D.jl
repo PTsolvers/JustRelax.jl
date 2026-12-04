@@ -44,7 +44,7 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `nout = 500`: check convergence every `nout` iterations.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
 - `viscosity_cutoff = (-Inf, Inf)`: clamp bounds for the effective viscosity.
-- `λ_relaxation = 0.2`: relaxation factor for the plastic multiplier.
+- `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `b_width = (4, 4, 4)`: halo width used when overlapping communication and computation.
 - `verbose = true`: print convergence progress.
 
@@ -458,7 +458,7 @@ function _solve!(
         b_width = (4, 4, 4),
         verbose = true,
         viscosity_relaxation = 1.0e-2,
-        λ_relaxation = 0.2,
+        λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         kwargs...,
     ) where {N}

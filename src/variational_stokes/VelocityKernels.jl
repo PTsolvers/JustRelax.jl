@@ -26,9 +26,13 @@ This is null-space elimination, not an air velocity equation.
 end
 
 """
-    compute_strain_rate!(εxx, εyy, εxy, ∇V, Vx, Vy, ϕ, _dx, _dy)
+    compute_strain_rate!(εxx, εyy, εxy, ∇V, Vx, Vy, ϕ, _di_vertex, _di_vx, _di_vy)
 
-Compute the components of the strain rate tensor `ε` from the velocity field `V` and its divergence `∇V`, taking into account the rock ratio `ϕ` and grid spacing `_dx`, `_dy`.
+Compute the components of the strain rate tensor `ε` from the velocity field `V` and its divergence `∇V`, taking into account the rock ratio `ϕ`.
+
+The normal components take the inverse cell widths `_di_vertex`; `εxy` takes the inverse
+spacing of the velocity component it differentiates (`_di_vx`, `_di_vy`, as in
+`grid._di.velocity`).
 
 `ϕ` selects which entries are computed at all; it does not scale them. The rock
 fraction enters the momentum balance once, where the stress divergence is taken
@@ -197,9 +201,9 @@ per-index vector.
 end
 
 """
-    compute_V!(Vx, Vy, Rx, Ry, P, τxx, τyy, τxy, ηdτ, ρgx, ρgy, ητ, ϕ, _dx, _dy)
+    compute_V!(Vx, Vy, Rx, Ry, P, τxx, τyy, τxy, ηdτ, ρgx, ρgy, ητ, ϕ, _di_center, _di_vertex)
 
-Compute the velocity field `V` from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ` and grid spacing `_dx`, `_dy`.
+Compute the velocity field `V` from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ` and the inverse grid spacings at cell centers and vertices (`_di_center`, `_di_vertex`, as in `grid._di`).
 
 Each active face update uses its own liquid face mass. When the density-gradient
 free-surface correction is enabled, it is included implicitly in that local
@@ -266,9 +270,9 @@ diagonal; inactive faces receive zero velocity and zero residual.
 end
 
 """
-    compute_Vx!(Vx, Rx, P, τxx, τxy, ηdτ, ρgx, ητ, ϕ, _dx, _dy)
+    compute_Vx!(Vx, Rx, P, τxx, τxy, ηdτ, ρgx, ητ, ϕ, _di_center, _di_vertex)
 
-Compute the x-component of the velocity field `Vx` from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ` and grid spacing `_dx`, `_dy`.
+Compute the x-component of the velocity field `Vx` from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ` and the inverse grid spacings at cell centers and vertices (`_di_center`, `_di_vertex`, as in `grid._di`).
 """
 @parallel_indices (i, j) function compute_Vx!(
         Vx::AbstractArray{T, 2},
@@ -284,9 +288,7 @@ Compute the x-component of the velocity field `Vx` from the pressure `P`, stress
         _di_vertex,
     ) where {T}
     Base.@propagate_inbounds @inline av_xa(A, ϕ) = _av_xa(A, ϕ, i, j)
-    Base.@propagate_inbounds @inline av_ya(A, ϕ) = _av_ya(A, ϕ, i, j)
     Base.@propagate_inbounds @inline av_xa(A) = _av_xa(A, i, j)
-    Base.@propagate_inbounds @inline av_ya(A) = _av_ya(A, i, j)
 
     if all((i, j) .< size(Vx) .- 1)
         _dx_c = @dx(_di_center, i)
@@ -310,9 +312,9 @@ Compute the x-component of the velocity field `Vx` from the pressure `P`, stress
 end
 
 """
-    compute_Vy!(Vy, Vx_on_Vy, Ry, P, τyy, τxy, ηdτ, ρgy, ητ, ϕ, _dx, _dy, dt)
+    compute_Vy!(Vy, Vx_on_Vy, Ry, P, τyy, τxy, ηdτ, ρgy, ητ, ϕ, _di_center, _di_vertex, dt)
 
-Compute the y-component of the velocity field `Vy` from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ`, grid spacing `_dx`, `_dy`, and time step `dt`.
+Compute the y-component of the velocity field `Vy` from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ`, the inverse grid spacings at cell centers and vertices (`_di_center`, `_di_vertex`, as in `grid._di`), and time step `dt`.
 """
 @parallel_indices (i, j) function compute_Vy!(
         Vy::AbstractArray{T, 2},
@@ -329,9 +331,7 @@ Compute the y-component of the velocity field `Vy` from the pressure `P`, stress
         _di_vertex,
         dt,
     ) where {T}
-    Base.@propagate_inbounds @inline av_xa(A, ϕ) = _av_xa(A, ϕ, i, j)
     Base.@propagate_inbounds @inline av_ya(A, ϕ) = _av_ya(A, ϕ, i, j)
-    Base.@propagate_inbounds @inline av_xa(A) = _av_xa(A, i, j)
     Base.@propagate_inbounds @inline av_ya(A) = _av_ya(A, i, j)
 
     @inbounds begin
@@ -376,9 +376,9 @@ Compute the y-component of the velocity field `Vy` from the pressure `P`, stress
 end
 
 """
-    compute_V!(Vx, Vy, Rx, Ry, P, τxx, τyy, τxy, ηdτ, ρgx, ρgy, ητ, ϕ, _dx, _dy, dt)
+    compute_V!(Vx, Vy, Rx, Ry, P, τxx, τyy, τxy, ηdτ, ρgx, ρgy, ητ, ϕ, _di_center, _di_vertex, dt)
 
-Compute the velocity field `V` with the timestep dt from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ`, grid spacing `_dx`, `_dy`, and time step `dt`.
+Compute the velocity field `V` from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ`, the inverse grid spacings at cell centers and vertices (`_di_center`, `_di_vertex`, as in `grid._di`), and time step `dt`.
 """
 @parallel_indices (i, j) function compute_V!(
         Vx::AbstractArray{T, 2},
@@ -456,9 +456,9 @@ Compute the velocity field `V` with the timestep dt from the pressure `P`, stres
 end
 
 """
-    compute_V!(Vx, Vy, Vz, Rx, Ry, Rz, P, fx, fy, fz, τxx, τyy, τzz, τyz, τxz, τxy, ητ, ηdτ, ϕ, _dx, _dy, _dz)
+    compute_V!(Vx, Vy, Vz, Rx, Ry, Rz, P, fx, fy, fz, τxx, τyy, τzz, τyz, τxz, τxy, ητ, ηdτ, ϕ, _di, dt)
 
-Compute the 3D velocity field `V` from the pressure `P`, stress components `τ`, body forces `f`, and other parameters, with the rock ratio `ϕ` and grid spacing `_dx`, `_dy`, `_dz`.
+Compute the 3D velocity field `V` from the pressure `P`, stress components `τ`, body forces `f`, and other parameters, with the rock ratio `ϕ`, the inverse grid spacing `_di` (`grid._di.center`), and time step `dt`; `dt = 0` disables the free-surface stabilization.
 """
 @parallel_indices (i, j, k) function compute_V!(
         Vx::AbstractArray{T, 3},

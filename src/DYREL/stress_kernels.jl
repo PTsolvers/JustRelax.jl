@@ -94,7 +94,6 @@ end
         τij_o = τ_ov[1][I...], τ_ov[2][I...], τ_ov[3][I...]
         εij = av_clamped(ε[1], Ic...), av_clamped(ε[2], Ic...), ε[3][I...]
         λvij = λv[I...]
-        # ηij   = harm_clamped(η, Ic...)
         ηij = ηv[I...]
         Pij = av_clamped(P, Ic...)
         Pfij = sample_Pf(Pf, av_clamped, Pij, Ic...)

@@ -14,8 +14,6 @@ function update_τ_o!(stokes::JustRelax.StokesArrays)
     return @parallel update_τ_o!(@tensor(stokes.τ_o)..., @stress(stokes)...)
 end
 
-## 3D VISCO-ELASTIC STOKES SOLVER
-
 """
     solve!(stokes::StokesArrays, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, dt, igg; kwargs...)
 
@@ -46,7 +44,7 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `nout = 500`: check convergence every `nout` iterations.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
 - `viscosity_cutoff = (-Inf, Inf)`: clamp bounds for the effective viscosity.
-- `λ_relaxation = 0.2`: relaxation factor for the plastic multiplier.
+- `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `b_width = (4, 4, 4)`: halo width used when overlapping communication and computation.
 - `verbose = true`: print convergence progress.
 
@@ -58,7 +56,6 @@ function solve!(stokes::JustRelax.StokesArrays, args...; kwargs)
     return solve!(backend(stokes), stokes, args...; kwargs)
 end
 
-# entry point for extensions
 solve!(::CPUBackendTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
 
 # The 3D kernels take every derivative with `_di.center`, indexed by cell. On a nonuniform
@@ -90,15 +87,9 @@ function _solve!(
         kwargs...,
     )
 
-    # solver related
-    ϵ_rel = pt_stokes.ϵ_rel
-    ϵ_abs = pt_stokes.ϵ_abs
-    # geometry
-    di = grid.di
-    _di = grid._di
-    di = di isa NamedTuple ? di.center : di
+    (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve!`")
-    _di = _di isa NamedTuple ? _di.center : _di
+    _di = grid._di.center
     ni = size(stokes.P)
     (; η) = stokes.viscosity
 
@@ -107,14 +98,12 @@ function _solve!(
     compute_maxloc!(ητ, η)
     update_halo!(ητ)
 
-    # errors
     # the residual norms count each overlap entry on its owner only
     weightRx, weightRy, weightRz = map(R -> owned_cells(R, (1, 1, 1)), @residuals(stokes.R))
     weightRP = owned_cells(stokes.R.RP)
     err_it1 = 1.0
     err = 1.0
     iter = 0
-    cont = 0
     err_evo1 = Float64[]
     err_evo2 = Int64[]
     norm_Rx = Float64[]
@@ -122,10 +111,8 @@ function _solve!(
     norm_Rz = Float64[]
     norm_∇V = Float64[]
 
-    # convert displacement to velocity
     displacement2velocity!(stokes, dt, flow_bcs)
 
-    # solver loop
     wtime0 = 0.0
     while iter < 2 || (((err / err_it1) > ϵ_rel && err > ϵ_abs) && iter ≤ iterMax)
         wtime0 += @elapsed begin
@@ -155,7 +142,7 @@ function _solve!(
                 dt,
                 pt_stokes.θ_dτ,
             )
-            @hide_communication b_width begin # communication/computation overlap
+            @hide_communication b_width begin
                 @parallel compute_V!(
                     @velocity(stokes)...,
                     stokes.R.Rx,
@@ -168,7 +155,6 @@ function _solve!(
                     pt_stokes.ηdτ,
                     _di,
                 )
-                # apply boundary conditions
                 velocity2displacement!(stokes, dt)
                 flow_bcs!(stokes, flow_bcs)
                 update_halo!(@velocity(stokes)...)
@@ -177,7 +163,6 @@ function _solve!(
 
         iter += 1
         if iter % nout == 0 && iter > 1
-            cont += 1
             push!(
                 norm_Rx,
                 masked_norm_mpi(weightRx, stokes.R.Rx) /
@@ -193,9 +178,9 @@ function _solve!(
                 masked_norm_mpi(weightRz, stokes.R.Rz) /
                     ((nx_g() - 1) * (ny_g() - 1) * (nz_g() - 2)),
             )
-            push!(norm_∇V, masked_norm_mpi(weightRP, stokes.R.RP) / ((nx_g() - 0) * (ny_g() - 0) * (nz_g() - 0)))
+            push!(norm_∇V, masked_norm_mpi(weightRP, stokes.R.RP) / (nx_g() * ny_g() * nz_g()))
 
-            err = max(norm_Rx[cont], norm_Ry[cont], norm_Rz[cont], norm_∇V[cont])
+            err = max(norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end])
             push!(err_evo1, err)
             push!(err_evo2, iter)
             err_it1 = max(norm_Rx[1], norm_Ry[1], norm_Rz[1], norm_∇V[1])
@@ -207,10 +192,10 @@ function _solve!(
                     iter,
                     err,
                     rel_err,
-                    norm_Rx[cont],
-                    norm_Ry[cont],
-                    norm_Rz[cont],
-                    norm_∇V[cont]
+                    norm_Rx[end],
+                    norm_Ry[end],
+                    norm_Rz[end],
+                    norm_∇V[end]
                 )
             end
             isnan(err) && error("NaN(s)")
@@ -221,22 +206,12 @@ function _solve!(
         end
     end
 
-    av_time = wtime0 / (iter - 1) # average time per iteration
+    av_time = wtime0 / (iter - 1)
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (
-        iter = iter,
-        err_evo1 = err_evo1,
-        err_evo2 = err_evo2,
-        norm_Rx = norm_Rx,
-        norm_Ry = norm_Ry,
-        norm_Rz = norm_Rz,
-        norm_∇V = norm_∇V,
-        time = wtime0,
-        av_time = av_time,
-    )
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
 end
 
 function _solve!(
@@ -276,29 +251,21 @@ function _solve!(
         kwargs...,
     )
 
-    # solver related
-    ϵ_rel = pt_stokes.ϵ_rel
-    ϵ_abs = pt_stokes.ϵ_abs
-    # geometry
-    di = grid.di
-    _di = grid._di
-    di = di isa NamedTuple ? di.center : di
+    (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve!`")
-    _di = _di isa NamedTuple ? _di.center : _di
+    _di = grid._di.center
     ni = size(stokes.P)
     (; η, η_vep) = stokes.viscosity
 
     # ~preconditioner
     ητ = deepcopy(η)
 
-    # errors
     # the residual norms count each overlap entry on its owner only
     weightRx, weightRy, weightRz = map(R -> owned_cells(R, (1, 1, 1)), @residuals(stokes.R))
     weightRP = owned_cells(stokes.R.RP)
     err_it1 = 1.0
     err = 1.0
     iter = 0
-    cont = 0
     err_evo1 = Float64[]
     err_evo2 = Int64[]
     norm_Rx = Float64[]
@@ -312,14 +279,11 @@ function _solve!(
     λ = @zeros(ni...)
     θ = @zeros(ni...)
 
-    # compute buoyancy forces and viscosity
     compute_ρg!(ρg, rheology, args)
     compute_viscosity!(stokes, args, rheology, viscosity_cutoff)
 
-    # convert displacement to velocity
     displacement2velocity!(stokes, dt, flow_bcs)
 
-    # solver loop
     wtime0 = 0.0
     while iter < 2 ||  (((err / err_it1) > ϵ_rel && err > ϵ_abs) && iter ≤ iterMax)
         wtime0 += @elapsed begin
@@ -344,7 +308,6 @@ function _solve!(
                 stokes.∇V, @strain(stokes)..., @velocity(stokes)..., _di
             )
 
-            # Update buoyancy
             update_ρg!(ρg, rheology, args)
 
             update_viscosity_τII!(
@@ -369,7 +332,7 @@ function _solve!(
                 η,
                 η_vep,
                 λ,
-                tupleize(rheology), # needs to be a tuple
+                tupleize(rheology),
                 dt,
                 pt_stokes.θ_dτ,
                 args,
@@ -377,7 +340,7 @@ function _solve!(
             center2vertex!(@shear(stokes.τ)..., @shear_center(stokes.τ)...)
             update_halo!(@shear(stokes.τ)...)
 
-            @hide_communication b_width begin # communication/computation overlap
+            @hide_communication b_width begin
                 @parallel compute_V!(
                     @velocity(stokes)...,
                     stokes.R.Rx,
@@ -390,7 +353,6 @@ function _solve!(
                     pt_stokes.ηdτ,
                     _di,
                 )
-                # apply boundary conditions
                 velocity2displacement!(stokes, dt)
                 flow_bcs!(stokes, flow_bcs)
                 update_halo!(@velocity(stokes)...)
@@ -399,11 +361,6 @@ function _solve!(
 
         iter += 1
         if iter % nout == 0 && iter > 1
-            cont += 1
-            # push!(norm_Rx, maximum_mpi(abs.(stokes.R.Rx)))
-            # push!(norm_Ry, maximum_mpi(abs.(stokes.R.Ry)))
-            # push!(norm_Rz, maximum_mpi(abs.(stokes.R.Rz)))
-            # push!(norm_∇V, maximum_mpi(abs.(stokes.R.RP)))
             push!(
                 norm_Rx,
                 masked_norm_mpi(weightRx, stokes.R.Rx) /
@@ -419,9 +376,9 @@ function _solve!(
                 masked_norm_mpi(weightRz, stokes.R.Rz) /
                     ((nx_g() - 1) * (ny_g() - 1) * (nz_g() - 2)),
             )
-            push!(norm_∇V, masked_norm_mpi(weightRP, stokes.R.RP) / ((nx_g() - 0) * (ny_g() - 0) * (nz_g() - 0)))
+            push!(norm_∇V, masked_norm_mpi(weightRP, stokes.R.RP) / (nx_g() * ny_g() * nz_g()))
 
-            err = max(norm_Rx[cont], norm_Ry[cont], norm_Rz[cont], norm_∇V[cont])
+            err = max(norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end])
             push!(err_evo1, err)
             push!(err_evo2, iter)
             err_it1 = max(norm_Rx[1], norm_Ry[1], norm_Rz[1], norm_∇V[1])
@@ -433,10 +390,10 @@ function _solve!(
                     iter,
                     err,
                     rel_err,
-                    norm_Rx[cont],
-                    norm_Ry[cont],
-                    norm_Rz[cont],
-                    norm_∇V[cont]
+                    norm_Rx[end],
+                    norm_Ry[end],
+                    norm_Rz[end],
+                    norm_∇V[end]
                 )
             end
             isnan(err) && error("NaN(s)")
@@ -447,20 +404,17 @@ function _solve!(
         end
     end
 
-    av_time = wtime0 / (iter - 1) # average time per iteration
+    av_time = wtime0 / (iter - 1)
 
-    # compute vorticity
     @parallel (@idx ni .+ 1) compute_vorticity!(
         stokes.ω.yz, stokes.ω.xz, stokes.ω.xy, @velocity(stokes)..., grid._di.velocity...
     )
 
     update_shear_halo!(stokes.ε, stokes.ε_pl)
 
-    # Interpolate shear components to cell center arrays
     shear2center!(stokes.ε)
     shear2center!(stokes.ε_pl)
 
-    # accumulate plastic strain tensor
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     stokes.λ .= λ
     accumulate_vol!(stokes.EVol_pl, stokes.ε_vol_pl, dt)
@@ -468,17 +422,7 @@ function _solve!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (
-        iter = iter,
-        err_evo1 = err_evo1,
-        err_evo2 = err_evo2,
-        norm_Rx = norm_Rx,
-        norm_Ry = norm_Ry,
-        norm_Rz = norm_Rz,
-        norm_∇V = norm_∇V,
-        time = wtime0,
-        av_time = av_time,
-    )
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
 end
 
 function _solve!(
@@ -514,33 +458,23 @@ function _solve!(
         b_width = (4, 4, 4),
         verbose = true,
         viscosity_relaxation = 1.0e-2,
-        λ_relaxation = 0.2,
+        λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         kwargs...,
     ) where {N}
 
-    ## UNPACK
-
-    # solver related
-    ϵ_rel = pt_stokes.ϵ_rel
-    ϵ_abs = pt_stokes.ϵ_abs
-    # geometry
-    di = grid.di
-    _di = grid._di
-    di = di isa NamedTuple ? di.center : di
+    (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve!`")
-    _di = _di isa NamedTuple ? _di.center : _di
+    _di = grid._di.center
     ni = size(stokes.P)
     (; η, η_vep) = stokes.viscosity
 
-    # errors
     # the residual norms count each overlap entry on its owner only
     weightRx, weightRy, weightRz = map(R -> owned_cells(R, (1, 1, 1)), @residuals(stokes.R))
     weightRP = owned_cells(stokes.R.RP)
     err_it1 = 1.0
     err = Inf
     iter = 0
-    cont = 0
     err_evo1 = Float64[]
     err_evo2 = Int64[]
     norm_Rx = Float64[]
@@ -555,15 +489,12 @@ function _solve!(
     λv_xz = @zeros(size(stokes.τ.xz)...)
     λv_xy = @zeros(size(stokes.τ.xy)...)
 
-    # solver loop
     wtime0 = 0.0
     ητ = deepcopy(η)
 
-    # compute buoyancy forces and viscosity
     compute_ρg!(ρg, phase_ratios, rheology, args)
     compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff)
 
-    # convert displacement to velocity
     displacement2velocity!(stokes, dt, flow_bcs)
 
     while iter < 2 || (((err / err_it1) > ϵ_rel && err > ϵ_abs) && iter ≤ iterMax)
@@ -592,10 +523,8 @@ function _solve!(
                 stokes.∇V, @strain(stokes)..., @velocity(stokes)..., _di
             )
 
-            # Update buoyancy
             update_ρg!(ρg, phase_ratios, rheology, args)
 
-            # Update viscosity
             update_viscosity_τII!(
                 stokes,
                 phase_ratios,
@@ -611,7 +540,6 @@ function _solve!(
                 @plastic_strain(stokes),
                 stokes.EII_pl,
                 stokes.ε_vol_pl,
-                stokes.EVol_pl,
                 @tensor_center(stokes.τ),
                 (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
                 @tensor_center(stokes.τ_o),
@@ -629,7 +557,6 @@ function _solve!(
                 pt_stokes.θ_dτ,
                 rheology,
                 phase_ratios.center,
-                phase_ratios.vertex,
                 phase_ratios.xy,
                 phase_ratios.yz,
                 phase_ratios.xz,
@@ -638,7 +565,7 @@ function _solve!(
             update_halo!(stokes.τ.xz)
             update_halo!(stokes.τ.xy)
 
-            @hide_communication b_width begin # communication/computation overlap
+            @hide_communication b_width begin
                 @parallel compute_V!(
                     @velocity(stokes)...,
                     @residuals(stokes.R)...,
@@ -649,7 +576,6 @@ function _solve!(
                     pt_stokes.ηdτ,
                     _di,
                 )
-                # apply boundary conditions
                 velocity2displacement!(stokes, dt)
                 flow_bcs!(stokes, flow_bcs)
                 update_halo!(@velocity(stokes)...)
@@ -658,8 +584,6 @@ function _solve!(
 
         iter += 1
         if iter % nout == 0 && iter > 1
-            cont += 1
-
             for (norm_Ri, Ri, weightRi) in zip((norm_Rx, norm_Ry, norm_Rz), @residuals(stokes.R), (weightRx, weightRy, weightRz))
                 push!(
                     norm_Ri,
@@ -668,7 +592,7 @@ function _solve!(
             end
 
             push!(norm_∇V, masked_norm_mpi(weightRP, stokes.R.RP) / (nx_g() * ny_g() * nz_g()))
-            err = max(norm_Rx[cont], norm_Ry[cont], norm_Rz[cont], norm_∇V[cont])
+            err = max(norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end])
             push!(err_evo1, err)
             push!(err_evo2, iter)
             err_it1 = max(norm_Rx[1], norm_Ry[1], norm_Rz[1], norm_∇V[1])
@@ -680,10 +604,10 @@ function _solve!(
                     iter,
                     err,
                     rel_err,
-                    norm_Rx[cont],
-                    norm_Ry[cont],
-                    norm_Rz[cont],
-                    norm_∇V[cont]
+                    norm_Rx[end],
+                    norm_Ry[end],
+                    norm_Rz[end],
+                    norm_∇V[end]
                 )
             end
             isnan(err) && error("NaN(s)")
@@ -694,21 +618,18 @@ function _solve!(
         end
     end
 
-    av_time = wtime0 / (iter - 1) # average time per iteration
+    av_time = wtime0 / (iter - 1)
 
-    # compute vorticity
     @parallel (@idx ni .+ 1) compute_vorticity!(
         stokes.ω.yz, stokes.ω.xz, stokes.ω.xy, @velocity(stokes)..., grid._di.velocity...
     )
 
     update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)
 
-    # Interpolate shear components to cell center arrays
     shear2center!(stokes.ε)
     shear2center!(stokes.ε_pl)
     shear2center!(stokes.Δε)
 
-    # accumulate plastic strain tensor
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     stokes.λ .= λ
     stokes.λv_yz .= λv_yz
@@ -719,17 +640,7 @@ function _solve!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (
-        iter = iter,
-        err_evo1 = err_evo1,
-        err_evo2 = err_evo2,
-        norm_Rx = norm_Rx,
-        norm_Ry = norm_Ry,
-        norm_Rz = norm_Rz,
-        norm_∇V = norm_∇V,
-        time = wtime0,
-        av_time = av_time,
-    )
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
 end
 
 function _solve!(

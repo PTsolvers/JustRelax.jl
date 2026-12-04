@@ -70,8 +70,6 @@ end
         phase_vertex, phase_center, rheology, dt
     )
 
-
-    # @inbounds begin
     phase = phase_vertex[i + 1, j + 1]
     GN = fn_ratio(get_shear_modulus, rheology, phase)
     phase = phase_vertex[i + 1, j]
@@ -204,7 +202,6 @@ end
         # maximum eigenvalue estimate
         λmaxVy[i, j] = inv(Dy_ij) * (Cyx + Cyy)
     end
-    # end
 
     return nothing
 end
@@ -475,16 +472,9 @@ end
 """
     update_α_β!(βV, αV, dτV, cV)
 
-Generic N-dimensional version (2D and 3D) of the acceleration parameters update.
-
-Updates the damping parameters `βV` and `αV` for each velocity component based on
-the pseudo-time step `dτV` and the preconditioner diagonal `cV`.
-
-# Arguments
-- `βV::NTuple{N, AbstractArray{T, N}}`: Tuple of damping parameters β for each velocity component
-- `αV::NTuple{N, AbstractArray{T, N}}`: Tuple of acceleration parameters α for each velocity component
-- `dτV::NTuple{N, AbstractArray{T, N}}`: Tuple of pseudo-time steps for each velocity component
-- `cV::NTuple{N, AbstractArray{T, N}}`: Tuple of preconditioner diagonal entries for each velocity component
+Set `βV = 2dτV / (2 + cV dτV)` and `αV = (2 - cV dτV) / (2 + cV dτV)` from the
+pseudo-time step `dτV` and the damping coefficient `cV`. Each argument is an
+`N`-tuple holding one array per velocity component (`N = 2` or `3`).
 """
 function update_α_β!(
         βV::NTuple{N, AbstractArray{T, N}},
@@ -520,18 +510,9 @@ end
 """
     update_dτV_α_β!(dτV, βV, αV, cV, λmaxV, CFL_v)
 
-Generic N-dimensional version (2D and 3D) for updating pseudo-time step and acceleration parameters.
-
-Computes the pseudo-time step `dτV` from the maximum eigenvalue estimate `λmaxV` and CFL number,
-then updates the damping parameters `βV` and acceleration parameters `αV` accordingly.
-
-# Arguments
-- `dτV::NTuple{N, AbstractArray{T, N}}`: Tuple of pseudo-time steps for each velocity component
-- `βV::NTuple{N, AbstractArray{T, N}}`: Tuple of damping parameters β for each velocity component
-- `αV::NTuple{N, AbstractArray{T, N}}`: Tuple of acceleration parameters α for each velocity component
-- `cV::NTuple{N, AbstractArray{T, N}}`: Tuple of preconditioner diagonal entries for each velocity component
-- `λmaxV::NTuple{N, AbstractArray{T, N}}`: Tuple of maximum eigenvalue estimates for each velocity component
-- `CFL_v::Real`: CFL number for velocity
+Set the pseudo-time step `dτV = 2 CFL_v / √λmaxV` from the maximum eigenvalue
+estimate `λmaxV`, then `βV` and `αV` as in `update_α_β!`. Array arguments are
+`N`-tuples holding one array per velocity component (`N = 2` or `3`).
 """
 function update_dτV_α_β!(
         dτV::NTuple{N, AbstractArray{T, N}},

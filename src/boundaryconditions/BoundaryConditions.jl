@@ -55,8 +55,6 @@ function thermal_bcs!(T::AbstractArray, bcs::TemperatureBoundaryConditions)
     return nothing
 end
 
-# @inline thermal_bcs!(thermal::ThermalArrays, bcs::TemperatureBoundaryConditions) = thermal_bcs!(thermal.T, bcs)
-
 """
     flow_bcs!(stokes, bcs::VelocityBoundaryConditions)
     flow_bcs!(stokes, bcs::DisplacementBoundaryConditions)

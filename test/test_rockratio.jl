@@ -356,4 +356,85 @@ end
 
         finalize_global_grid(; finalize_MPI = false)
     end
+
+    @testset "extend_velocity_into_air! 2D periodic" begin
+        # Rock fills cell rows 1:j0 and x is periodic. The Vy faces of the last column reach
+        # one row higher, so that the dry face (1, j0 + 2) has an active neighbour across the seam.
+        nx, ny = 8, 8
+        j0 = 4
+        init_global_grid(nx, ny, 1; init_MPI = !JustRelax.MPI.Initialized())
+        bcs = VelocityBoundaryConditions(;
+            free_slip = (left = false, right = false, top = true, bot = true),
+            no_slip = (left = false, right = false, top = false, bot = false),
+            periodic = (left = true, right = true, top = false, bot = false),
+        )
+        stokes = StokesArrays(backend, (nx, ny), bcs)
+        ϕ = JustRelax2D.RockRatio(backend, nx, ny)
+        ϕVx = zeros(nx + 1, ny)
+        ϕVx[:, 1:j0] .= 1.0
+        ϕVy = zeros(nx, ny + 1)
+        ϕVy[:, 1:(j0 + 1)] .= 1.0
+        ϕVy[nx, j0 + 2] = 1.0
+        ϕ.Vx .= PTArray(backend)(ϕVx)
+        ϕ.Vy .= PTArray(backend)(ϕVy)
+
+        # active Vx faces hold their row index, active Vy faces their column index
+        Vx = zeros(size(stokes.V.Vx))
+        Vx[:, 2:(end - 1)] .= (1:ny)' .* (ϕVx .> 0)
+        Vy = zeros(size(stokes.V.Vy))
+        Vy[2:(end - 1), :] .= (1:nx) .* (ϕVy .> 0)
+        stokes.V.Vx .= PTArray(backend)(Vx)
+        stokes.V.Vy .= PTArray(backend)(Vy)
+
+        JR2K.extend_velocity_into_air!(stokes, ϕ, bcs)
+        Vx = Array(stokes.V.Vx)
+        Vy = Array(stokes.V.Vy)
+
+        # the seam face is an unknown and is extended; face 1 is its copy
+        @test Vx[nx + 1, j0 + 2] == j0
+        @test Vx[1, j0 + 2] == j0
+        # neighbours wrap across the seam: face (1, j0 + 2) averages (1, j0 + 1) and (nx, j0 + 2)
+        @test Vy[2, j0 + 2] == (1 + nx) / 2
+        @test Vy[end, j0 + 2] == Vy[2, j0 + 2]
+
+        finalize_global_grid(; finalize_MPI = false)
+    end
+
+    @testset "extend_velocity_into_air! 2D displacement" begin
+        # Same layering as the velocity test; the displacement must carry the same extension,
+        # and the velocity ghosts must follow the free-slip walls.
+        nx, ny = 8, 8
+        j0 = 4
+        dt = 0.5
+        init_global_grid(nx, ny, 1; init_MPI = !JustRelax.MPI.Initialized())
+        stokes = StokesArrays(backend, (nx, ny))
+        ϕ = JustRelax2D.RockRatio(backend, nx, ny)
+        ϕVx = zeros(nx + 1, ny)
+        ϕVx[:, 1:j0] .= 1.0
+        ϕVy = zeros(nx, ny + 1)
+        ϕVy[:, 1:(j0 + 1)] .= 1.0
+        ϕ.Vx .= PTArray(backend)(ϕVx)
+        ϕ.Vy .= PTArray(backend)(ϕVy)
+
+        Vx = zeros(size(stokes.V.Vx))
+        Vx[:, 2:(end - 1)] .= (1:(nx + 1)) .* (ϕVx .> 0)
+        Vy = zeros(size(stokes.V.Vy))
+        Vy[2:(end - 1), :] .= (1:nx) .* (ϕVy .> 0)
+        stokes.V.Vx .= PTArray(backend)(Vx)
+        stokes.V.Vy .= PTArray(backend)(Vy)
+        stokes.U.Ux .= PTArray(backend)(Vx .* dt)
+        stokes.U.Uy .= PTArray(backend)(Vy .* dt)
+
+        bcs = DisplacementBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+        JR2K.extend_velocity_into_air!(stokes, ϕ, bcs)
+        Vx = Array(stokes.V.Vx)
+        Vy = Array(stokes.V.Vy)
+
+        @test Vy[2, j0 + 2] == 1
+        @test Vy[1, j0 + 2] == Vy[2, j0 + 2] # free-slip ghost
+        @test Array(stokes.U.Ux) ≈ Vx .* dt
+        @test Array(stokes.U.Uy) ≈ Vy .* dt
+
+        finalize_global_grid(; finalize_MPI = false)
+    end
 end

@@ -351,23 +351,32 @@ displacement gets the same extension, because the next solve rebuilds the veloci
 Inactive faces take no part in the reduced operator, so the extension leaves the
 converged solution unchanged. It gives a face that the marker chain activates in the
 next time step the value of its neighbours as initial guess instead of zero. Faces with
-no active neighbour are left unchanged. Particle and marker-chain advection after the
-solve see the extended values in the first air layer.
+no active neighbour are left unchanged, and without any inactive face the call does
+nothing. Particle and marker-chain advection after the solve see the extended values in
+the first air layer.
 """
 function extend_velocity_into_air!(stokes, ϕ::JustRelax.RockRatio, flow_bcs)
+    V = @velocity(stokes)
+    ϕV = ntuple(d -> (ϕ.Vx, ϕ.Vy, ϕ.Vz)[d], Val(length(V)))
+    has_inactive_face(ϕV) || return nothing
     periodic = periodic_dims(stokes)
-    extend_into_air!(@velocity(stokes), ϕ, periodic, flow_bcs)
-    extend_displacement_into_air!(stokes, ϕ, periodic, flow_bcs)
+    extend_into_air!(V, ϕV, periodic, flow_bcs)
+    extend_displacement_into_air!(stokes, ϕV, periodic, flow_bcs)
     return nothing
 end
 
-extend_displacement_into_air!(stokes, ϕ, periodic, ::VelocityBoundaryConditions) = nothing
-function extend_displacement_into_air!(stokes, ϕ, periodic, flow_bcs::DisplacementBoundaryConditions)
-    return extend_into_air!(@displacement(stokes), ϕ, periodic, flow_bcs)
+# Global, so that every rank takes the same branch: the halo exchange is collective.
+function has_inactive_face(ϕV)
+    n = sum(A -> count(!variational_active, A), ϕV)
+    return MPI.Allreduce(n, MPI.SUM, MPI.COMM_WORLD) > 0
 end
 
-function extend_into_air!(V, ϕ::JustRelax.RockRatio, periodic, flow_bcs)
-    ϕV = (ϕ.Vx, ϕ.Vy, ϕ.Vz)
+extend_displacement_into_air!(stokes, ϕV, periodic, ::VelocityBoundaryConditions) = nothing
+function extend_displacement_into_air!(stokes, ϕV, periodic, flow_bcs::DisplacementBoundaryConditions)
+    return extend_into_air!(@displacement(stokes), ϕV, periodic, flow_bcs)
+end
+
+function extend_into_air!(V, ϕV, periodic, flow_bcs)
     for (d, Vd) in enumerate(V)
         @parallel (@idx size(ϕV[d])) _extend_velocity_into_air!(Vd, ϕV[d], d, periodic)
     end

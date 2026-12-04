@@ -354,6 +354,16 @@ end
         @test Vx[i, j0 + 3] == 0
         @test Vy[i + 1, j0 + 3] == 0
 
+        # without inactive faces the call is a no-op: the free-slip ghost column is not refreshed
+        @test JR2K.has_inactive_face((ϕ.Vx, ϕ.Vy))
+        ϕ.Vx .= 1.0
+        ϕ.Vy .= 1.0
+        @test !JR2K.has_inactive_face((ϕ.Vx, ϕ.Vy))
+        Vy[1, :] .= -1.0
+        stokes.V.Vy .= PTArray(backend)(Vy)
+        JR2K.extend_velocity_into_air!(stokes, ϕ, bcs)
+        @test Array(stokes.V.Vy) == Vy
+
         finalize_global_grid(; finalize_MPI = false)
     end
 

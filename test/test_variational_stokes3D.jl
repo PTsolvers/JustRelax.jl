@@ -1224,7 +1224,7 @@ else
         )
 
         # Air in the top two cell layers: dry pressure cells and faces are eliminated, the
-        # rest converges.
+        # rest converges. The first dry Vz layer carries the extension into the air.
         function cut_mask_solution_is_consistent()
             ϕ = full_rock()
             for f in (:center, :Vx, :Vy, :xy)
@@ -1240,7 +1240,8 @@ else
             stokes, out = run(solve_VariationalStokes!, ϕ; kwargs = opts)
             P, Vz = Array(stokes.P), Array(stokes.V.Vz)
             return all(isfinite, Vz) && all(iszero, P[:, :, (n[3] - 1):end]) &&
-                all(iszero, Vz[2:(end - 1), 2:(end - 1), n[3]:end]) &&
+                all(iszero, Vz[2:(end - 1), 2:(end - 1), (n[3] + 1):end]) &&
+                any(!iszero, Vz[2:(end - 1), 2:(end - 1), n[3]]) &&
                 last(out.err_evo1) < first(out.err_evo1)
         end
         @test cut_mask_solution_is_consistent()

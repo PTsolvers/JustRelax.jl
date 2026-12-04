@@ -375,14 +375,14 @@ function _solve_VariationalDYREL!(
     # absorb plastic pressure correction into P (mirrors APT: stokes.P .= θ = P + ΔPψ)
     @. stokes.P += stokes.ΔPψ
 
+    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
+
     # refresh the ∇V diagnostic from the converged velocity field (masked); it is no longer stored
     # inside the fused DYREL/PH loop (see compute_∇V_strain_rate_RP!)
     @parallel (@idx ni) compute_∇V!(stokes.∇V, @velocity(stokes), ϕ, _di.vertex)
 
     # compute vorticity
     compute_vorticity!(stokes, _di, ni, dim)
-
-    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
 
     # the last Powell-Hestenes pass leaves the outermost vertex stresses one-sided
     update_variational_stress_halo!(stokes, dim, linear_viscosity)

@@ -356,12 +356,12 @@ function _solve_VS!(
         end
     end
 
+    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
+
     # compute vorticity
     @parallel (@idx ni .+ 1) compute_vorticity!(
         stokes.ω.xy, @velocity(stokes)..., _di.velocity[1], _di.velocity[2]
     )
-
-    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
 
     update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)
 

@@ -78,6 +78,16 @@ end
                 periodic = (left = true, right = true, top = false, bot = false),
             )
 
+            # a prescribed flux excludes the other conditions on the same face
+            @test_throws "Incompatible boundary conditions on the left boundary" TemperatureBoundaryConditions(;
+                constant_flux = (left = 0.1,),
+            )
+            @test_throws "Incompatible boundary conditions on the top boundary" TemperatureBoundaryConditions(;
+                no_flux = inactive,
+                constant_flux = (top = 0.0,),
+                constant_value = (top = 273.0,),
+            )
+
             # only 4-face (2D) and 6-face (3D) boundary tuples are accepted
             @test_throws "must use 4 (2D) or 6 (3D) faces" TemperatureBoundaryConditions(;
                 no_flux = (left = true, right = true, top = false, bot = false, front = false),

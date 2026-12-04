@@ -1,7 +1,7 @@
 # Shared project guidance
 
 [`AGENTS.md`](../AGENTS.md) is the startup authority for Codex and Claude.
-[`HANDOFF.md`](../HANDOFF.md) holds current project continuity; its update contract
+The local, git-ignored `HANDOFF.md` holds current project continuity; its update contract
 is in `AGENTS.md`. The [implementation plan](../AGENT_GUIDANCE_PLAN.md) records why
 this layout was introduced. Read this file before changing instructions or skills.
 
@@ -10,7 +10,7 @@ this layout was introduced. Read this file before changing instructions or skill
 | Content | Canonical home | Loading |
 |---|---|---|
 | Essential constraints, routing, handoff rules | root `AGENTS.md` | Codex project instructions; Claude imports through root `CLAUDE.md` |
-| Current work, decisions, checks, next steps | root `HANDOFF.md` | Agent reads on startup and maintains during meaningful work |
+| Current work, decisions, checks, next steps | local `HANDOFF.md` (git-ignored, ≤60 lines) | Agent reads on startup if present and maintains during meaningful work |
 | Area-specific facts and constraints | `.agents/*.md` | Agent selects from the startup task table before working in that area |
 | Multi-step task workflows | `.agents/skills/justrelax-*/SKILL.md` | Codex repository skill discovery; Claude discovery through linked directories |
 | Claude adapter | root `CLAUDE.md`, `.claude/skills/` | Import and relative symlinks; no duplicate project policy |

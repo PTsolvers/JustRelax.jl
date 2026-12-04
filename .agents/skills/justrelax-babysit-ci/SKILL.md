@@ -31,7 +31,7 @@ Paths below are relative to the repository root.
    git branch --show-current
    gh run list --branch <branch> --limit 5
    gh pr checks <PR_NUMBER>
-   gh run view <RUN_ID> --log-failed
+   gh run view <RUN_ID> --log-failed > "${TMPDIR:-/tmp}/ci.log"  # then grep; logs are long
    ```
 
 2. Read failing logs before acting. Distinguish code failures, setup failures,

@@ -1,3 +1,6 @@
+# Local agent continuity snapshot
+HANDOFF.md
+
 # Pkg
 Manifest.toml
 Manifest-v*.toml

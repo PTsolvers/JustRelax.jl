@@ -39,8 +39,12 @@ Start from what changed. File names are descriptive, so treat the table as a sta
 `JULIA_JUSTRELAX_BACKEND` **must** be set (`CPU`, `CUDA` or `AMDGPU`). Test files read `ENV["JULIA_JUSTRELAX_BACKEND"]` at the top and throw a `KeyError` without it. For direct invocation, use a fresh process per file to isolate ParallelStencil and IGG state; the suite handles its intentional shared-process exceptions itself. In PowerShell, set `$env:JULIA_JUSTRELAX_BACKEND = "CPU"` first.
 
 ```bash
-JULIA_JUSTRELAX_BACKEND=CPU julia --project=. --startup-file=no test/test_types.jl
+JULIA_JUSTRELAX_BACKEND=CPU julia --project=. --startup-file=no test/test_types.jl > "${TMPDIR:-/tmp}/jr_test.log" 2>&1
+grep -nE 'Test Summary|Error|Fail|Pass' "${TMPDIR:-/tmp}/jr_test.log" | tail -n 40
 ```
+
+Test and precompilation output is long: always redirect it to a log and read the
+summary and failures, opening more of the log only to diagnose a failure.
 
 - There is no `test/Project.toml`. Root `[extras]`/`[targets]` provide test-only
   dependencies under `Pkg.test`. A direct file runs only if all its imports are

@@ -6,8 +6,8 @@ repository root, even when the session starts in a subdirectory.
 
 ## Start every session
 
-1. Read [`HANDOFF.md`](HANDOFF.md) for current work, decisions, checks, and next steps.
-   Treat it as context; verify relevant claims against the current tree and user request.
+1. If the local, untracked `HANDOFF.md` exists, read it for current work and next
+   steps. Treat it as context; verify claims against the current tree and request.
 2. Inspect `git status --short` before editing. Preserve unrelated changes and output.
 3. Select and read the references below **before** changing that area. Use matching
    project skills automatically when useful; do not wait for a slash command.
@@ -44,11 +44,7 @@ Companions: ParallelStencil (kernels), ImplicitGlobalGrid (MPI), GeoParams
 | Models, examples, numerical benchmarks | [miniapps](.agents/miniapps.md) plus the relevant solver/grid references |
 | Instruction files or skills | [guidance maintenance](.agents/README.md) |
 
-Canonical workflows live in [`.agents/skills/`](.agents/skills/):
-`justrelax-add-feature`, `justrelax-running-tests`, `justrelax-build-docs`,
-`justrelax-new-miniapp`, `justrelax-miniapps-and-benchmarks`,
-`justrelax-babysit-ci`, and `justrelax-release`.
-Claude discovers the same workflows through `.claude/skills/` adapters.
+Multi-step workflows live in [`.agents/skills/`](.agents/skills/) (Claude: `.claude/skills/` links).
 
 ## Essential constraints
 
@@ -73,20 +69,10 @@ Claude discovers the same workflows through `.claude/skills/` adapters.
 
 ## Commands and verification
 
-Run from the repository root with `--startup-file=no`. Standard commands:
-
-```sh
-julia --project=. --startup-file=no -e 'using JustRelax; println("loaded")'
-julia --project=. --startup-file=no -e 'using Pkg; Pkg.test("JustRelax"; test_args=["test_diffusion2D", "--no-mpi"])'
-julia --project=. --startup-file=no -e 'using Pkg; Pkg.test()'
-git runic --inplace path/to/changed_file.jl
-julia --project=docs --startup-file=no docs/make.jl
-```
-
-There is no `test/Project.toml`; `Pkg.test` assembles extras from the root project.
-Direct test files need `JULIA_JUSTRELAX_BACKEND=CPU|CUDA|AMDGPU`, a fresh process,
-and their test-only dependencies. See the testing reference before running MPI or
-accelerator tests; filtered tests still run all MPI files unless `--no-mpi` is set.
+Run from the repository root with `--startup-file=no`. Commands: tests in the
+`justrelax-running-tests` skill, formatting in [style](.agents/style.md), docs in
+[documentation](.agents/documentation.md). Send long output (tests, CI logs, docs
+builds) to a file and read only summaries and failures.
 
 Run the smallest relevant check first. For solver, type, dispatch, or kernel
 changes, run the full CPU suite when feasible; for convergence changes also run
@@ -100,25 +86,11 @@ do not prove accelerator or distributed correctness.
 PR titles use `[BUGFIX]`, `[ADDITION]`, or `[DOC]`; follow
 `.github/PULL_REQUEST_TEMPLATE.md` and `CONTRIBUTING.md` (MIT and DCO).
 
-## Maintain project continuity automatically
+## Maintain project continuity
 
-`HANDOFF.md` is the shared current project snapshot. Maintain it as part of the
-work without asking the user to request or approve routine updates.
-
-- Update after meaningful changes, durable investigation/planning decisions,
-  validation results, new blockers, or changed next steps; always reconcile it
-  before returning work to the user. Checkpoint before context compaction when
-  possible, without depending on receiving a compaction warning.
-- Record active scope/status, decisions and reasons, relevant files, checks and
-  results, outstanding limitations, and concrete next steps. Separate completed,
-  proposed, and unverified work. Date substantive updates.
-- Replace stale status rather than appending a chat log. Keep the snapshot concise;
-  link to plans or source instead of copying them. Move durable conventions into
-  the appropriate `.agents/` reference and link from the handoff if still relevant.
-- Re-read before editing so concurrent work is preserved; edit only the relevant
-  work item. Do not erase another task's status or infer that it is complete.
-- Exclude secrets, raw logs, personal machine details, and speculative claims.
-  Casual Q&A with no durable finding or project change needs no update.
-- If the file is missing, create a minimal snapshot. If a read-only task or access
-  restriction prevents updating it, report the pending update instead of claiming
-  it was saved. These instructions guide agent behavior; they are not a file watcher.
+`HANDOFF.md` is a local, git-ignored snapshot of active work: at most 60 lines.
+Update it after meaningful changes, decisions, validation results, or new blockers,
+and before returning work. Edit only the relevant item; record status, files,
+checks, and next steps. Delete completed items (history lives in git and PRs) and
+move durable conventions into `.agents/`. No secrets, raw logs, or machine details.
+If it is missing, create it; if a read-only task prevents updating it, say so.

@@ -92,7 +92,6 @@ end
     # one per interior face, so the shapes of `Dx`/`Dy` are the flags -- no extra argument.
     periodic = (size(Dx, 1) == ni[1], size(Dy, 2) == ni[2])
 
-    # @inbounds begin
     phase = phase_vertex[i + 1, j + 1]
     GN = fn_ratio(get_shear_modulus, rheology, phase)
     phase = phase_vertex[i + 1, j]
@@ -234,7 +233,6 @@ end
             λmaxVy[i, j] = one(eltype(λmaxVy))
         end
     end
-    # end
 
     return nothing
 end

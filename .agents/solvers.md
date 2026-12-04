@@ -49,7 +49,7 @@ through `JustRelax.legacy_uniform_grid`, which rebuilds a uniform `Geometry` —
 reconstructs the *global* domain from `nx_g()`/`ny_g()`/`nz_g()`.
 
 Keywords: `iterMax = 50e3`, `iterMin = 1e2`, `nout = 500`, `viscosity_cutoff = (-Inf, Inf)`,
-`viscosity_relaxation = 1e-2`, `λ_relaxation = 0.2`, `strain_increment = false`,
+`viscosity_relaxation = 1e-2`, `λ_relaxation = 1`, `strain_increment = false`,
 `free_surface = false`, `b_width = (4, 4, 0)`, `verbose = true`. Defaults differ slightly
 between the four forms — read the method you are calling.
 
@@ -101,7 +101,7 @@ surface explicitly. Refresh the mask each step with
 
 Extra keywords beyond `solve!`: `air_phase::Integer = 0` (phase excluded from material
 averages; `0` disables), `strain_increment = false` (accumulate strain increments, for
-large deformation), `λ_relaxation = 0.2`, `free_surface = false`.
+large deformation), `λ_relaxation = 1`, `free_surface = false`.
 
 Pressure convention: a cell whose center fraction is invalid has its pressure degree of
 freedom eliminated, and `compute_variational_P!` sets `P[i,j] = RP[i,j] = 0` there. So

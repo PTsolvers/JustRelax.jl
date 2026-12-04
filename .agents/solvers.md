@@ -101,7 +101,7 @@ surface explicitly. Refresh the mask each step with
 
 Extra keywords beyond `solve!`: `air_phase::Integer = 0` (phase excluded from material
 averages; `0` disables), `strain_increment = false` (accumulate strain increments, for
-large deformation), `λ_relaxation = 0.2`, `free_surface = false`.
+large deformation), `λ_relaxation = 0.2` (3D: `1`), `free_surface = false`.
 
 Pressure convention: a cell whose center fraction is invalid has its pressure degree of
 freedom eliminated, and `compute_variational_P!` sets `P[i,j] = RP[i,j] = 0` there. So

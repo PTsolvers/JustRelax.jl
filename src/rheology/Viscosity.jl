@@ -359,9 +359,6 @@ end
         η, ν, ratios_center, Axx, Ayy, Axyv, args, rheology, air_phase::Integer, cutoff, fn_viscosity::F1, fn_args::F2
     ) where {F1, F2}
 
-    # convenience closure
-    Base.@propagate_inbounds @inline gather(A) = _gather(A, I...)
-
     @inbounds begin
         # cache
         A = Axx[I...], Ayy[I...], Axyv[I...]
@@ -371,7 +368,6 @@ end
 
         # argument fields at local index
         args_ij = fn_args(args, I...)
-        # args_ij = local_viscosity_args(args, I...)
 
         # local phase ratio, with the air dropped if requested
         ratio_ij = viscosity_phase_ratio(air_phase, @cell(ratios_center[I...]))
@@ -483,7 +479,6 @@ getindex_or_scalar(A::Number, I::Vararg{Integer, N}) where {N} = A
     args = (; args0...)
     v = getindex_or_scalar.(values(args), I...)
     T_ijk = getindex_or_scalar(T, I .+ 1...)
-    # local_args = (; T=T_ijk, zip(keys(args), v)..., dt = Inf, τII_old = 0.0)
     local_args = merge(
         (; zip(keys(args), v)...),
         (; T = T_ijk, dt = Inf, τII_old = 0.0)
@@ -587,23 +582,6 @@ end
         inv(η)
     end
 end
-
-# @generated function compute_phase_viscosity_εII(
-#         rheology::NTuple{N, AbstractMaterialParamsStruct}, ratio, εII::T, args
-#     ) where {N, T}
-#     return quote
-#         Base.@_inline_meta
-#         η = zero(T)
-#         Base.@nexprs $N i -> (
-#             η += if iszero(ratio[i])
-#                 zero(T)
-#             else
-#                 compute_viscosity_εII(rheology[i].CompositeRheology[1], εII, args) * ratio[i]
-#             end
-#         )
-#         return η
-#     end
-# end
 
 """
     viscosity_phase_ratio(air_phase, ratio)

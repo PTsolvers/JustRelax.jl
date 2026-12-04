@@ -357,15 +357,6 @@ end
 """
     isvalid_velocity(ϕ::JustRelax.RockRatio, inds...)
 
-Check if the velocity components at the given indices are not nullspaces in 2D.
-"""
-Base.@propagate_inbounds @inline function isvalid_velocity(ϕ::JustRelax.RockRatio, i, j)
-    return isvalid(ϕ.Vx, i, j) * isvalid(ϕ.Vy, i, j)
-end
-
-"""
-    isvalid_velocity(ϕ::JustRelax.RockRatio, inds...)
-
 Check if the velocity components at the given indices are not nullspaces in 3D.
 """
 Base.@propagate_inbounds @inline function isvalid_velocity(ϕ::JustRelax.RockRatio, i, j, k)
@@ -479,63 +470,3 @@ end
 
 Base.@propagate_inbounds @inline isvalid(ϕ, I::Vararg{Integer, N}) where {N} =
     variational_active(ϕ[I...])
-
-######
-
-# """
-#     isvalid_c(ϕ::JustRelax.RockRatio, inds...)
-
-# Check if  `ϕ.center[inds...]` is a not a nullspace.
-
-# # Arguments
-# - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
-# - `inds`: Cartesian indices to check.
-# """
-# Base.@propagate_inbounds @inline function isvalid_c(ϕ::JustRelax.RockRatio, i, j)
-#     return isvalid(ϕ.center, i, j)
-# end
-
-# """
-#     isvalid_v(ϕ::JustRelax.RockRatio, inds...)
-
-# Check if  `ϕ.vertex[inds...]` is a not a nullspace.
-
-# # Arguments
-# - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
-# - `inds`: Cartesian indices to check.
-# """
-# Base.@propagate_inbounds @inline function isvalid_v(ϕ::JustRelax.RockRatio, i, j)
-#     return isvalid(ϕ.vertex, i, j)
-# end
-
-# """
-#     isvalid_vx(ϕ::JustRelax.RockRatio, inds...)
-
-# Check if  `ϕ.Vx[inds...]` is a not a nullspace.
-
-# # Arguments
-# - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
-# - `inds`: Cartesian indices to check.
-# """
-# Base.@propagate_inbounds @inline function isvalid_vx(ϕ::JustRelax.RockRatio, i, j)
-#     c = isvalid(ϕ.center, i, j) || isvalid(ϕ.center, i - 1, j)
-#     v = isvalid(ϕ.vertex, i, j) || isvalid(ϕ.vertex, i, j + 1)
-#     cv = c || v
-#     return cv || isvalid(ϕ.Vx, i, j)
-# end
-
-# """
-#     isvalid_vy(ϕ::JustRelax.RockRatio, inds...)
-
-# Check if  `ϕ.Vy[inds...]` is a not a nullspace.
-
-# # Arguments
-# - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
-# - `inds`: Cartesian indices to check.
-# """
-# Base.@propagate_inbounds @inline function isvalid_vy(ϕ::JustRelax.RockRatio, i, j)
-#     c = isvalid(ϕ.center, i, j) || isvalid(ϕ.center, i, j - 1)
-#     v = isvalid(ϕ.vertex, i, j) || isvalid(ϕ.vertex, i + 1, j)
-#     cv = c || v
-#     return cv || isvalid(ϕ.Vy, i, j)
-# end

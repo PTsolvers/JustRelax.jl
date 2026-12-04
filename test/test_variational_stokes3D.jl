@@ -466,7 +466,6 @@ else
             @plastic_strain(stokes),
             stokes.EII_pl,
             stokes.ε_vol_pl,
-            stokes.EVol_pl,
             @tensor_center(stokes.τ),
             (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
             @tensor_center(stokes.τ_o),
@@ -484,7 +483,6 @@ else
             θ_dτ,
             rheology,
             pr.center,
-            pr.vertex,
             pr.xy,
             pr.yz,
             pr.xz,
@@ -499,7 +497,6 @@ else
             @plastic_strain(stokes),
             stokes.EII_pl,
             stokes.ε_vol_pl,
-            stokes.EVol_pl,
             @tensor_center(stokes.τ),
             (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
             @tensor_center(stokes.τ_o),
@@ -517,7 +514,6 @@ else
             θ_dτ,
             rheology,
             pr.center,
-            pr.vertex,
             pr.xy,
             pr.yz,
             pr.xz,
@@ -780,7 +776,7 @@ else
     end
 
     stress_args2(stokes, Pin, λ, λv) = (
-        @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+        @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
         @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
         Pin, stokes.P, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
     )

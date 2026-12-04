@@ -594,17 +594,17 @@ end
 
 @inline pressure_dof(N) = prod(global_grid_size(N))
 
-# Viscosity residual of a nonlinear rheology: the RMS of |h(τ) - η| / η over the selected points,
-# recovered from the relaxed update η_new = η + ν (h(τ) - η). The momentum and continuity
+# Viscosity residual of a nonlinear rheology: the RMS of |log(h(τ) / η)| over the selected points,
+# recovered from the relaxed update log η_new = log η + ν log(h(τ) / η). The momentum and continuity
 # residuals use the stress of the previous viscosity, so they alone can be small while η is
 # still far from the viscosity its stress implies.
 function viscosity_residual(η_new, η_old, ν)
-    sum_sq = sum_mpi((a, b) -> abs2((a - b) / b), η_new, η_old)
+    sum_sq = sum_mpi((a, b) -> abs2(log(a / b)), η_new, η_old)
     return sqrt(sum_sq / sum_mpi(_ -> 1.0, η_old)) / ν
 end
 
 function viscosity_residual(η_new, η_old, ν, mask)
-    sum_sq = sum_mpi((m, a, b) -> m ? abs2((a - b) / b) : zero(a), mask, η_new, η_old)
+    sum_sq = sum_mpi((m, a, b) -> m ? abs2(log(a / b)) : zero(a), mask, η_new, η_old)
     return sqrt(sum_sq / max(sum_mpi(m -> m ? 1.0 : 0.0, mask), 1)) / ν
 end
 

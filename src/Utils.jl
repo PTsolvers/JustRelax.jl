@@ -664,9 +664,11 @@ take(fldr::String) = !isdir(fldr) && mkpath(fldr)
 """
     continuation_log(x_new, x_old, ν)
 
-Do a continuation step `exp((1-ν)*log(x_old) + ν*log(x_new))` with damping parameter `ν`
+Do a continuation step `exp((1-ν)*log(x_old) + ν*log(x_new))` with damping parameter `ν`;
+`ν = 1` returns `x_new` exactly.
 """
-@inline continuation_log(x_new, x_old, ν) = @fastmath exp((1 - ν) * log(x_old) + ν * log(x_new))
+@inline continuation_log(x_new, x_old, ν) =
+    isone(ν) ? x_new : @fastmath exp((1 - ν) * log(x_old) + ν * log(x_new))
 
 """
     continuation_linear(x_new, x_old, ν)

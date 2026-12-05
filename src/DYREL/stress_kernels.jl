@@ -178,7 +178,7 @@ end
     AII_0 = allzero(τxx, τyy, τxy) * eps()
     τII = second_invariant(τxx + AII_0, τyy - AII_0, τxy)
     ηi = compute_phase_viscosity(rheology, ratio, τII, compute_viscosity_τII, args_ij)
-    ηi = continuation_linear(ηi, η_old, ν)
+    ηi = continuation_log(ηi, η_old, ν)
     return clamp(ηi, cutoff...)
 end
 
@@ -186,7 +186,7 @@ end
     AII_0 = allzero(τxx, τyy, τzz, τyz, τxz, τxy) * eps()
     τII = second_invariant(τxx + AII_0, τyy - AII_0, τzz, τyz, τxz, τxy)
     ηi = compute_phase_viscosity(rheology, ratio, τII, compute_viscosity_τII, args_ij)
-    ηi = continuation_linear(ηi, η_old, ν)
+    ηi = continuation_log(ηi, η_old, ν)
     return clamp(ηi, cutoff...)
 end
 

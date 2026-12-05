@@ -118,7 +118,7 @@ end
 Update `stokes.viscosity.η` in place from the second invariant of the **deviatoric
 stress** (`τII`), evaluating `rheology` (a single `GeoParams.MaterialParams`, or one per
 phase when `phase_ratios` is given) at each cell and relaxing towards the new value with
-factor `relaxation` (`1.0` = no damping). `cutoff = (ηmin, ηmax)` clamps the result.
+factor `relaxation` in log space, `η_old^(1-relaxation) * η_new^relaxation` (`1.0` = no damping). `cutoff = (ηmin, ηmax)` clamps the result.
 `air_phase` (multi-phase form only) excludes that phase from the update.
 
 See also [`compute_viscosity_εII!`](@ref) for the strain-rate-invariant convention, and
@@ -192,7 +192,7 @@ end
 
         # compute and update stress viscosity
         ηi = fn_viscosity(rheology, AII, args_ij)
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -224,7 +224,7 @@ end
         # compute and update stress viscosity
         ηi = fn_viscosity(rheology, AII_ij, args_ij)
 
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -378,7 +378,7 @@ end
 
         # compute and update stress viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ij, AII, fn_viscosity, args_ij)
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -412,7 +412,7 @@ end
 
         # update stress and effective viscosity
         ηi = fn_viscosity(rheology, AII, args_ijk)
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -462,7 +462,7 @@ end
 
         # update stress and effective viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ijk, AII, fn_viscosity, args_ijk)
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 

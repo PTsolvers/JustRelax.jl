@@ -244,6 +244,8 @@ function _solve_VS!(
 
     av_time = wtime0 / (iter - 1)
 
+    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
+
     @parallel (@idx ni .+ 1) compute_vorticity!(
         stokes.ω.yz, stokes.ω.xz, stokes.ω.xy, @velocity(stokes)..., grid._di.velocity...
     )

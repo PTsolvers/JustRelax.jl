@@ -10,6 +10,7 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, ηv,
         γ_eff,
         di.center,
         di.vertex,
+        di.velocity,
         phase_ratios.vertex,
         phase_ratios.center,
         rheology,
@@ -66,7 +67,7 @@ end
 end
 
 @parallel_indices (i, j) function _Gershgorin_Stokes2D_SchurComplement!(
-        Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, di_center, di_vertex,
+        Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, di_center, di_vertex, di_velocity,
         phase_vertex, phase_center, rheology, dt
     )
 
@@ -91,8 +92,6 @@ end
         dy = @dy(di_vertex, j)
         _dx = inv(dx)
         _dy = inv(dy)
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
         _dxdy = _dx * _dy
         c43 = 4 / 3
         c23 = 2 / 3
@@ -113,28 +112,20 @@ end
         ηW = ηW / @muladd(1 + ηW * inv(GW * dt))
         ηE = ηE / @muladd(1 + ηE * inv(GE * dt))
 
-        # Precompute common terms
-        ηN_dy = ηN * _dy
-        ηS_dy = ηS * _dy
-        ηE_dx = ηE * _dx
-        ηW_dx = ηW * _dx
-        γE_dx = γE * _dx
-        γW_dx = γW * _dx
+        cN = ηN * _dy * inv(@dy(di_velocity[1], j + 1))
+        cS = ηS * _dy * inv(@dy(di_velocity[1], j))
+        cE = (γE + c43 * ηE) * _dx * inv(@dx(di_vertex, iE))
+        cW = (γW + c43 * ηW) * _dx * inv(@dx(di_vertex, i))
+        Dx_ij = Dx[i, j] = cN + cS + cE + cW
 
         # compute Gershgorin entries
-        Cxx = @muladd abs(ηN * _dy2) +
-            abs(ηS * _dy2) +
-            abs((γE + c43 * ηE) * _dx2) +
-            abs((γW + c43 * ηW) * _dx2) +
-            abs((ηN_dy + ηS_dy) * _dy + (γE_dx + γW_dx + c43 * (ηE_dx + ηW_dx)) * _dx)
+        Cxx = abs(cN) + abs(cS) + abs(cE) + abs(cW) + abs(Dx_ij)
 
         Cxy = @muladd abs((γE - c23 * ηE + ηN) * _dxdy) +
             abs((γE - c23 * ηE + ηS) * _dxdy) +
             abs((γW + ηN - c23 * ηW) * _dxdy) +
             abs((γW + ηS - c23 * ηW) * _dxdy)
 
-        # this is the preconditioner diagonal entry
-        Dx_ij = Dx[i, j] = @muladd (ηN_dy + ηS_dy) * _dy + (γE_dx + γW_dx + c43 * (ηE_dx + ηW_dx)) * _dx
         # maximum eigenvalue estimate
         λmaxVx[i, j] = inv(Dx_ij) * (Cxx + Cxy)
     end
@@ -158,8 +149,6 @@ end
         dy = @dy(di_center, j)
         _dx = inv(dx)
         _dy = inv(dy)
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
         _dxdy = _dx * _dy
         c43 = 4 / 3
         c23 = 2 / 3
@@ -177,28 +166,20 @@ end
         ηW = ηW / @muladd(1 + ηW * inv(GW * dt))
         ηE = ηE / @muladd(1 + ηE * inv(GE * dt))
 
-        # Precompute common terms
-        ηE_dx = ηE * _dx
-        ηW_dx = ηW * _dx
-        ηN_dy = ηN * _dy
-        ηS_dy = ηS * _dy
-        γN_dy = γN * _dy
-        γS_dy = γS * _dy
+        cE = ηE * _dx * inv(@dx(di_velocity[2], i + 1))
+        cW = ηW * _dx * inv(@dx(di_velocity[2], i))
+        cN = (γN + c43 * ηN) * _dy * inv(@dy(di_vertex, jN))
+        cS = (γS + c43 * ηS) * _dy * inv(@dy(di_vertex, j))
+        Dy_ij = Dy[i, j] = cE + cW + cN + cS
 
         # compute Gershgorin entries
-        Cyy = @muladd abs(ηE * _dx2) +
-            abs(ηW * _dx2) +
-            abs((γN + c43 * ηN) * _dy2) +
-            abs((γS + c43 * ηS) * _dy2) +
-            abs((γN_dy + γS_dy + c43 * (ηN_dy + ηS_dy)) * _dy + (ηE_dx + ηW_dx) * _dx)
+        Cyy = abs(cE) + abs(cW) + abs(cN) + abs(cS) + abs(Dy_ij)
 
         Cyx = @muladd abs((γN + ηE - c23 * ηN) * _dxdy) +
             abs((γN - c23 * ηN + ηW) * _dxdy) +
             abs((γS + ηE - c23 * ηS) * _dxdy) +
             abs((γS - c23 * ηS + ηW) * _dxdy)
 
-        # this is the preconditioner diagonal entry
-        Dy_ij = Dy[i, j] = @muladd (γN_dy + γS_dy + c43 * (ηN_dy + ηS_dy)) * _dy + (ηE_dx + ηW_dx) * _dx
         # maximum eigenvalue estimate
         λmaxVy[i, j] = inv(Dy_ij) * (Cyx + Cyy)
     end
@@ -219,6 +200,7 @@ function Gershgorin_Stokes3D_SchurComplement!(Dx, Dy, Dz, λmaxVx, λmaxVy, λma
         γ_eff,
         di.center,
         di.vertex,
+        di.velocity,
         phase_ratios.center,
         phase_ratios.yz,
         phase_ratios.xz,
@@ -274,7 +256,7 @@ Base.@propagate_inbounds @inline function _ηve_xy(η, phase_xy, rheology, dt, n
 end
 
 @parallel_indices (i, j, k) function _Gershgorin_Stokes3D_SchurComplement!(
-        Dx, Dy, Dz, λmaxVx, λmaxVy, λmaxVz, η, γ_eff, di_center, di_vertex,
+        Dx, Dy, Dz, λmaxVx, λmaxVy, λmaxVz, η, γ_eff, di_center, di_vertex, di_velocity,
         phase_center, phase_yz, phase_xz, phase_xy, rheology, dt, ϕ, ρgz
     )
 
@@ -292,9 +274,6 @@ end
         _dx = inv(@dx(di_center, i))
         _dy = inv(@dy(di_vertex, j))
         _dz = inv(@dz(di_vertex, k))
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
-        _dz2 = _dz * _dz
         _dxdy = _dx * _dy
         _dxdz = _dx * _dz
 
@@ -315,17 +294,18 @@ end
         γτW = γW - c23 * ηW
         γτE = γE - c23 * ηE
 
+        # Each neighbor couples through its own spacing: the cell width for the normal stress,
+        # the transverse spacing of the velocity grid for the shear stresses.
         Dx_ijk = Dx[i, j, k] = @muladd(
-            (ηN + ηS) * _dy2 +
-                (ηB + ηF) * _dz2 +
-                (γηE + γηW) * _dx2
+            γηW * _dx * inv(@dx(di_vertex, i)) + γηE * _dx * inv(@dx(di_vertex, iE)) +
+                ηS * _dy * inv(@dy(di_velocity[1], j)) + ηN * _dy * inv(@dy(di_velocity[1], j + 1)) +
+                ηB * _dz * inv(@dz(di_velocity[1], k)) + ηF * _dz * inv(@dz(di_velocity[1], k + 1))
         )
 
-        # ηve and γ_eff are nonnegative, so only the mixed-component coefficients can change sign.
+        # ηve and γ_eff are nonnegative, so only the mixed-component coefficients can change sign;
+        # the neighbor coefficients themselves sum to `Dx_ijk`.
         Cx = @muladd(
-            (γηE + γηW) * _dx2 +
-                (ηN + ηS) * _dy2 +
-                (ηB + ηF) * _dz2 +
+            Dx_ijk +
                 abs((γτE + ηN) * _dxdy) +
                 abs((γτE + ηS) * _dxdy) +
                 abs((γτW + ηN) * _dxdy) +
@@ -351,9 +331,6 @@ end
         _dx = inv(@dx(di_vertex, i))
         _dy = inv(@dy(di_center, j))
         _dz = inv(@dz(di_vertex, k))
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
-        _dz2 = _dz * _dz
         _dxdy = _dx * _dy
         _dydz = _dy * _dz
 
@@ -373,15 +350,13 @@ end
         γτN = γN - c23 * ηN
 
         Dy_ijk = Dy[i, j, k] = @muladd(
-            (ηE + ηW) * _dx2 +
-                (ηB + ηF) * _dz2 +
-                (γηN + γηS) * _dy2
+            ηW * _dx * inv(@dx(di_velocity[2], i)) + ηE * _dx * inv(@dx(di_velocity[2], i + 1)) +
+                γηS * _dy * inv(@dy(di_vertex, j)) + γηN * _dy * inv(@dy(di_vertex, jN)) +
+                ηB * _dz * inv(@dz(di_velocity[2], k)) + ηF * _dz * inv(@dz(di_velocity[2], k + 1))
         )
 
         Cy = @muladd(
-            (ηE + ηW) * _dx2 +
-                (γηN + γηS) * _dy2 +
-                (ηB + ηF) * _dz2 +
+            Dy_ijk +
                 abs((γτN + ηE) * _dxdy) +
                 abs((γτS + ηE) * _dxdy) +
                 abs((γτN + ηW) * _dxdy) +
@@ -407,9 +382,6 @@ end
         _dx = inv(@dx(di_vertex, i))
         _dy = inv(@dy(di_vertex, j))
         _dz = inv(@dz(di_center, k))
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
-        _dz2 = _dz * _dz
         _dxdz = _dx * _dz
         _dydz = _dy * _dz
 
@@ -429,15 +401,13 @@ end
         γτF = γF - c23 * ηF
 
         Dz_ijk = Dz[i, j, k] = @muladd(
-            (ηE + ηW) * _dx2 +
-                (ηN + ηS) * _dy2 +
-                (γηB + γηF) * _dz2
+            ηW * _dx * inv(@dx(di_velocity[3], i)) + ηE * _dx * inv(@dx(di_velocity[3], i + 1)) +
+                ηS * _dy * inv(@dy(di_velocity[3], j)) + ηN * _dy * inv(@dy(di_velocity[3], j + 1)) +
+                γηB * _dz * inv(@dz(di_vertex, k)) + γηF * _dz * inv(@dz(di_vertex, kF))
         )
 
         Cz = @muladd(
-            (ηE + ηW) * _dx2 +
-                (ηN + ηS) * _dy2 +
-                (γηB + γηF) * _dz2 +
+            Dz_ijk +
                 abs((γτB + ηE) * _dxdz) +
                 abs((γτB + ηW) * _dxdz) +
                 abs((γτF + ηE) * _dxdz) +

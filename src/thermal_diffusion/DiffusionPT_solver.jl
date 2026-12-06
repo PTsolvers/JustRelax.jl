@@ -80,6 +80,7 @@ function _heatdiffusion_PT!(
                 pt_thermal.θr_dτ,
                 _di,
                 thermal_bc.constant_flux,
+                thermal_bc.periodic,
             )
             update_T(
                 nothing,
@@ -230,6 +231,7 @@ function _heatdiffusion_PT!(
                 grid._di,
                 args,
                 thermal_bc.constant_flux,
+                thermal_bc.periodic,
             )
             update_T(
                 nothing,

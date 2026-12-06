@@ -151,6 +151,7 @@ Build staggered velocity coordinates from cell-centered and vertex grids.
 For each velocity component, the coordinate along that component lives on vertices,
 while the transverse directions are extended with one ghost point on either side.
 Both uniform spacings and nonuniform spacing vectors are supported in 2D and 3D.
+With spacing vectors, a ghost point mirrors the boundary cell center across the boundary.
 
 # Arguments
 - `xci`: Cell-centered coordinates in each direction.
@@ -167,12 +168,13 @@ function velocity_grids(xci, xvi, di::NTuple{2, Number})
     return grid_vx, grid_vy
 end
 
-function velocity_grids(xci, xvi, di::NTuple{2, T}) where {T <: AbstractVector}
-    dxW, dyW = @dxi(di, 1, 1)
-    dxE, dyE = @dxi(di, length.(di)...)
+# Cell centers `xc` with one ghost center beyond each boundary vertex of `xv`: the boundary cell
+# center mirrored across that vertex.
+ghost_centers(xc, xv) = vcat(2xv[1] - xc[1], xc, 2xv[end] - xc[end])
 
-    xghost = vcat(xci[1][1] - dxW, xci[1], xci[1][end] + dxE)
-    yghost = vcat(xci[2][1] - dyW, xci[2], xci[2][end] + dyE)
+function velocity_grids(xci, xvi, ::NTuple{2, T}) where {T <: AbstractVector}
+    xghost = ghost_centers(xci[1], xvi[1])
+    yghost = ghost_centers(xci[2], xvi[2])
 
     grid_vx = xvi[1], yghost
     grid_vy = xghost, xvi[2]
@@ -198,13 +200,10 @@ function velocity_grids(xci, xvi, di::NTuple{3, Number})
     return grid_vx, grid_vy, grid_vz
 end
 
-function velocity_grids(xci, xvi, di::NTuple{3, T}) where {T <: AbstractVector}
-    dxW, dyW, dzW = @dxi(di, 1, 1, 1)
-    dxE, dyE, dzE = @dxi(di, length.(di)...)
-
-    xghost = vcat(xci[1][1] - dxW, xci[1], xci[1][end] + dxE)
-    yghost = vcat(xci[2][1] - dyW, xci[2], xci[2][end] + dyE)
-    zghost = vcat(xci[3][1] - dzW, xci[3], xci[3][end] + dzE)
+function velocity_grids(xci, xvi, ::NTuple{3, T}) where {T <: AbstractVector}
+    xghost = ghost_centers(xci[1], xvi[1])
+    yghost = ghost_centers(xci[2], xvi[2])
+    zghost = ghost_centers(xci[3], xvi[3])
 
     grid_vx = xvi[1], yghost, zghost
     grid_vy = xghost, xvi[2], zghost

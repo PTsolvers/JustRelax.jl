@@ -512,7 +512,7 @@ function JR2D.subgrid_characteristic_time!(
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
     check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases.center, rheology, thermal.T, thermal.Told, stokes.P, args,
+        dt₀, phases.center, rheology, thermal.T, stokes.P, args,
         particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
@@ -533,7 +533,7 @@ function JR2D.subgrid_characteristic_time!(
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
     check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases, rheology, thermal.T, thermal.Told, stokes.P, args,
+        dt₀, phases, rheology, thermal.T, stokes.P, args,
         particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing

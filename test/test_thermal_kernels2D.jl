@@ -617,6 +617,23 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         @test any(inside) && any(.!inside)
         @test all(dt₀_E[inside] .> ρ_L * Cp_L / _2KΣ)
         @test dt₀_E[.!inside] ≈ fill(ρ_L * Cp_L / _2KΣ, count(.!inside))
+
+        # the tangent takes its density at thermal.T, not at thermal.Told (zero before a solve)
+        ρ_T = PT_Density(; ρ0 = ρ_L, α = 0.1, β = 0.0, T0 = 0.0)
+        material_T = (
+            SetMaterialParams(;
+                Phase = 1,
+                Density = ρ_T,
+                HeatCapacity = Latent_HeatCapacity(; Cp = ConstantHeatCapacity(; Cp = Cp_L), Q_L),
+                Conductivity = ConstantConductivity(; k = k_L),
+                Melting = melt,
+            ),
+        )
+        fill!(thermal.Told, 0.0)
+        tangent_T = [
+            compute_density(ρ_T, (; T, P = 0.0)) * (Cp_L + Q_L * compute_dϕdT(melt, (; T))) for T in Tc
+        ]
+        @test dt₀(material_T; enthalpy = true) ≈ tangent_T ./ _2KΣ
     end
 
     @testset "pseudo-transient coefficients" begin

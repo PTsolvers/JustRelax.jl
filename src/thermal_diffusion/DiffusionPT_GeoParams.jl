@@ -286,10 +286,11 @@ end
 
 # Volumetric heat capacity of the subgrid relaxation time: ρCp, or in the enthalpy formulation
 # ∂E/∂T at the grid temperature, because the relaxation acts on a particle anomaly around it.
+# The density is also taken at the grid temperature (`Told = T`).
 @inline subgrid_heat_capacity(::Val{false}, rheology, phase, args) =
     compute_ρCp(rheology, phase, args)
 @inline subgrid_heat_capacity(::Val{true}, rheology, phase, args) =
-    compute_phase(enthalpy_tangent_capacity, rheology, phase, args)
+    compute_phase(enthalpy_tangent_capacity, rheology, phase, (; args..., Told = args.T))
 
 """
     enthalpy_change_and_capacity(rheology, phase, args)

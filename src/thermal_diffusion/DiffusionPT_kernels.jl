@@ -11,9 +11,9 @@ isNotDirichlet(::Nothing, ::Vararg{Int, N}) where {N} = true
 
     if all(I .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[I...] = bc_flux.left
+            qTx[I...] = qTx2[I...] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[I...] = bc_flux.right
+            qTx[I...] = qTx2[I...] = bc_flux.right
         else
             iL = clamp(i - 1, 1, nx)
             iR = clamp(i, 1, nx)
@@ -27,9 +27,9 @@ isNotDirichlet(::Nothing, ::Vararg{Int, N}) where {N} = true
 
     if all(I .≤ size(qTy))
         if j == 1 && !isa(bc_flux.front, Bool)
-            qTy[I...] = bc_flux.front
+            qTy[I...] = qTy2[I...] = bc_flux.front
         elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
-            qTy[I...] = bc_flux.back
+            qTy[I...] = qTy2[I...] = bc_flux.back
         else
             jF = clamp(j - 1, 1, ny)
             jB = clamp(j, 1, ny)
@@ -43,9 +43,9 @@ isNotDirichlet(::Nothing, ::Vararg{Int, N}) where {N} = true
 
     if all(I .≤ size(qTz))
         if k == 1 && !isa(bc_flux.bot, Bool)
-            qTz[I...] = bc_flux.bot
+            qTz[I...] = qTz2[I...] = bc_flux.bot
         elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
-            qTz[I...] = bc_flux.top
+            qTz[I...] = qTz2[I...] = bc_flux.top
         else
             kB = clamp(k - 1, 1, nz)
             kT = clamp(k, 1, nz)
@@ -84,9 +84,9 @@ end
 
     @inbounds if all(I .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[I...] = bc_flux.left
+            qTx[I...] = qTx2[I...] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[I...] = bc_flux.right
+            qTx[I...] = qTx2[I...] = bc_flux.right
         else
             iL = clamp(i - 1, 1, nx)
             iR = clamp(i, 1, nx)
@@ -106,9 +106,9 @@ end
 
     @inbounds if all(I .≤ size(qTy))
         if j == 1 && !isa(bc_flux.front, Bool)
-            qTy[I...] = bc_flux.front
+            qTy[I...] = qTy2[I...] = bc_flux.front
         elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
-            qTy[I...] = bc_flux.back
+            qTy[I...] = qTy2[I...] = bc_flux.back
         else
             jF = clamp(j - 1, 1, ny)
             jB = clamp(j, 1, ny)
@@ -128,9 +128,9 @@ end
 
     @inbounds if all(I .≤ size(qTz))
         if k == 1 && !isa(bc_flux.bot, Bool)
-            qTz[I...] = bc_flux.bot
+            qTz[I...] = qTz2[I...] = bc_flux.bot
         elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
-            qTz[I...] = bc_flux.top
+            qTz[I...] = qTz2[I...] = bc_flux.top
         else
             kB = clamp(k - 1, 1, nz)
             kT = clamp(k, 1, nz)
@@ -325,9 +325,9 @@ end
 
     @inbounds if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
             _dx = @dx((i == 1 || i == nx + 1) ? _di.vertex : _di.center, clamp(i - 1, 1, nx))
             iL = clamp(i - 1, 1, nx)
@@ -341,9 +341,9 @@ end
 
     @inbounds if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
             _dy = @dy((j == 1 || j == ny + 1) ? _di.vertex : _di.center, clamp(j - 1, 1, ny))
             jB = clamp(j - 1, 1, ny)
@@ -376,9 +376,9 @@ end
 
     if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
             iL = clamp(i - 1, 1, nx)
             iR = clamp(i, 1, nx)
@@ -401,9 +401,9 @@ end
 
     if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
             jB = clamp(j - 1, 1, ny)
             jT = clamp(j, 1, ny)
@@ -447,9 +447,9 @@ end
 
     @inbounds if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
             iL = clamp(i - 1, 1, nx)
             iR = clamp(i, 1, nx)
@@ -472,9 +472,9 @@ end
 
     @inbounds if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
             jB = clamp(j - 1, 1, ny)
             jT = clamp(j, 1, ny)

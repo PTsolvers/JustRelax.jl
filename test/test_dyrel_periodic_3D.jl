@@ -66,7 +66,7 @@ function _init_simple_shear!(stokes, grid, ni, lz, εbg)
     nx, ny, _ = ni
     zVx = grid.xi_vel[1][3]
     stokes.V.Vx .= PTArray(backend)(
-        [2 * εbg * (z - lz / 2) for _i in 1:(nx + 1), _j in 1:(ny + 2), z in zVx]
+        [2 * εbg * (z - lz / 2) for _i in 1:(nx + 1), _j in 1:(ny + 2), z in Array(zVx)]
     )
     # wipe the interior so the solver has to reconstruct it
     @views stokes.V.Vx[:, 2:(end - 1), 2:(end - 1)] .= 0.0
@@ -168,7 +168,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
 
         Vx = Array(stokes.V.Vx)
         zVx = grid.xi_vel[1][3]
-        exact = [2 * εbg * (z - lz / 2) for _i in 1:(nx + 1), _j in 1:(ny + 2), z in zVx]
+        exact = [2 * εbg * (z - lz / 2) for _i in 1:(nx + 1), _j in 1:(ny + 2), z in Array(zVx)]
         @test maximum(abs, Vx .- exact) / (εbg * lz) < 1.0e-6
         # the two x-seam planes are the same unknown
         @test Vx[1, :, :] ≈ Vx[end, :, :]

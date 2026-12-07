@@ -12,3 +12,4 @@ public import JustRelax.Weno
 public import JustRelax.PrincipalStress
 public import JustRelax.Rotation
 public import JustRelax.Stokes
+public import JustRelax.Continuation

@@ -223,6 +223,15 @@ equals minus the face velocities against the pressure gradient `dxa` (`grad_div_
 (`grad_div_adjoint_periodic`). The discrete divergence is therefore the negative adjoint of the
 pressure gradient, and the Stokes saddle-point operator is symmetric on any nonuniform grid.
 
+## Viscosity relaxation
+
+`Continuation.lean` models `continuation_log` (`src/Utils.jl`), the weighted geometric mean
+`exp((1 - ν) log x_old + ν log x_new)`. It is positive (`cont_pos`). It returns `x_old` at
+`ν = 0` and `x_new` at `ν = 1`, the value of the `isone(ν)` shortcut (`cont_zero`, `cont_one`).
+It moves monotonically from `x_old` toward `x_new` as `ν` grows (`cont_mono`, `cont_anti`), so
+for `ν ∈ [0, 1]` it never leaves the interval between them (`cont_between`). Julia's `clamp`
+then keeps the viscosity in the cutoff (`clampJ_mem`), as `src/rheology/Viscosity.jl` relies on.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

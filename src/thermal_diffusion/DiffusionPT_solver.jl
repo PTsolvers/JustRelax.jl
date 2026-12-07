@@ -163,8 +163,9 @@ properties derived from `rheology`.
 Entries sized like the thermal cell centers are read as-is; larger entries are offset by
 one to skip their ghost nodes. When `phase` is provided, pseudo-transient
 coefficients are recomputed from the local phase ratios each iteration. When
-`stokes` is provided, `thermal.adiabatic` is refreshed before the iteration loop
-to include the adiabatic heating contribution.
+`stokes` is provided, `thermal.adiabatic` is set to `α DP/Dt = α ((P - P0) / Δt + u·∇P)`
+before the iteration loop, and the heat equation gains the adiabatic heating `α T DP/Dt`.
+`stokes.P` must be initialized, and the script must not advect it.
 
 Returns a named tuple containing the sampled iteration counts and residual
 history.
@@ -199,7 +200,9 @@ function _heatdiffusion_PT!(
     phases = get_phase(phase)
     phase_flux = get_phase_fluxes(phase, ni)
 
-    adiabatic_heating!(thermal, stokes, rheology, phases, _dt)
+    adiabatic_heating!(thermal, stokes, rheology, phases, _dt, grid.xci)
+    # the pressure stencil is one-sided at each rank edge
+    isnothing(stokes) || update_halo!(thermal.adiabatic)
 
     iter_count = Int64[]
     norm_ResT = Float64[]

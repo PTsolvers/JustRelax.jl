@@ -25,7 +25,7 @@ end
 - `T`: Temperature at cell centers with one ghost node on every boundary `(nx + 2, ny + 2)`
 - `Told`: Temperature at previous time step at cell centers with ghost nodes `(nx + 2, ny + 2)`
 - `ΔT`: Temperature change at cell centers with ghost nodes `(nx + 2, ny + 2)`
-- `adiabatic`: Adiabatic term α (u ⋅ ∇P) at cell centers `(nx, ny)`
+- `adiabatic`: Adiabatic term α DP/Dt = α ((P - P0) / Δt + u ⋅ ∇P) at cell centers `(nx, ny)`
 - `dT_dt`: Time derivative of temperature at cell centers `(nx, ny)`
 - `qTx`: Conductive heat flux in x direction on cell faces `(nx + 1, ny)`
 - `qTy`: Conductive heat flux in y direction on cell faces `(nx, ny + 1)`
@@ -74,7 +74,7 @@ end
 - `T`: Temperature at cell centers with one ghost node on every boundary `(nx + 2, ny + 2, nz + 2)`
 - `Told`: Temperature at previous time step at cell centers with ghost nodes `(nx + 2, ny + 2, nz + 2)`
 - `ΔT`: Temperature change at cell centers with ghost nodes `(nx + 2, ny + 2, nz + 2)`
-- `adiabatic`: Adiabatic term α (u ⋅ ∇P) at cell centers `(nx, ny, nz)`
+- `adiabatic`: Adiabatic term α DP/Dt = α ((P - P0) / Δt + u ⋅ ∇P) at cell centers `(nx, ny, nz)`
 - `dT_dt`: Time derivative of temperature at cell centers `(nx, ny, nz)`
 - `qTx`: Conductive heat flux in x direction on cell faces `(nx + 1, ny, nz)`
 - `qTy`: Conductive heat flux in y direction on cell faces `(nx, ny + 1, nz)`

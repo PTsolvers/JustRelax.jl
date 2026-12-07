@@ -154,7 +154,12 @@ function _solve_DYREL!(
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di.center)
     check_velocity_dirichlet(flow_bcs, @velocity(stokes))
     dirichlet = velocity_dirichlet(flow_bcs)
-    foreach(JustRelax.apply_interior_dirichlet!, @velocity(stokes), dirichlet)
+    if any(JustRelax.has_dirichlet, dirichlet)
+        foreach(JustRelax.apply_interior_dirichlet!, @velocity(stokes), @residuals(stokes.R), dirichlet)
+        # copy prescribed seam values to their periodic partners before the first residual
+        _flow_bcs!(flow_bcs, @velocity(stokes))
+        update_halo!(@velocity(stokes)...)
+    end
 
     @copy stokes.P0 stokes.P
 

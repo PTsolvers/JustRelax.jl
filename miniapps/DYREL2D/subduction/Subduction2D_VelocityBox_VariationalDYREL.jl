@@ -30,7 +30,7 @@ else
 end
 
 # Load script dependencies
-using GeoParams, GLMakie
+using GeoParams, CairoMakie, JLD2
 
 
 # Load file with all the rheology configurations
@@ -51,7 +51,13 @@ end
 ## END OF HELPER FUNCTION ------------------------------------------------------------
 
 ## BEGIN OF MAIN SCRIPT --------------------------------------------------------------
-function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", do_vtk = false)
+# Runs until time step `nt`. `restart = true` continues from the last checkpoint in
+# `figdir/checkpoint` (written every 5 steps) instead of starting from the initial setup.
+function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", do_vtk = false, restart = false, nt = 200)
+
+    checkpoint = joinpath(figdir, "checkpoint")
+    restart && !isfile(joinpath(checkpoint, "particles_checkpoint.jld2")) &&
+        error("restart = true, but there is no checkpoint in `$checkpoint`")
 
     # Physical domain ------------------------------------
     ni = nx, ny           # number of cells
@@ -98,16 +104,43 @@ function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", 
     compute_rock_fraction!(ϕ, chain, xvi, di)
     # ----------------------------------------------------
 
+    # Restart: replace the initial particle state with the checkpointed one --------
+    if restart
+        pdata = JLD2.load(joinpath(checkpoint, "particles_checkpoint.jld2"))
+        particles = TA(backend_JP)(Float64, pdata["particles"])
+        subgrid_arrays = SubgridDiffusionCellArrays(particles; loc = :center)
+        # fresh particle fields shaped like the loaded particles, filled with the saved values
+        pPhases, pT = init_cell_arrays(particles, Val(2))
+        pτ = StressParticles(particles)
+        particle_args = (pT, pPhases, unwrap(pτ)...)
+        particle_args_reduced = (pT, unwrap(pτ)...)
+        foreach((dst, src) -> copyto!(dst.data, src.data), particle_args, pdata["particle_args"])
+        update_phase_ratios!(phase_ratios, particles, pPhases)
+        # the marker chain is the free surface; the rock ratios follow from it
+        chain = TA(backend_JP)(Float64, pdata["chain"])
+        compute_rock_fraction!(ϕ, chain, xvi, di)
+    end
+    # ----------------------------------------------------
+
     # STOKES ---------------------------------------------
     # Allocate arrays needed for every Stokes problem
     stokes = StokesArrays(backend, ni)
+    if restart
+        stokes_cpu, thermal_cpu, _, _ = load_checkpoint_jld2(checkpoint)
+        stokes = PTArray(backend, stokes_cpu)
+    end
     # ----------------------------------------------------
 
     # TEMPERATURE PROFILE --------------------------------
     Ttop = 20 + 273
     Tbot = maximum(T_GMG)
-    thermal = ThermalArrays(backend, ni)
-    vertex2center!(thermal.T, PTArray(backend)(T_GMG); ghost_x = true, ghost_y = true)
+    thermal = if restart
+        PTArray(backend, thermal_cpu)
+    else
+        thermal = ThermalArrays(backend, ni)
+        vertex2center!(thermal.T, PTArray(backend)(T_GMG); ghost_x = true, ghost_y = true)
+        thermal
+    end
     thermal_bc = TemperatureBoundaryConditions(;
         no_flux = (left = true, right = true, top = false, bot = false),
         constant_value = (left = false, right = false, top = Ttop, bot = Tbot),
@@ -118,13 +151,16 @@ function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", 
     # Buoyancy forces
     ρg = ntuple(_ -> @zeros(ni...), Val(2))
     compute_ρg!(ρg[2], phase_ratios, rheology, (T = thermal.T, P = stokes.P))
-    compute_lithostatic_pressure!(stokes.P, ρg[2], di[2], igg)
+    # a restart keeps the checkpointed pressure and viscosity
+    restart || compute_lithostatic_pressure!(stokes.P, ρg[2], di[2], igg)
 
     # Rheology
     args0 = (T = thermal.T, P = stokes.P, dt = Inf)
     viscosity_cutoff = (1.0e18, 1.0e23)
-    compute_viscosity!(stokes, phase_ratios, args0, rheology, viscosity_cutoff)
-    center2vertex!(stokes.viscosity.ηv, stokes.viscosity.η)
+    if !restart
+        compute_viscosity!(stokes, phase_ratios, args0, rheology, viscosity_cutoff)
+        center2vertex!(stokes.viscosity.ηv, stokes.viscosity.η)
+    end
     # ----------------------------------------------------
 
     # PT coefficients for thermal diffusion
@@ -153,7 +189,6 @@ function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", 
         take(vtk_dir)
     end
     take(figdir)
-    checkpoint = joinpath(figdir, "checkpoint")
     take(checkpoint)
     # ----------------------------------------------------
 
@@ -163,7 +198,8 @@ function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", 
         Vy_v = @zeros(ni .+ 1...)
     end
 
-    centroid2particle!(pT, thermal.T, particles)
+    # a restart keeps the checkpointed particle temperatures
+    restart || centroid2particle!(pT, thermal.T, particles)
 
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-3)
 
@@ -171,7 +207,10 @@ function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", 
 
     # Time loop
     t, it = 0.0, 0
-    while it < 1000 # run only for 5 Myrs
+    if restart
+        t, dt, it = pdata["time"], pdata["timestep"], pdata["it"]
+    end
+    while it < nt # nt = 200 is about 5 Myr at dt_max
 
         # Stokes solver ----------------
         args = (; T = thermal.T, P = stokes.P, dt = Inf)
@@ -283,7 +322,7 @@ function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", 
         # Data I/O and plotting ---------------------
         if it == 1 || rem(it, 5) == 0
             checkpointing_jld2(checkpoint, stokes, thermal, t, dt; it = it)
-            checkpointing_particles(checkpoint, particles; phases = pPhases, phase_ratios = phase_ratios, particle_args = particle_args, particle_args_reduced = particle_args_reduced, t = t, dt = dt, it = it)
+            checkpointing_particles(checkpoint, particles; phases = pPhases, phase_ratios = phase_ratios, chain = chain, particle_args = particle_args, particle_args_reduced = particle_args_reduced, t = t, dt = dt, it = it)
             (; η_vep, η) = stokes.viscosity
             if do_vtk
                 velocity2vertex!(Vx_v, Vy_v, @velocity(stokes)...)
@@ -359,6 +398,8 @@ end
 
 ## END OF MAIN SCRIPT ----------------------------------------------------------------
 do_vtk = true # set to true to generate VTK files for ParaView
+restart = false # set to true to continue from the last checkpoint in `figdir/checkpoint`
+nt = 200 # number of time steps
 figdir = "Subduction2D_VelocityBox_VariationalDYREL"
 n = 32
 nx, ny = n * 2, n
@@ -370,4 +411,4 @@ else
     igg
 end
 
-main(li, origin, phases_GMG, igg; figdir = figdir, nx = nx, ny = ny, do_vtk = do_vtk);
+main(li, origin, phases_GMG, igg; figdir = figdir, nx = nx, ny = ny, do_vtk = do_vtk, restart = restart, nt = nt);

@@ -218,7 +218,7 @@ function parse_velocity_dirichlet(dirichlet::NamedTuple, ::Val{nD}) where {nD}
         k in components || throw(
             ArgumentError("unknown velocity component `$k` in `dirichlet`; valid components are $components")
         )
-        v isa NamedTuple && !haskey(v, :constant) && throw(
+        v isa NamedTuple && isnothing(get(v, :constant, nothing)) && throw(
             ArgumentError("`dirichlet.$k` needs a `constant`; use `DirichletBoundaryCondition(value, Mask(mask))` for a varying value")
         )
     end
@@ -228,11 +228,14 @@ end
 @inline has_dirichlet(::AbstractDirichletBoundaryCondition{Nothing, Nothing}) = false
 @inline has_dirichlet(::AbstractDirichletBoundaryCondition) = true
 
-# Interior nodes only: the solver never updates wall-normal velocities, so a value written
-# there would persist as in- or outflow through the wall.
-function apply_interior_dirichlet!(V, bc)
+# Impose `bc` on exactly the velocities the momentum kernel solves for: row `(i, j)` of the
+# residual `R` drives `V[i + 1, j + 1]`. That excludes wall-normal velocities, which the
+# solver never updates (a value written there would persist as in- or outflow through the
+# wall), and ghost nodes, but includes the seam velocity of a periodic direction, whose
+# residual array has one more row.
+function apply_interior_dirichlet!(V, R, bc)
     has_dirichlet(bc) || return nothing
-    I = ntuple(d -> 2:(size(V, d) - 1), ndims(V))
+    I = ntuple(d -> 2:(size(R, d) + 1), ndims(V))
     value = bc.value isa ConstantArray ? bc.value : view(bc.value, I...)
     apply_mask!(view(V, I...), value, Mask(view(bc.mask.mask, I...)))
     return nothing

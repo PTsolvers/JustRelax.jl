@@ -40,9 +40,10 @@ function _solve_VariationalDYREL!(
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di.center)
     check_velocity_dirichlet(flow_bcs, @velocity(stokes))
-    # imposed before `project_reduced_state!` below, so eliminated rows stay eliminated
+    # imposed before `project_reduced_state!` below, so eliminated rows stay eliminated; the
+    # `flow_bcs!` that follows it copies prescribed seam values to their periodic partners
     dirichlet = velocity_dirichlet(flow_bcs)
-    foreach(JustRelax.apply_interior_dirichlet!, @velocity(stokes), dirichlet)
+    foreach(JustRelax.apply_interior_dirichlet!, @velocity(stokes), @residuals(stokes.R), dirichlet)
 
     N == 3 && reject_periodic_bcs(flow_bcs, "`solve_VariationalDYREL!` in 3D")
     dim = Val(N)

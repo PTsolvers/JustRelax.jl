@@ -13,6 +13,9 @@ on:
       - "src/DYREL/**"
       - "src/thermal_diffusion/**"
       - "src/boundaryconditions/**"
+      - "src/stress_rotation/**"
+      - "src/rheology/Viscosity.jl"
+      - "src/Utils.jl"
       - ".github/workflows/FormalVerification.yml"
   pull_request:
     branches: [main]
@@ -26,6 +29,9 @@ on:
       - "src/DYREL/**"
       - "src/thermal_diffusion/**"
       - "src/boundaryconditions/**"
+      - "src/stress_rotation/**"
+      - "src/rheology/Viscosity.jl"
+      - "src/Utils.jl"
       - ".github/workflows/FormalVerification.yml"
 
 permissions:
@@ -53,7 +59,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bubblewrap
       - name: Fetch locked dependencies and proof cache
-        run: lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum
+        run: lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases
       - name: Build proofs
         run: lake build
       - name: Replay proofs and reject nonstandard axioms

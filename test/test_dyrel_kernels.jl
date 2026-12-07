@@ -123,6 +123,43 @@ end
         @test Array(stokes.V.Vy)[i + 1, j + 1] ≈ expected
     end
 
+    @testset "Gershgorin bound on a stretched grid" begin
+        xv = [0.0, 0.05, 0.2, 0.6, 1.0]
+        yv = [0.0, 0.1, 0.3, 0.7, 1.0]
+        ni = (length(xv) - 1, length(yv) - 1)
+        grid = Geometry(PTArray(backend), xv, yv)
+        phases = PhaseRatios(backend_JP, 1, ni)
+        @parallel (@idx ni) _init_single_phase!(phases.center)
+        @parallel (@idx ni .+ 1) _init_single_phase!(phases.vertex)
+        η = @ones(ni...)
+        ηv = @ones(ni .+ 1...)
+        γ = @ones(ni...)
+        Dx, λx = @zeros(ni[1] - 1, ni[2]), @zeros(ni[1] - 1, ni[2])
+        Dy, λy = @zeros(ni[1], ni[2] - 1), @zeros(ni[1], ni[2] - 1)
+        rheology = (
+            SetMaterialParams(;
+                Phase = 1,
+                CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)),
+                Elasticity = ConstantElasticity(; G = Inf, Kb = Inf),
+            ),
+        )
+        JR2K.Gershgorin_Stokes2D_SchurComplement!(
+            Dx, Dy, λx, λy, η, ηv, γ, phases, rheology, grid.di, 1.0,
+        )
+
+        i, j = 2, 2
+        dc, dv = Array.(grid.di.center), Array.(grid.di.vertex)
+        dvel = map(v -> Array.(v), grid.di.velocity)
+        expected_Dx = (inv(dvel[1][2][j]) + inv(dvel[1][2][j + 1])) / dv[2][j] +
+            (1 + 4 / 3) * (inv(dv[1][i]) + inv(dv[1][i + 1])) / dc[1][i]
+        expected_Dy = (inv(dvel[2][1][i]) + inv(dvel[2][1][i + 1])) / dv[1][i] +
+            (1 + 4 / 3) * (inv(dv[2][j]) + inv(dv[2][j + 1])) / dc[2][j]
+        @test Array(Dx)[i, j] ≈ expected_Dx
+        @test Array(Dy)[i, j] ≈ expected_Dy
+        @test Array(λx)[i, j] ≈ 2 + 16 / (3 * dc[1][i] * dv[2][j] * expected_Dx)
+        @test Array(λy)[i, j] ≈ 2 + 16 / (3 * dv[1][i] * dc[2][j] * expected_Dy)
+    end
+
     # ------------------------------------------------------------------ #
     # Fused DYREL kernels (2D). A tiny single-phase, viscoelastic setup
     # drives the fused strain-rate+RP, stress+τII-viscosity (nonlinear

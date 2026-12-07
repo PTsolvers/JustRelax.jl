@@ -163,7 +163,7 @@ function Gershgorin_variational!(::Val{3}, dyrel, stokes, phases, ϕ, rheology, 
     ni = size(stokes.P)
     @parallel (@idx ni) cld.(ni, (32, 4, 1)) (32, 4, 1) _Gershgorin_Stokes3D_SchurComplement!(
         dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz,
-        stokes.viscosity.η, dyrel.γ_eff, di.center, di.vertex,
+        stokes.viscosity.η, dyrel.γ_eff, di.center, di.vertex, di.velocity,
         phases.center, phases.yz, phases.xz, phases.xy, rheology, dt, ϕ, ρg,
     )
     return nothing

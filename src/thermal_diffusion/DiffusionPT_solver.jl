@@ -44,7 +44,6 @@ function _heatdiffusion_PT!(
         iterMax = 50.0e3,
         nout = 1.0e3,
         verbose = true,
-        kwargs...,
     )
     _di = grid._di
     _dt = inv(dt)
@@ -184,7 +183,6 @@ function _heatdiffusion_PT!(
         iterMax = 50.0e3,
         nout = 1.0e3,
         verbose = true,
-        kwargs...,
     )
 
     _di = grid._di

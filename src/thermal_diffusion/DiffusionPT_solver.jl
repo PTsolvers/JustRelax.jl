@@ -44,6 +44,7 @@ function _heatdiffusion_PT!(
         iterMax = 50.0e3,
         nout = 1.0e3,
         verbose = true,
+        bc_flux = physical_boundary_flux(thermal_bc.constant_flux, Val(ndims(thermal.H))),
         kwargs...,
     )
     _di = grid._di
@@ -79,7 +80,7 @@ function _heatdiffusion_PT!(
                 K,
                 pt_thermal.θr_dτ,
                 _di,
-                thermal_bc.constant_flux,
+                bc_flux,
                 thermal_bc.periodic,
             )
             update_T(
@@ -185,6 +186,7 @@ function _heatdiffusion_PT!(
         iterMax = 50.0e3,
         nout = 1.0e3,
         verbose = true,
+        bc_flux = physical_boundary_flux(thermal_bc.constant_flux, Val(ndims(thermal.H))),
         kwargs...,
     )
 
@@ -230,7 +232,7 @@ function _heatdiffusion_PT!(
                 pt_thermal.θr_dτ,
                 grid._di,
                 args,
-                thermal_bc.constant_flux,
+                bc_flux,
                 thermal_bc.periodic,
             )
             update_T(
@@ -307,6 +309,23 @@ function _heatdiffusion_PT!(
     ) where {N}
     grid = JustRelax.legacy_uniform_grid(size(thermal.H), di)
     return _heatdiffusion_PT!(thermal, pt_thermal, thermal_bc, rheology, args, dt, grid; kwargs...)
+end
+
+# Prescribed fluxes act on physical boundaries only: a face shared with another MPI rank
+# carries the flux computed from the halo. Computed as a keyword default of
+# `_heatdiffusion_PT!` so the solver body specializes on the resulting face types.
+function physical_boundary_flux(bc_flux, ::Val{N}) where {N}
+    ImplicitGlobalGrid.grid_is_initialized() || return bc_flux
+    neighbors = ImplicitGlobalGrid.global_grid().neighbors
+    side = (; left = 1, right = 2, front = 1, back = 2, bot = 1, top = 2)
+    dim = N == 2 ? (; left = 1, right = 1, front = 3, back = 3, bot = 2, top = 2) :
+        (; left = 1, right = 1, front = 2, back = 2, bot = 3, top = 3)
+    faces = keys(bc_flux)
+    return NamedTuple{faces}(
+        map(faces, values(bc_flux)) do k, v
+            neighbors[side[k], dim[k]] == MPI.PROC_NULL ? v : false
+        end
+    )
 end
 
 @inline flux_range(nx, ny) = @idx (nx + 1, ny + 1)

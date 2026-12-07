@@ -20,9 +20,9 @@ end
 
     if all(I .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx2[I...] = qTx[I...] = bc_flux.left
+            qTx[I...] = qTx2[I...] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx2[I...] = qTx[I...] = bc_flux.right
+            qTx[I...] = qTx2[I...] = bc_flux.right
         else
             iL = _clamped_index(i - 1, nx, periodic.left)
             iR = _clamped_index(i, nx, periodic.left)
@@ -36,9 +36,9 @@ end
 
     if all(I .≤ size(qTy))
         if j == 1 && !isa(bc_flux.front, Bool)
-            qTy2[I...] = qTy[I...] = bc_flux.front
+            qTy[I...] = qTy2[I...] = bc_flux.front
         elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
-            qTy2[I...] = qTy[I...] = bc_flux.back
+            qTy[I...] = qTy2[I...] = bc_flux.back
         else
             jF = _clamped_index(j - 1, ny, periodic.front)
             jB = _clamped_index(j, ny, periodic.front)
@@ -52,9 +52,9 @@ end
 
     if all(I .≤ size(qTz))
         if k == 1 && !isa(bc_flux.bot, Bool)
-            qTz2[I...] = qTz[I...] = bc_flux.bot
+            qTz[I...] = qTz2[I...] = bc_flux.bot
         elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
-            qTz2[I...] = qTz[I...] = bc_flux.top
+            qTz[I...] = qTz2[I...] = bc_flux.top
         else
             kB = _clamped_index(k - 1, nz, periodic.bot)
             kT = _clamped_index(k, nz, periodic.bot)
@@ -94,9 +94,9 @@ end
 
     @inbounds if all(I .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx2[I...] = qTx[I...] = bc_flux.left
+            qTx[I...] = qTx2[I...] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx2[I...] = qTx[I...] = bc_flux.right
+            qTx[I...] = qTx2[I...] = bc_flux.right
         else
             iL = _clamped_index(i - 1, nx, periodic.left)
             iR = _clamped_index(i, nx, periodic.left)
@@ -116,9 +116,9 @@ end
 
     @inbounds if all(I .≤ size(qTy))
         if j == 1 && !isa(bc_flux.front, Bool)
-            qTy2[I...] = qTy[I...] = bc_flux.front
+            qTy[I...] = qTy2[I...] = bc_flux.front
         elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
-            qTy2[I...] = qTy[I...] = bc_flux.back
+            qTy[I...] = qTy2[I...] = bc_flux.back
         else
             jF = _clamped_index(j - 1, ny, periodic.front)
             jB = _clamped_index(j, ny, periodic.front)
@@ -138,9 +138,9 @@ end
 
     @inbounds if all(I .≤ size(qTz))
         if k == 1 && !isa(bc_flux.bot, Bool)
-            qTz2[I...] = qTz[I...] = bc_flux.bot
+            qTz[I...] = qTz2[I...] = bc_flux.bot
         elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
-            qTz2[I...] = qTz[I...] = bc_flux.top
+            qTz[I...] = qTz2[I...] = bc_flux.top
         else
             kB = _clamped_index(k - 1, nz, periodic.bot)
             kT = _clamped_index(k, nz, periodic.bot)
@@ -335,9 +335,9 @@ end
 
     @inbounds if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx2[i, j] = qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx2[i, j] = qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
             iL = _clamped_index(i - 1, nx, periodic.left)
             iR = _clamped_index(i, nx, periodic.left)
@@ -351,9 +351,9 @@ end
 
     @inbounds if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy2[i, j] = qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy2[i, j] = qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
             jB = _clamped_index(j - 1, ny, periodic.bot)
             jT = _clamped_index(j, ny, periodic.bot)
@@ -387,9 +387,9 @@ end
 
     if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx2[i, j] = qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx2[i, j] = qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
             iL = _clamped_index(i - 1, nx, periodic.left)
             iR = _clamped_index(i, nx, periodic.left)
@@ -412,9 +412,9 @@ end
 
     if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy2[i, j] = qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy2[i, j] = qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
             jB = _clamped_index(j - 1, ny, periodic.bot)
             jT = _clamped_index(j, ny, periodic.bot)
@@ -459,9 +459,9 @@ end
 
     @inbounds if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx2[i, j] = qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx2[i, j] = qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
             iL = _clamped_index(i - 1, nx, periodic.left)
             iR = _clamped_index(i, nx, periodic.left)
@@ -484,9 +484,9 @@ end
 
     @inbounds if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy2[i, j] = qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy2[i, j] = qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
             jB = _clamped_index(j - 1, ny, periodic.bot)
             jT = _clamped_index(j, ny, periodic.bot)

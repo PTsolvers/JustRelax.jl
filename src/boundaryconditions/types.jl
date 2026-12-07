@@ -57,7 +57,9 @@ The face values have the following meaning:
 
 Periodic faces must be enabled in pairs (`left`/`right`, `front`/`back`, or
 `bot`/`top`) and cannot also use `no_flux`, `constant_flux`, or
-`constant_value`.
+`constant_value`. A `constant_flux` face cannot also use `no_flux` or
+`constant_value`; since `no_flux.left` defaults to `true`, a prescribed flux on
+the left face requires passing `no_flux` explicitly.
 
 `dirichlet` accepts the mask-based Dirichlet forms supported by `Dirichlet`, for
 example `(; constant = value, mask = mask)`.
@@ -112,9 +114,8 @@ struct TemperatureBoundaryConditions{T1, T2, T3, T4, D, nD} <: AbstractBoundaryC
         periodic_exp = merge(dummy, _thermal_bc_tuple(periodic, Val(nD)))
 
         check_periodic_pairs(periodic_exp, nD)
-        check_periodic_conflicts(
-            periodic_exp, no_flux_exp, constant_flux_exp, constant_value_exp
-        )
+        check_face_conflicts(periodic_exp, no_flux_exp, constant_flux_exp, constant_value_exp)
+        check_face_conflicts(constant_flux_exp, no_flux_exp, constant_value_exp)
 
         return new{typeof(no_flux_exp), typeof(constant_flux_exp), typeof(constant_value_exp), typeof(periodic_exp), typeof(D), nD}(
             no_flux_exp, constant_flux_exp, constant_value_exp, periodic_exp, D
@@ -233,9 +234,10 @@ function check_thermal_bc_faces(nD, conditions...)
     return
 end
 
-function check_periodic_conflicts(periodic, conditions...)
-    for k in keys(periodic)
-        getproperty(periodic, k) || continue
+# Throw if a face active in `bc` is also active in any of `conditions`.
+function check_face_conflicts(bc, conditions...)
+    for k in keys(bc)
+        getproperty(bc, k) === false && continue
         any(condition -> getproperty(condition, k) !== false, conditions) &&
             error("Incompatible boundary conditions on the $k boundary")
     end

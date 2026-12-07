@@ -240,7 +240,7 @@ diagonal; inactive faces receive zero velocity and zero residual.
             Rx[i, j] =
                 R_Vx = (
                 -variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) + d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) -
-                    av_xa(ρgx, ϕ.center)
+                    _face_body_force(ρgx, ϕ.center, ϕ.Vx[i + 1, j], Val(1), i, j)
             )
             Vx[i + 1, j + 1] += R_Vx * ηdτ / (variational_face_mass(ϕ.Vx[i + 1, j]) * av_xa(ητ))
         else
@@ -258,7 +258,7 @@ diagonal; inactive faces receive zero velocity and zero residual.
             Ry[i, j] =
                 R_Vy =
                 -variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) + d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) -
-                av_ya(ρgy, ϕ.center)
+                _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j)
             Vy[i + 1, j + 1] += R_Vy * ηdτ / (variational_face_mass(ϕ.Vy[i, j + 1]) * av_ya(ητ))
         else
             Ry[i, j] = zero(T)
@@ -299,7 +299,7 @@ Compute the x-component of the velocity field `Vx` from the pressure `P`, stress
             Rx[i, j] =
                 R_Vx = (
                 -variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) + d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) -
-                    av_xa(ρgx, ϕ.center)
+                    _face_body_force(ρgx, ϕ.center, ϕ.Vx[i + 1, j], Val(1), i, j)
             )
             Vx[i + 1, j + 1] += R_Vx * ηdτ / (variational_face_mass(ϕ.Vx[i + 1, j]) * av_xa(ητ))
         else
@@ -358,7 +358,7 @@ Compute the y-component of the velocity field `Vy` from the pressure `P`, stress
                 # face velocity but is scaled by the physical dt.
                 R_Vy =
                     -variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) + d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) -
-                    av_ya(ρgy, ϕ.center)
+                    _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j)
                 face_mass = variational_face_mass(ϕ.Vy[i, j + 1])
                 face_viscosity = av_ya(ητ)
                 denominator = face_mass * face_viscosity - ηdτ * ∂ρg∂y * dt
@@ -412,7 +412,7 @@ Compute the velocity field `V` from the pressure `P`, stress components `τ`, an
             Rx[i, j] =
                 R_Vx = @inbounds (
                 -variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) + d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) -
-                    av_xa(ρgx, ϕ.center)
+                    _face_body_force(ρgx, ϕ.center, ϕ.Vx[i + 1, j], Val(1), i, j)
             )
             Vx[i + 1, j + 1] += R_Vx * ηdτ / (variational_face_mass(ϕ.Vx[i + 1, j]) * av_xa(ητ))
         else
@@ -440,7 +440,7 @@ Compute the velocity field `V` from the pressure `P`, stress components `τ`, an
             # corresponding explanation in the first 2D overload above.
             R_Vy =
                 @inbounds -variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) + d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) -
-                av_ya(ρgy, ϕ.center)
+                _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j)
             face_mass = variational_face_mass(ϕ.Vy[i, j + 1])
             face_viscosity = av_ya(ητ)
             denominator = face_mass * face_viscosity - ηdτ * ∂ρg∂y * dt
@@ -504,7 +504,7 @@ Compute the 3D velocity field `V` from the pressure `P`, stress components `τ`,
                     d_xa(τxx, ϕ.center) +
                     _dy * (m(τxy, ϕ.xy, i + 1, j + 1, k) - m(τxy, ϕ.xy, i + 1, j, k)) +
                     _dz * (m(τxz, ϕ.xz, i + 1, j, k + 1) - m(τxz, ϕ.xz, i + 1, j, k)) -
-                    variational_pressure_gradient(P, ϕ, Val(1), _dx, i, j, k) - av_x(fx, ϕ.center)
+                    variational_pressure_gradient(P, ϕ, Val(1), _dx, i, j, k) - _face_body_force(fx, ϕ.center, ϕ.Vx[i + 1, j, k], Val(1), i, j, k)
                 Vx[i + 1, j + 1, k + 1] +=
                     Rx_ijk * ηdτ / (variational_face_mass(ϕ.Vx[i + 1, j, k]) * av_x(ητ))
             else
@@ -519,7 +519,7 @@ Compute the 3D velocity field `V` from the pressure `P`, stress components `τ`,
                     _dx * (m(τxy, ϕ.xy, i + 1, j + 1, k) - m(τxy, ϕ.xy, i, j + 1, k)) +
                     d_ya(τyy, ϕ.center) +
                     _dz * (m(τyz, ϕ.yz, i, j + 1, k + 1) - m(τyz, ϕ.yz, i, j + 1, k)) -
-                    variational_pressure_gradient(P, ϕ, Val(2), _dy, i, j, k) - av_y(fy, ϕ.center)
+                    variational_pressure_gradient(P, ϕ, Val(2), _dy, i, j, k) - _face_body_force(fy, ϕ.center, ϕ.Vy[i, j + 1, k], Val(2), i, j, k)
                 Vy[i + 1, j + 1, k + 1] +=
                     Ry_ijk * ηdτ / (variational_face_mass(ϕ.Vy[i, j + 1, k]) * av_y(ητ))
             else
@@ -532,7 +532,7 @@ Compute the 3D velocity field `V` from the pressure `P`, stress components `τ`,
                 R_Vz =
                     _dx * (m(τxz, ϕ.xz, i + 1, j, k + 1) - m(τxz, ϕ.xz, i, j, k + 1)) +
                     _dy * (m(τyz, ϕ.yz, i, j + 1, k + 1) - m(τyz, ϕ.yz, i, j, k + 1)) +
-                    d_za(τzz, ϕ.center) - variational_pressure_gradient(P, ϕ, Val(3), _dz, i, j, k) - av_z(fz, ϕ.center)
+                    d_za(τzz, ϕ.center) - variational_pressure_gradient(P, ϕ, Val(3), _dz, i, j, k) - _face_body_force(fz, ϕ.center, ϕ.Vz[i, j, k + 1], Val(3), i, j, k)
                 # Free-surface stabilization: the buoyancy change over one time step of vertical
                 # motion, taken implicitly (see the 2D kernel); `dt = 0` switches it off.
                 Vzᵢⱼₖ = Vz[i + 1, j + 1, k + 1]

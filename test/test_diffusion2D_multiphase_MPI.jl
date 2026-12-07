@@ -227,6 +227,8 @@ run_diffusion2D_multiphase_MPI()
 # the rank id.
 function prescribed_flux_MPI(; n_g = 34, dt = 1.0e-2, ϵ = 1.0e-9)
     JustRelax.ImplicitGlobalGrid.grid_is_initialized() && finalize_global_grid(; finalize_MPI = false)
+    # the test above skips itself on GPU backends without initializing MPI
+    JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
     nprocs = JustRelax.MPI.Comm_size(JustRelax.MPI.COMM_WORLD)
     dims = JustRelax.MPI.Dims_create(nprocs, [0, 0, 1])
     all(iszero, (n_g - 2) .% dims[1:2]) ||
@@ -236,7 +238,7 @@ function prescribed_flux_MPI(; n_g = 34, dt = 1.0e-2, ϵ = 1.0e-9)
     igg = IGG(
         init_global_grid(
             ni..., 1; dimx = dims[1], dimy = dims[2],
-            init_MPI = !JustRelax.MPI.Initialized(), select_device = false, quiet = true,
+            init_MPI = false, select_device = false, quiet = true,
         )...,
     )
     li = (1.0, 1.0)

@@ -75,12 +75,17 @@ function update_pt_thermal_arrays!(
     return nothing
 end
 
-@inline function compute_phase(fn::F, rheology, phase::Int, args) where {F}
-    return fn(rheology, phase, args)
+# A phase index selects the material whose `Phase` field equals it, not the tuple position.
+@inline function compute_phase(
+        fn::F, rheology::NTuple{N, AbstractMaterialParamsStruct}, phase::Int, args
+    ) where {F, N}
+    return GeoParams.nphase(mp -> fn(mp, args), phase, rheology)
 end
 
-@inline function compute_phase(fn::F, rheology, phase::Int) where {F}
-    return fn(rheology[phase])
+@inline function compute_phase(
+        fn::F, rheology::NTuple{N, AbstractMaterialParamsStruct}, phase::Int
+    ) where {F, N}
+    return GeoParams.nphase(fn, phase, rheology)
 end
 
 @inline function compute_phase(fn::F, rheology, phase::SVector, args) where {F}
@@ -210,7 +215,8 @@ function compute_radioactive_heating(rheology, phase::SArray)
     return fn_ratio(compute_radioactive_heat, rheology, phase)
 end
 
-compute_radioactive_heating(rheology, phase::Int) = compute_radioactive_heating(rheology[phase], nothing)
+compute_radioactive_heating(rheology, phase::Int) =
+    compute_phase(mp -> compute_radioactive_heating(mp, nothing), rheology, phase)
 
 function compute_radioactive_heating(rheology, phase::Nothing)
     if isempty(rheology.RadioactiveHeat)
@@ -265,23 +271,6 @@ Return `∂E/∂T` of one phase at `args.T`, with the density held at `args.Told
     dϕdT = 0 ≤ ϕ ≤ 1 ? compute_dϕdT(mp, args) : zero(ϕ)
     return ρ * (Cp + latent_heat_from_Cp(mp) * dϕdT)
 end
-
-# Unrolled over the phases so the lookup stays type-stable on a heterogeneous tuple, as in
-# GeoParams; an unknown phase id gives NaN, since a kernel cannot throw.
-@generated function phase_value(
-        fn::F, rheology::NTuple{N, AbstractMaterialParamsStruct}, phase::Int, args
-    ) where {F, N}
-    return quote
-        Base.@_inline_meta
-        Base.@nexprs $N i -> (rheology[i].Phase == phase) && return fn(rheology[i], args)
-        return oftype(fn(rheology[1], args), NaN)
-    end
-end
-
-@inline enthalpy_change(rheology::NTuple{N, AbstractMaterialParamsStruct}, phase::Int, args) where {N} =
-    phase_value(enthalpy_change, rheology, phase, args)
-@inline enthalpy_tangent_capacity(rheology::NTuple{N, AbstractMaterialParamsStruct}, phase::Int, args) where {N} =
-    phase_value(enthalpy_tangent_capacity, rheology, phase, args)
 
 # Volumetric heat capacity of the subgrid relaxation time: ρCp, or in the enthalpy formulation
 # ∂E/∂T at the grid temperature, because the relaxation acts on a particle anomaly around it.

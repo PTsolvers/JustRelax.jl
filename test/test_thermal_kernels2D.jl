@@ -486,6 +486,7 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         # phase index and phase ratios
         rheo2 = (sensible, latent)
         @test JR2K.enthalpy_change_and_capacity(rheo2, 2, a) == JR2K.enthalpy_change_and_capacity(latent, nothing, a)
+        @test_throws "phase not found" JR2K.enthalpy_change_and_capacity(rheo2, 3, a)
         mix = JR2K.enthalpy_change_and_capacity(rheo2, SA[0.25, 0.75], a)
         @test mix[1] ≈ 0.25 * 2.4 + 0.75 * 200.0 * ϕ(1.3)
         @test mix[2] ≈ mix[1] / 0.4

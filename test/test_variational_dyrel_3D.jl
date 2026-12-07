@@ -188,3 +188,57 @@ end
         finalize_global_grid(; finalize_MPI = false)
     end
 end
+
+@testset "extend_velocity_into_air! 3D" begin
+    # Rock fills cell layers 1:k0 and pure air lies above. Every face of the air cell
+    # (i, j, k0 + 1) must carry a value, so that it does not start from zero once that
+    # cell turns to rock; the faces one layer higher stay at zero.
+    ni = nx, ny, nz = (6, 6, 6)
+    k0, i, j = 3, 3, 4
+    init_global_grid(ni...; init_MPI = !JustRelax.MPI.Initialized())
+    try
+        stokes = StokesArrays(backend, ni)
+        ϕ = RockRatio(backend, ni)
+        ϕVx = zeros(nx + 1, ny, nz)
+        ϕVx[:, :, 1:k0] .= 1.0
+        ϕVy = zeros(nx, ny + 1, nz)
+        ϕVy[:, :, 1:k0] .= 1.0
+        ϕVz = zeros(nx, ny, nz + 1)
+        ϕVz[:, :, 1:(k0 + 1)] .= 1.0 # layer k0 + 1 is the top face of the last rock layer
+        ϕ.Vx .= PTArray(backend)(ϕVx)
+        ϕ.Vy .= PTArray(backend)(ϕVy)
+        ϕ.Vz .= PTArray(backend)(ϕVz)
+
+        # converged state: each active face holds its x-index, inactive faces hold zero
+        Vx = zeros(size(stokes.V.Vx))
+        Vx[:, 2:(end - 1), 2:(end - 1)] .= (1:(nx + 1)) .* (ϕVx .> 0)
+        Vy = zeros(size(stokes.V.Vy))
+        Vy[2:(end - 1), :, 2:(end - 1)] .= (1:nx) .* (ϕVy .> 0)
+        Vz = zeros(size(stokes.V.Vz))
+        Vz[2:(end - 1), 2:(end - 1), :] .= (1:nx) .* (ϕVz .> 0)
+        stokes.V.Vx .= PTArray(backend)(Vx)
+        stokes.V.Vy .= PTArray(backend)(Vy)
+        stokes.V.Vz .= PTArray(backend)(Vz)
+
+        free_slip = (left = true, right = true, front = true, back = true, top = true, bot = true)
+        bcs = VelocityBoundaryConditions(; free_slip, no_slip = map(_ -> false, free_slip), periodic = map(_ -> false, free_slip))
+        JR3K.extend_velocity_into_air!(stokes, ϕ, bcs)
+        Vx = Array(stokes.V.Vx)
+        Vy = Array(stokes.V.Vy)
+        Vz = Array(stokes.V.Vz)
+
+        # each dry face has a single active neighbour: the same face one layer below
+        @test Vx[i, j + 1, k0 + 2] == i         # left face
+        @test Vx[i + 1, j + 1, k0 + 2] == i + 1 # right face
+        @test Vy[i + 1, j, k0 + 2] == i         # front face
+        @test Vy[i + 1, j + 1, k0 + 2] == i     # back face
+        @test Vz[i + 1, j + 1, k0 + 1] == i     # bottom face, already active
+        @test Vz[i + 1, j + 1, k0 + 2] == i     # top face
+        # the extension reaches one layer only
+        @test Vx[i, j + 1, k0 + 3] == 0
+        @test Vy[i + 1, j, k0 + 3] == 0
+        @test Vz[i + 1, j + 1, k0 + 3] == 0
+    finally
+        finalize_global_grid(; finalize_MPI = false)
+    end
+end

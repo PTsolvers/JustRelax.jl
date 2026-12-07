@@ -163,7 +163,10 @@ end
     @test all(isfinite, stokes.V.Vx)
     @test all(isfinite, stokes.V.Vy)
     @test all(isfinite, stokes.P)
-    @test stokes.V.Vx[4, 5] == 0.0
+    # The dry face ϕ.Vx[4, 4] (stored at Vx[4, 5]) carries the mean of its active neighbours.
+    active = filter(K -> checkbounds(Bool, ϕ.Vx, K...) && ϕ.Vx[K...] > 0, [(3, 4), (5, 4), (4, 3), (4, 5)])
+    @test !isempty(active)
+    @test stokes.V.Vx[4, 5] ≈ sum(K -> stokes.V.Vx[K[1], K[2] + 1], active) / length(active)
     # A single dry face eliminates the continuity row of both cells it separates,
     # even though they are full: the pressure of each acts back on that face through
     # the weighted gradient, so the divergence it contributes cannot be relieved.

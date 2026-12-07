@@ -17,7 +17,8 @@ include("simple_shear.jl")
     return n, n
 end
 
-@inline do_bc(bc) = any(!=(false), values(bc))
+# `!==`, not `!=`: a prescribed value of 0.0 compares equal to `false`
+@inline do_bc(bc) = any(x -> x !== false, values(bc))
 
 """
     thermal_bcs!(thermal, bcs::TemperatureBoundaryConditions)
@@ -53,8 +54,6 @@ function thermal_bcs!(T::AbstractArray, bcs::TemperatureBoundaryConditions)
 
     return nothing
 end
-
-# @inline thermal_bcs!(thermal::ThermalArrays, bcs::TemperatureBoundaryConditions) = thermal_bcs!(thermal.T, bcs)
 
 """
     flow_bcs!(stokes, bcs::VelocityBoundaryConditions)

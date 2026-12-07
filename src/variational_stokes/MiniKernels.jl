@@ -75,12 +75,6 @@ Base.@propagate_inbounds @inline _av_yi(A::T, ϕ::T, I::Vararg{Integer, 2}) wher
     (right(A, ϕ, I...) + next(A, ϕ, I...)) * 0.5
 
 # averages 3D
-Base.@propagate_inbounds @inline _av(A::T, ϕ::T, i, j, k) where {T <: T3} =
-    0.125 * mymaskedsum(A, ϕ, (i + 1):(i + 2), (j + 1):(j + 2), (k + 1):(k + 2))
-
-Base.@propagate_inbounds @inline _av_a(A::T, ϕ::T, i, j, k) where {T <: T3} =
-    0.125 * mymaskedsum(A, ϕ, (i):(i + 1), (j):(j + 1), (k):(k + 1))
-
 Base.@propagate_inbounds @inline _av_xa(A::T, ϕ::T, I::Vararg{Integer, 3}) where {T <: T3} =
     (center(A, ϕ, I...) + right(A, ϕ, I...)) * 0.5
 

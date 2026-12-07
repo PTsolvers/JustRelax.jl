@@ -149,8 +149,6 @@ end
     Base.@propagate_inbounds @inline d_ya(A, __dy) = _d_ya(A, __dy, i, j)
     Base.@propagate_inbounds @inline av_xa(A) = _av_xa(A, i, j)
     Base.@propagate_inbounds @inline av_ya(A) = _av_ya(A, i, j)
-    Base.@propagate_inbounds @inline harm_xa(A) = _av_xa(A, i, j)
-    Base.@propagate_inbounds @inline harm_ya(A) = _av_ya(A, i, j)
 
     nx, ny = size(ρgy)
 
@@ -210,9 +208,6 @@ end
         _di,
     ) where {T}
     _dx, _dy, _dz = @dxi(_di, i, j, k)
-    Base.@propagate_inbounds @inline harm_x(A) = _harm_x(A, i, j, k)
-    Base.@propagate_inbounds @inline harm_y(A) = _harm_y(A, i, j, k)
-    Base.@propagate_inbounds @inline harm_z(A) = _harm_z(A, i, j, k)
     Base.@propagate_inbounds @inline av_x(A) = _av_x(A, i, j, k)
     Base.@propagate_inbounds @inline av_y(A) = _av_y(A, i, j, k)
     Base.@propagate_inbounds @inline av_z(A) = _av_z(A, i, j, k)

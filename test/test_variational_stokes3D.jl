@@ -466,7 +466,6 @@ else
             @plastic_strain(stokes),
             stokes.EII_pl,
             stokes.ε_vol_pl,
-            stokes.EVol_pl,
             @tensor_center(stokes.τ),
             (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
             @tensor_center(stokes.τ_o),
@@ -484,7 +483,6 @@ else
             θ_dτ,
             rheology,
             pr.center,
-            pr.vertex,
             pr.xy,
             pr.yz,
             pr.xz,
@@ -499,7 +497,6 @@ else
             @plastic_strain(stokes),
             stokes.EII_pl,
             stokes.ε_vol_pl,
-            stokes.EVol_pl,
             @tensor_center(stokes.τ),
             (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
             @tensor_center(stokes.τ_o),
@@ -517,7 +514,6 @@ else
             θ_dτ,
             rheology,
             pr.center,
-            pr.vertex,
             pr.xy,
             pr.yz,
             pr.xz,
@@ -780,7 +776,7 @@ else
     end
 
     stress_args2(stokes, Pin, λ, λv) = (
-        @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+        @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
         @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
         Pin, stokes.P, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
     )
@@ -1224,7 +1220,7 @@ else
         )
 
         # Air in the top two cell layers: dry pressure cells and faces are eliminated, the
-        # rest converges.
+        # rest converges. The first dry Vz layer carries the extension into the air.
         function cut_mask_solution_is_consistent()
             ϕ = full_rock()
             for f in (:center, :Vx, :Vy, :xy)
@@ -1240,7 +1236,8 @@ else
             stokes, out = run(solve_VariationalStokes!, ϕ; kwargs = opts)
             P, Vz = Array(stokes.P), Array(stokes.V.Vz)
             return all(isfinite, Vz) && all(iszero, P[:, :, (n[3] - 1):end]) &&
-                all(iszero, Vz[2:(end - 1), 2:(end - 1), n[3]:end]) &&
+                all(iszero, Vz[2:(end - 1), 2:(end - 1), (n[3] + 1):end]) &&
+                any(!iszero, Vz[2:(end - 1), 2:(end - 1), n[3]]) &&
                 last(out.err_evo1) < first(out.err_evo1)
         end
         @test cut_mask_solution_is_consistent()

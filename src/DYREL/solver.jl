@@ -149,7 +149,7 @@ function _solve_DYREL!(
         kwargs...,
     ) where {N}
 
-    check_periodic_bcs(stokes, flow_bcs, igg, grid.di.center)
+    check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
 
     @copy stokes.P0 stokes.P
 

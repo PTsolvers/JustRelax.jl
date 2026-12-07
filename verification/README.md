@@ -213,6 +213,16 @@ is orthogonal (`rodrigues_orthogonal`), so the trace, `tr τ²` and determinant 
 `2ω` makes its angle and axis those of the 2D rotation by `ω dt` (`rot3_angle_matches_2D`).
 `test_stress_rotation2D` and `test_stress_rotation3D` check the production kernels.
 
+## Stokes saddle point
+
+`Stokes.lean` lifts `summation_by_parts` to 2D tensor-product grids. Cells are weighted by area,
+`Vx` faces by `cdist x · width y` and `Vy` faces by `width x · cdist y`. When the normal
+velocity vanishes on all walls (free slip or no slip), the cell divergence `div2` against `P`
+equals minus the face velocities against the pressure gradient `dxa` (`grad_div_adjoint`). With
+`x` periodic it does the same with `pdist` and `dxaw` across the seam
+(`grad_div_adjoint_periodic`). The discrete divergence is therefore the negative adjoint of the
+pressure gradient, and the Stokes saddle-point operator is symmetric on any nonuniform grid.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

@@ -190,6 +190,16 @@ exactly with any weights per face (`quadratic_derivative_exact`); higher degrees
 when the weights are ideal. The downwind reconstruction mirrors the upwind one
 (`down_mirrors_up`). `test_weno5_kernels` checks the quartic, the mirror and the weights.
 
+## Principal stresses
+
+`PrincipalStress.lean` models the 2D `principal_stresses_eigen!` (`src/stokes/PrincipalStresses.jl`),
+with Julia's `atan(y, x)` read as `Complex.arg`. `σ1 = a + b` and `σ2 = a - b` are the roots of
+the characteristic polynomial (`charpoly`), ordered (`order`), with the tensor's trace and
+determinant (`trace`, `det`). The angle satisfies `b cos 2θ = (τ11 - τ22)/2` and
+`b sin 2θ = τ12`, including the isotropic case `b = 0` (`twoθ_spec`), so `e1` and `e2` are the
+eigenvectors of `σ1` and `σ2` (`eigvecs`). `test_stokes_kernels2D` compares the production
+kernel with `LinearAlgebra.eigen`.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

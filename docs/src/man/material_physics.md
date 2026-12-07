@@ -74,15 +74,18 @@ diagnose a state between time steps.
   `Latent_HeatCapacity` phase adds `Q_L dϕ/dT`, read from a `dϕdT` field in
   `args` that is computed before the solve (`compute_melt_fraction_derivative!`)
   and held fixed during it. A cell that crosses part of the melting interval in
-  one step therefore absorbs the latent heat of the old temperature.
+  one step therefore absorbs the latent heat of the old temperature. Energy is
+  conserved only for constant `ρCp`.
 - `enthalpy = true`, the enthalpy formulation, stores the enthalpy change over the step,
   `ρ(Told) [h(T) - h(Told) + Q_L (ϕ(T) - ϕ(Told))]`, with the melt fraction at
-  the current iterate. Here `h` is the specific enthalpy of the heat-capacity
+  the current iterate, clamped to [0, 1]. Here `h` is the specific enthalpy of the heat-capacity
   law, the integral of `Cp` over temperature returned by GeoParams' `compute_enthalpy`. The
   latent heat follows the converged temperature, and a converged step conserves
   sensible plus latent energy to the solver tolerance for any heat-capacity law
-  with an enthalpy. It ignores `dϕdT`, takes `Q_L` from `Latent_HeatCapacity`,
-  and needs the `rheology` method of the solver.
+  with an enthalpy. Every phase therefore needs a heat-capacity law with a
+  `compute_enthalpy` method. The formulation takes `Q_L` from `Latent_HeatCapacity`
+  and needs the `rheology` method of the solver. It ignores `dϕdT`, so scripts may
+  keep or drop it.
 
 A phase diagram from MAGEMin tabulates a heat capacity that already contains the
 latent heat of melting, and its enthalpy is built from that heat capacity. Give
@@ -105,9 +108,15 @@ heatdiffusion_PT!(
 )
 ```
 
+The enthalpy update and its pseudo-time step use a capacity per cell, rebuilt in every
+iteration with or without phase ratios: the largest of the secant `ΔE / (T - Told)`, the
+tangent `∂E/∂T`, and the capacity of the previous iteration of the same solve. Keeping it
+from decreasing stops the iteration from oscillating across the solidus or the liquidus;
+in narrow melting intervals it can cost iterations.
+
 After such a solve, `thermal.ΔE` holds the enthalpy change per unit volume between
-`Told` and the returned `T` at cell centers, for diagnostics and plots. The temperature
-formulation does not write it.
+`Told` and the returned `T` at cell centers, for diagnostics and plots, and
+`thermal.capacity` the last capacity. The temperature formulation writes neither.
 
 Without latent heat and with constant `ρ` and `Cp` the two formulations give
 the same temperature.

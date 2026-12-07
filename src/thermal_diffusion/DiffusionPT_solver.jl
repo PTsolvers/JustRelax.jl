@@ -178,32 +178,15 @@ before the iteration loop, and the heat equation gains the adiabatic heating `α
 `stokes.P` must be initialized, and the script must not advect it.
 
 `enthalpy` sets how stored energy is computed; temperature remains the solved
-field and temperature boundary conditions apply unchanged in both.
+field and temperature boundary conditions apply unchanged in both. What each
+formulation conserves, and when to use it, is described in
+[Latent heat and the thermal formulation](@ref).
 
-- `enthalpy = false` (default), the temperature formulation: storage `ρCp (T - Told) / Δt` with `ρCp`
-  at the current iterate. Energy is conserved only for constant `ρCp`. Latent heat
-  enters through `Latent_HeatCapacity` and a `dϕdT` field in `args`, which is held
-  at whatever temperature it was computed from during the solve.
-- `enthalpy = true`, the enthalpy formulation: storage `ΔE / Δt`, with
-  `ΔE = ρ(Told, P) [h(T) - h(Told) + Q_L (ϕ(T) - ϕ(Told))]`, where `h` is the
-  specific enthalpy of the heat-capacity law (GeoParams' `compute_enthalpy`), the
-  integral of `Cp` over temperature. The melt fraction `ϕ` is evaluated at the current
-  iterate and clamped to [0, 1], so the latent heat follows the converged
-  temperature, and a `dϕdT` field in `args` is not used (it may be kept or
-  dropped). Density is evaluated at `Told` and the current pressure `P` and held
-  fixed during the solve. Both `ϕ(T)` and `ϕ(Told)` use the current pressure, so
-  melting driven by a pressure change at constant temperature adds no latent
-  heat. A converged step conserves sensible plus latent energy to the solver
-  tolerance. Every phase needs a heat-capacity law with a `compute_enthalpy`
-  method. A phase-diagram `Cp` from MAGEMin already contains latent heat, so such a
-  phase must not also use `Latent_HeatCapacity`.
-  The update and the pseudo-time step, rebuilt every iteration with or without
-  `phase`, use a capacity per cell: the largest of the secant `ΔE / (T - Told)`,
-  the tangent `∂E/∂T`, and the capacity of the previous iteration of the same
-  solve. Keeping it from decreasing stops the iteration from oscillating across
-  the solidus or the liquidus; it can cost iterations in narrow melting intervals.
-  After the solve, `thermal.ΔE` holds `ΔE` at the returned temperature, for diagnostics,
-  and `thermal.capacity` the last capacity.
+- `enthalpy = false` (default): storage `ρCp (T - Told) / Δt`, with `ρCp` at the current iterate.
+- `enthalpy = true`: storage `ΔE / Δt`, with
+  `ΔE = ρ(Told, P) [h(T) - h(Told) + Q_L (ϕ(T) - ϕ(Told))]`. After the solve,
+  `thermal.ΔE` holds `ΔE` at the returned temperature and `thermal.capacity` the last
+  capacity of the update.
 
 Returns a named tuple containing the sampled iteration counts and residual
 history.

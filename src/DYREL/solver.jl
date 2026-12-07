@@ -121,7 +121,8 @@ fraction vanishes are eliminated rather than solved with air properties.
   the `ϵ` of `dyrel`. Default: `(;)`.
   The default `outer_solver = :fgmres` solves the full adjoint system with restarted flexible
   GMRES, preconditioned by one pressure pass of `precond_sweeps` inner sweeps (default `300`)
-  with a Schur-scaled pressure step; `outer_solver = :ph` uses the Powell–Hestenes loop.
+  with a Schur-scaled pressure step. A restart cycle that does not halve the error doubles the
+  pass length, up to 16 times `precond_sweeps`; `outer_solver = :ph` uses the Powell–Hestenes loop.
   The default `penalty_scaling = :local` rebuilds the adjoint penalty and preconditioner from
   the local converged viscosity, with `penalty_factor = 20.0` for `:fgmres` and `320.0` for
   `:ph` unless specified; `penalty_scaling = :global` inherits the forward penalty unchanged

@@ -530,6 +530,7 @@ end
 function adjoint_fgmres!(
         outer_error!, error_weights, residual!, rhs, inner, problem, P, λP, dyrel, maskP, η,
         pressure_relaxation, ϵ, sweeps, total_iterMax; restart = 30,
+        stall_ratio = 0.5, max_sweeps = 16 * sweeps,
     )
     (; λVi, R, D) = problem
     # with a physical bulk viscosity ηb the Schur complement is softened to harm(η, ηb)
@@ -548,12 +549,14 @@ function adjoint_fgmres!(
         foreach((o, r) -> o .= .-r, out, (R..., P))
         return nothing
     end
-    # z ≈ A⁻¹ v: one pass from λ = 0 on the right-hand side v, in the storage of λ
-    pproblem = merge(problem, (; iterMax = sweeps, total_iterMax = typemax(Int), verbose = false))
+    # z ≈ A⁻¹ v: one pass from λ = 0 on the right-hand side v, in the storage of λ.
+    # The pass length grows when a restart cycle stalls (see below), which FGMRES allows.
+    pass_sweeps = Ref(sweeps)
     function precondition!(z, v)
         rhs[] = v
         foreach(A -> fill!(A, 0), (λVi..., λP))
         after_pressure_update!(inner)
+        pproblem = merge(problem, (; iterMax = pass_sweeps[], total_iterMax = typemax(Int), verbose = false))
         _, used = inner_solve!(inner, pproblem, Inf, 0.0, 0)
         @. λP += pressure_relaxation * schur * P
         foreach(copyto!, z, (λVi..., λP))
@@ -575,12 +578,16 @@ function adjoint_fgmres!(
     err, converged = Inf, false
     while true
         cycle += 1
+        err_prev = err
         # true residual b − A x of the iterate, which is then also λ
         foreach(copyto!, (λVi..., λP), x)
         err, _ = outer_error!(cycle, iter)
         iter += 1
         err < ϵ && (converged = true; break)
         iter ≥ total_iterMax && break
+        # a cycle that did not halve the error: the pass is too short to carry the correction
+        # across the grid (large grids), so double it. Solves that converge are never affected.
+        cycle > 2 && err > stall_ratio * err_prev && (pass_sweeps[] = min(2 * pass_sweeps[], max_sweeps))
         foreach((W, m, w) -> W .= ifelse.(m, isfinite(w) ? w : 0.0, 0.0), weights, masks, error_weights())
         foreach(copyto!, V[1], (R..., P))
         β = sqrt(wdot(V[1], V[1]))

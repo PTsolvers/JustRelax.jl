@@ -205,3 +205,9 @@ scales the pressure step by the cellwise Schur complement instead, and the defau
 converged in every tested case (Andes subduction, Dora Maira collision, plastic shear); a
 factor of 1 was cheaper on Andes but stalled with plasticity.
 The penalty stays fixed during each adjoint solve.
+
+Each FGMRES step is preconditioned by one pressure pass of `precond_sweeps` inner sweeps
+(default `300`). On large grids such a pass is too short to carry a correction across the
+domain and the restarted iteration stalls, so a restart cycle (30 steps) that does not halve the
+error doubles the pass length, up to `16 * precond_sweeps`. Solves that converge at the
+initial length are unaffected.

@@ -123,3 +123,6 @@ using JustRelax, JustRelax.JustRelax2D
     @test JustRelax2D.mysum(A3, 2:3, 2:3, 2:3) == 260.0
     @test JustRelax2D.mysum(inv, A3, 2:3, 2:3, 2:3) == 0.2634535347004082
 end
+
+include("helpers_lean_operators.jl")
+include("helpers_lean_averages.jl")

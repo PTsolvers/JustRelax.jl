@@ -299,12 +299,7 @@ function _solve!(
             args,
         )
         center2vertex!(stokes.τ.xy, stokes.τ.xy_c)
-        @views begin
-            flow_bcs.free_slip.left && (stokes.τ.xy[1, :] .= 0)
-            flow_bcs.free_slip.right && (stokes.τ.xy[end, :] .= 0)
-            flow_bcs.free_slip.bot && (stokes.τ.xy[:, 1] .= 0)
-            flow_bcs.free_slip.top && (stokes.τ.xy[:, end] .= 0)
-        end
+        @parallel (@idx maximum(size(stokes.τ.xy))) free_slip_shear_stress!(stokes.τ.xy, flow_bcs.free_slip)
         update_halo!(stokes.τ.xy)
         free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
 

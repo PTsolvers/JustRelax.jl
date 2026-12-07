@@ -200,6 +200,19 @@ determinant (`trace`, `det`). The angle satisfies `b cos 2θ = (τ11 - τ22)/2` 
 eigenvectors of `σ1` and `σ2` (`eigvecs`). `test_stokes_kernels2D` compares the production
 kernel with `LinearAlgebra.eigen`.
 
+## Stress rotation
+
+`Rotation.lean` models the GeoParams 0.10 rotations that `rotate_stress_particles!`
+(`src/stress_rotation/stress_rotation_particles.jl`) calls. In 2D, `tensor_rotation` is the
+conjugation `R τ Rᵀ` by a counterclockwise rotation (`rot2_eq_conj`), which keeps the trace,
+determinant and `τxx² + τyy² + 2τxy²` (`rot2_invariants`). With `θ = ω dt` and the vorticity
+`ω = (∂x Vy - ∂y Vx)/2` of `compute_vorticity!`, its rate at `dt = 0` is the Jaumann rate `Wτ - τW`
+(`rot2_jaumann`), which fixes the sign convention. In 3D the Euler–Rodrigues matrix of a unit axis
+is orthogonal (`rodrigues_orthogonal`), so the trace, `tr τ²` and determinant are preserved
+(`conj_invariants`). About the `z` axis it reduces to the 2D rotation (`rot3_z_reduces`). Passing
+`2ω` makes its angle and axis those of the 2D rotation by `ω dt` (`rot3_angle_matches_2D`).
+`test_stress_rotation2D` and `test_stress_rotation3D` check the production kernels.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

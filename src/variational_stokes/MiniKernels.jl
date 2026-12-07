@@ -55,6 +55,18 @@ Base.@propagate_inbounds @inline _av_xa_wrap(A::T, ϕ::T, I::Vararg{Integer, N})
 Base.@propagate_inbounds @inline _av_ya_wrap(A::T, ϕ::T, I::Vararg{Integer, N}) where {N, T} =
     (center(A, ϕ, I...) + _masked_next_wrap(A, ϕ, Val(2), I)) * 0.5
 
+# Body force on a velocity face: the face's liquid fraction `ϕface` times the
+# fraction-weighted density of the two cells it joins. Weighting by the face fraction,
+# rather than averaging the cell fractions, keeps a column under a flat free surface in
+# exact hydrostatic balance whether or not the cut cell's pressure is active.
+Base.@propagate_inbounds @inline function _face_body_force(
+        ρg::T, ϕ::T, ϕface, d::Val, I::Vararg{Integer, N}
+    ) where {T, N}
+    w = center(ϕ, I...) + _next_wrap(ϕ, d, I)
+    m = center(ρg, ϕ, I...) + _masked_next_wrap(ρg, ϕ, d, I)
+    return ifelse(iszero(w), zero(m), ϕface * m / w)
+end
+
 # averages 2D
 Base.@propagate_inbounds @inline _av(A::T, ϕ::T, i, j) where {T <: T2} =
     0.25 * mymaskedsum(A, ϕ, (i + 1):(i + 2), (j + 1):(j + 2))

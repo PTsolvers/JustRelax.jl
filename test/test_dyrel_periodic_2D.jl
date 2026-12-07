@@ -149,7 +149,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
             # and so keep whatever is written on them
             yVx = grid.xi_vel[1][2]
             stokes.V.Vx .= PTArray(backend)(
-                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in yVx]
+                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in Array(yVx)]
             )
             @views stokes.V.Vx[:, 2:(end - 1)] .= 0.0
             fill!(stokes.V.Vy, 0.0)
@@ -252,7 +252,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
 
             yVx = geometry.xi_vel[1][2]
             stokes.V.Vx .= PTArray(backend)(
-                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in yVx]
+                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in Array(yVx)]
             )
             @views stokes.V.Vx[:, 2:(end - 1)] .= 0.0
             fill!(stokes.V.Vy, 0.0)
@@ -283,7 +283,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
         uniform = solve_variational(0; contrast = false)
         @test uniform.converged
         yVx = grid.xi_vel[1][2]
-        exact = [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in yVx]
+        exact = [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in Array(yVx)]
         @test maximum(abs, uniform.Vx .- exact) / (εbg * ly) < 1.0e-6
         @test uniform.Vx[1, :] ≈ uniform.Vx[end, :]
 

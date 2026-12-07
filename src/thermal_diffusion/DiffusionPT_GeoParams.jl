@@ -55,7 +55,7 @@ function update_pt_thermal_arrays!(
 end
 
 function update_pt_thermal_arrays!(
-        pt_thermal, formulation::Val{true}, thermal, phase, rheology, args, _dt
+        pt_thermal, ::Val{true}, thermal, phase, rheology, args, _dt
     )
     ni = size(pt_thermal.dτ_ρ)
     @parallel (@idx ni) compute_pt_thermal_arrays!(
@@ -71,7 +71,6 @@ function update_pt_thermal_arrays!(
         pt_thermal.max_lxyz,
         pt_thermal.Vpdτ,
         _dt,
-        formulation,
     )
     return nothing
 end
@@ -230,7 +229,7 @@ Return the latent heat `Q_L` of a phase whose heat capacity is `Latent_HeatCapac
 and zero for any other heat-capacity law.
 """
 @inline latent_heat_from_Cp(mp::AbstractMaterialParamsStruct) =
-    isempty(mp.HeatCapacity) ? 0 : latent_heat_from_Cp(mp.HeatCapacity[1])
+    latent_heat_from_Cp(mp.HeatCapacity[1])
 @inline latent_heat_from_Cp(Cp::Latent_HeatCapacity) = NumValue(Cp.Q_L)
 # Integer zero, so the product takes the element type of the other factor (e.g. Float32).
 @inline latent_heat_from_Cp(::Any) = 0
@@ -314,11 +313,6 @@ its accuracy, so `c = ∂E/∂T`.
     end
     return ΔE, c
 end
-
-# Within one solve the capacity of a cell never decreases: once c bounds the slope of E over
-# the iterates visited, the update cannot step back across a kink of E(T) at the solidus or
-# the liquidus.
-@inline ratchet_capacity(c, c_previous) = max(c, c_previous)
 
 # Energy change per unit volume of the storage term in each formulation.
 @inline energy_change(::Val{false}, rheology, phase, args, Told) =

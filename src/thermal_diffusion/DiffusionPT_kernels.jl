@@ -319,7 +319,6 @@ end
 
 @parallel_indices (i, j, k) function update_T!(
         T::AbstractArray{_T, 3},
-        Told,
         qTx,
         qTy,
         qTz,
@@ -332,10 +331,9 @@ end
         dirichlet,
         _dt,
         _di,
-        args,
         ΔE,
         c,
-        formulation::Val{true},
+        ::Val{true},
     ) where {_T}
     _dx, _dy, _dz = @dxi(_di, i, j, k)
 
@@ -625,7 +623,6 @@ end
 
 @parallel_indices (i, j) function update_T!(
         T::AbstractArray{_T, 2},
-        Told,
         qTx,
         qTy,
         H,
@@ -637,10 +634,9 @@ end
         dirichlet,
         _dt,
         _di_vertex,
-        args::NamedTuple,
         ΔE,
         c,
-        formulation::Val{true},
+        ::Val{true},
     ) where {_T}
 
     I1 = i + 1, j + 1
@@ -709,7 +705,7 @@ end
 
 function update_T(
         ::Nothing, b_width, thermal, rheology, phase, pt_thermal, dirichlet, _dt, _di, ni, args,
-        formulation = Val(false),
+        ::Val{false} = Val(false),
     )
     return @parallel (@idx ni...) update_T!(
         thermal.T,
@@ -725,13 +721,31 @@ function update_T(
         _dt,
         _di,
         args,
-        formulation_kernel_args(formulation, thermal)...,
     )
 end
 
 # The enthalpy update reads ΔE and the capacity written by `update_pt_thermal_arrays!`.
-@inline formulation_kernel_args(::Val{false}, thermal) = ()
-@inline formulation_kernel_args(formulation::Val{true}, thermal) = (thermal.ΔE, thermal.capacity, formulation)
+function update_T(
+        ::Nothing, b_width, thermal, rheology, phase, pt_thermal, dirichlet, _dt, _di, ni, args,
+        formulation::Val{true},
+    )
+    return @parallel (@idx ni...) update_T!(
+        thermal.T,
+        @qT(thermal)...,
+        thermal.H,
+        thermal.shear_heating,
+        thermal.adiabatic,
+        rheology,
+        phase,
+        pt_thermal.dτ_ρ,
+        dirichlet,
+        _dt,
+        _di,
+        thermal.ΔE,
+        thermal.capacity,
+        formulation,
+    )
+end
 
 # u ∂P/∂x along dimension `d` at a cell center: the mean of the two face velocities times the
 # pressure difference of the neighboring cells, one-sided at the boundary of the local array.

@@ -218,14 +218,16 @@ end
 # Enthalpy formulation: stores ΔE and the capacity c at the current iterate for the update
 # kernel, and builds the pseudo-time step from the same c. c never decreases within a solve.
 @parallel_indices (I...) function compute_pt_thermal_arrays!(
-        θr_dτ::AbstractArray, dτ_ρ, ΔE, c, T, Told, rheology, phase, args, max_lxyz, Vpdτ, _dt,
-        formulation::Val{true},
+        θr_dτ::AbstractArray, dτ_ρ, ΔE, c, T, Told, rheology, phase, args, max_lxyz, Vpdτ, _dt
     )
     I1 = I .+ 1
     args_I = (; getindex_NamedTuple(args, size(dτ_ρ), I...)..., T = T[I1...], Told = Told[I1...])
     phase_I = getindex_phase(phase, I...)
     ΔE_I, c_I = enthalpy_change_and_capacity(rheology, phase_I, args_I)
-    c_I = ratchet_capacity(c_I, c[I...])
+    # Within one solve the capacity of a cell never decreases: once c bounds the slope of E over
+    # the iterates visited, the update cannot step back across a kink of E(T) at the solidus or
+    # the liquidus.
+    c_I = max(c_I, c[I...])
     ΔE[I...] = ΔE_I
     c[I...] = c_I
     _K = inv(compute_phase(compute_conductivity, rheology, phase_I, args_I))

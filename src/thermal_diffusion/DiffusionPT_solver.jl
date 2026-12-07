@@ -50,7 +50,6 @@ function _heatdiffusion_PT!(
         nout = 1.0e3,
         verbose = true,
         enthalpy::Bool = false,
-        kwargs...,
     )
     enthalpy && throw(
         ArgumentError(
@@ -224,7 +223,6 @@ function _heatdiffusion_PT!(
         nout = 1.0e3,
         verbose = true,
         enthalpy::Bool = false,
-        kwargs...,
     )
     formulation = Val(enthalpy)
     enthalpy && fill!(thermal.capacity, 0)

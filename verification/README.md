@@ -11,7 +11,7 @@ transitive dependencies.
 Install [elan](https://lean-lang.org/install/manual/), then from this directory:
 
 ```sh
-lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum
+lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases
 lake build
 lake check
 lake exe exportOperators > ../test/fixtures/lean_operators.tsv
@@ -231,6 +231,19 @@ pressure gradient, and the Stokes saddle-point operator is symmetric on any nonu
 It moves monotonically from `x_old` toward `x_new` as `ν` grows (`cont_mono`, `cont_anti`), so
 for `ν ∈ [0, 1]` it never leaves the interval between them (`cont_between`). Julia's `clamp`
 then keeps the viscosity in the cutoff (`clampJ_mem`), as `src/rheology/Viscosity.jl` relies on.
+
+## DYREL step stability
+
+`Dyrel.lean` models `damped_update_V` on one eigenmode `λ` of `D⁻¹A` (written `μ`, since `λ` is
+a Lean keyword), with `α` and `β` from `_update_α_β!`. Every eigenvalue of the step is a root of
+`z² - (1 + α - β dτ λ) z + α` (`eig_charpoly`). A Jury criterion (`jury`) then gives modulus
+below 1 whenever `c, dτ, λ > 0` and `λ dτ² < 4` (`stable`). For `λ dτ² > 4` there is a real
+eigenvalue below `-1` (`unstable`). The step `dτ = 2 CFL/√λmax` of `_update_dτV_α_β!` meets the
+condition for every `0 < λ ≤ λmax` when `CFL < 1` (`cfl_condition`), and `λmax` bounds `λ` by
+`eigenvalue_norm_le_row_sum`. The argument is modal: it assumes one `dτ` and one `c` for the whole
+operator, while the solver uses per-node values. `test_dyrel_kernels` builds the step from the
+production `update_dτV_α_β!` and `damped_update_V` and checks the spectral radius on both sides
+of `λ dτ² = 4`.
 
 ## Trust boundary
 

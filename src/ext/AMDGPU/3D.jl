@@ -576,22 +576,6 @@ function JR3D.compute_shear_heating!(
     return nothing
 end
 
-function JR3D.compute_shear_heating!(
-        ::AMDGPUBackendTrait, thermal, stokes, phase_ratios, rheology, dt
-    )
-    ni = size(thermal.shear_heating)
-    @parallel (@idx ni) compute_shear_heating_kernel!(
-        thermal.shear_heating,
-        @tensor_center(stokes.τ),
-        @tensor_center(stokes.τ_o),
-        @strain(stokes),
-        phase_ratios.center,
-        rheology,
-        dt,
-    )
-    return nothing
-end
-
 function JR3D.WENO_advection!(u::ROCArray, Vxi::NTuple, weno, di, dt)
     return WENO_advection!(u, Vxi, weno, di, dt)
 end

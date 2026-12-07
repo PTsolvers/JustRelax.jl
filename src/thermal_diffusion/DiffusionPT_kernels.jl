@@ -699,7 +699,7 @@ end
 
 # u ∂P/∂x along dimension `d` at a cell center: the mean of the two face velocities times the
 # pressure difference of the neighboring cells, one-sided at the boundary of the local array.
-Base.@propagate_inbounds @inline function advected_pressure(
+@inline function advected_pressure(
         d::Int, V, P, xc, I::NTuple{N, Integer}
     ) where {N}
     e = ntuple(n -> Int(n == d), Val(N))
@@ -715,11 +715,9 @@ end
 @parallel_indices (I...) function adiabatic_heating(
         A, V::NTuple{N}, P, P0, rheology, phases, _dt, xci
     ) where {N}
-    @inbounds begin
-        α = compute_α(rheology, getindex_phase(phases, I...))
-        u∇P = sum(ntuple(d -> advected_pressure(d, V[d], P, xci[d], I), Val(N)))
-        A[I...] = ((P[I...] - P0[I...]) * _dt + u∇P) * α
-    end
+    α = compute_α(rheology, getindex_phase(phases, I...))
+    u∇P = sum(ntuple(d -> advected_pressure(d, V[d], P, xci[d], I), Val(N)))
+    A[I...] = ((P[I...] - P0[I...]) * _dt + u∇P) * α
     return nothing
 end
 

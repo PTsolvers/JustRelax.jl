@@ -23,6 +23,14 @@ end
 
 using GeoParams
 
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
 # HELPER FUNCTIONS ---------------------------------------------------------------
 @parallel_indices (i, j) function init_T!(T, z)
     T[i, j + 1] = z[j] * (1900.0 - 1600.0) / minimum(z) + 1600.0
@@ -214,7 +222,7 @@ end
     thermal.qTy2 .= NaN
     K, θ, ρCp = @ones(ni...), @zeros(ni...), @ones(ni...)
     flux = (left = 1.25, right = -0.5, bot = 2.0, top = -3.0)
-    @parallel (@idx (ni .+ 1)) JustRelax2D.compute_flux!(
+    @parallel (@idx (ni .+ 1)) JR2K.compute_flux!(
         thermal.qTx, thermal.qTy, thermal.qTx2, thermal.qTy2,
         thermal.T, K, θ, grid._di, flux, (left = false, right = false, top = false, bot = false),
     )
@@ -222,7 +230,7 @@ end
     @test all(==(flux.left), qx[1, :]) && all(==(flux.right), qx[end, :])
     @test all(==(flux.bot), qy[:, 1]) && all(==(flux.top), qy[:, end])
     dirichlet = (; mask = nothing)
-    @parallel (@idx ni) JustRelax2D.check_res!(
+    @parallel (@idx ni) JR2K.check_res!(
         thermal.ResT, thermal.T, thermal.Told, thermal.qTx2, thermal.qTy2,
         thermal.H, thermal.shear_heating, ρCp, dirichlet, 1.0, grid._di.vertex,
     )
@@ -238,9 +246,9 @@ end
     T[2:(end - 1), 2:(end - 1)] .= [Float64(i^2 + 3j) for i in 1:ni[1], j in 1:ni[2]]
     thermal.T .= PTArray(backend)(T)
     periodic = (left = true, right = true, top = false, bot = false)
-    @parallel (@idx maximum(size(thermal.T))) JustRelax2D.periodic_boundary!(thermal.T, periodic)
+    @parallel (@idx maximum(size(thermal.T))) JR2K.periodic_boundary!(thermal.T, periodic)
     Kh = [1.0 + i for i in 1:ni[1], j in 1:ni[2]]
-    @parallel (@idx (ni .+ 1)) JustRelax2D.compute_flux!(
+    @parallel (@idx (ni .+ 1)) JR2K.compute_flux!(
         thermal.qTx, thermal.qTy, thermal.qTx2, thermal.qTy2, thermal.T,
         PTArray(backend)(Kh), @zeros(ni...), grid._di,
         (left = false, right = false, top = false, bot = false), periodic,

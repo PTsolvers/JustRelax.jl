@@ -27,6 +27,14 @@ else
     CPUBackend
 end
 
+const JR3K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax3D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax3D
+else
+    JustRelax.JustRelax3D
+end
+
 # HELPER FUNCTIONS ---------------------------------------------------------------
 @parallel_indices (i, j, k) function init_T!(T, z)
     T[i, j, k + 1] = z[k] * (1900.0 - 1600.0) / minimum(z) + 1600.0
@@ -149,7 +157,7 @@ end
     thermal.qTz2 .= NaN
     K, θ, ρCp = @ones(ni...), @zeros(ni...), @ones(ni...)
     flux = (left = 1.0, right = -2.0, front = 3.0, back = -4.0, bot = 5.0, top = -6.0)
-    @parallel (@idx (ni .+ 1)) JustRelax3D.compute_flux!(
+    @parallel (@idx (ni .+ 1)) JR3K.compute_flux!(
         thermal.qTx, thermal.qTy, thermal.qTz,
         thermal.qTx2, thermal.qTy2, thermal.qTz2,
         thermal.T, K, θ, grid._di, flux, (left = false, right = false, front = false, back = false, top = false, bot = false),
@@ -159,7 +167,7 @@ end
     @test all(==(flux.front), qy[:, 1, :]) && all(==(flux.back), qy[:, end, :])
     @test all(==(flux.bot), qz[:, :, 1]) && all(==(flux.top), qz[:, :, end])
     dirichlet = (; mask = nothing)
-    @parallel (@idx ni) JustRelax3D.check_res!(
+    @parallel (@idx ni) JR3K.check_res!(
         thermal.ResT, thermal.T, thermal.Told,
         thermal.qTx2, thermal.qTy2, thermal.qTz2,
         thermal.H, thermal.shear_heating, ρCp, dirichlet, 1.0, grid._di.vertex,
@@ -180,9 +188,9 @@ end
     thermal.T .= PTArray(backend)(T)
     periodic = (left = true, right = true, front = true, back = true, top = true, bot = true)
     n = maximum(size(thermal.T))
-    @parallel (@idx (n, n)) JustRelax3D.periodic_boundary!(thermal.T, periodic)
+    @parallel (@idx (n, n)) JR3K.periodic_boundary!(thermal.T, periodic)
     K = [1.0 + i + 2j + 3k for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
-    @parallel (@idx (ni .+ 1)) JustRelax3D.compute_flux!(
+    @parallel (@idx (ni .+ 1)) JR3K.compute_flux!(
         thermal.qTx, thermal.qTy, thermal.qTz, thermal.qTx2, thermal.qTy2, thermal.qTz2,
         thermal.T, PTArray(backend)(K), @zeros(ni...), grid._di,
         (left = false, right = false, front = false, back = false, top = false, bot = false), periodic,

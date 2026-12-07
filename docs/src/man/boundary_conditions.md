@@ -310,6 +310,11 @@ Use `constant_flux` to prescribe flux values in the pseudo-transient heat diffus
 solver. These values are consumed by the PT `compute_flux!` kernels, not by
 `thermal_bcs!`.
 
+A `constant_flux` face cannot also carry `no_flux` or `constant_value`. Because
+`no_flux.left` defaults to `true`, pass `no_flux` explicitly when prescribing a flux
+on the left face. Under MPI, the prescribed flux is applied only on physical domain
+boundaries, not on faces shared with another rank.
+
 ```julia
 thermal_bc = TemperatureBoundaryConditions(;
     no_flux = (

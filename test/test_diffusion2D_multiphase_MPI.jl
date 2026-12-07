@@ -220,3 +220,94 @@ function run_diffusion2D_multiphase_MPI()
 end
 
 run_diffusion2D_multiphase_MPI()
+
+# A prescribed flux on every face of a fixed global grid of 34 × 34 cells, split over however
+# many ranks are running. Returns whether the solver converged, the energy gain, the net
+# inflow, the temperature without the outermost cell layer (32 × 32) gathered on rank 0, and
+# the rank id.
+function prescribed_flux_MPI(; n_g = 34, dt = 1.0e-2, ϵ = 1.0e-9)
+    JustRelax.ImplicitGlobalGrid.grid_is_initialized() && finalize_global_grid(; finalize_MPI = false)
+    # the test above skips itself on GPU backends without initializing MPI
+    JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
+    nprocs = JustRelax.MPI.Comm_size(JustRelax.MPI.COMM_WORLD)
+    dims = JustRelax.MPI.Dims_create(nprocs, [0, 0, 1])
+    all(iszero, (n_g - 2) .% dims[1:2]) ||
+        error("$(n_g - 2) interior cells per direction do not split evenly over dims = $dims")
+    # an overlap of 2 cells: n_g = dims (n_local - 2) + 2
+    ni = ((n_g - 2) ÷ dims[1] + 2, (n_g - 2) ÷ dims[2] + 2)
+    igg = IGG(
+        init_global_grid(
+            ni..., 1; dimx = dims[1], dimy = dims[2],
+            init_MPI = false, select_device = false, quiet = true,
+        )...,
+    )
+    li = (1.0, 1.0)
+    grid = Geometry(ni, li)
+    xc, yc = collect.(grid.xci)
+
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1,
+            Density = ConstantDensity(; ρ = 1.0),
+            HeatCapacity = ConstantHeatCapacity(; Cp = 1.0),
+            Conductivity = ConstantConductivity(; k = 1.0),
+        ),
+    )
+    flux = (left = 0.3, right = -0.2, bot = 0.15, top = 0.25)
+    thermal_bc = TemperatureBoundaryConditions(;
+        no_flux = (left = false, right = false, top = false, bot = false),
+        constant_flux = flux,
+    )
+    thermal = ThermalArrays(backend, ni)
+    T_host = zeros(ni .+ 2)
+    T_host[2:(end - 1), 2:(end - 1)] .= [0.3 + 0.1 * sin(2π * x) * y for x in xc, y in yc]
+    thermal.T .= PTArray(backend)(T_host)
+    update_halo!(thermal.T)
+
+    phase_ratios = PhaseRatios(backend_JP, 1, ni)
+    for r in (phase_ratios.center, phase_ratios.Vx, phase_ratios.Vy)
+        fill!(r.data, 1.0)
+    end
+    args = (; P = @zeros(ni...), T = thermal.T)
+    pt_thermal = PTThermalCoeffs(
+        backend, rheology, phase_ratios, args, dt, ni, li ./ n_g, li; ϵ, CFL = 0.95 / √2
+    )
+    out = heatdiffusion_PT!(
+        thermal, pt_thermal, thermal_bc, rheology, args, dt, grid;
+        kwargs = (; igg, phase = phase_ratios, iterMax = 1.0e4, nout = 10, verbose = false),
+    )
+
+    # prescribed fluxes survive on physical boundaries only
+    neighbors = JustRelax.ImplicitGlobalGrid.global_grid().neighbors
+    active = JustRelax2D.physical_boundary_flux(thermal_bc.constant_flux, Val(2))
+    filtered_ok = all(
+        (getproperty(active, k) === false) == (neighbors[s, d] != JustRelax.MPI.PROC_NULL)
+            for (k, s, d) in ((:left, 1, 1), (:right, 2, 1), (:bot, 1, 2), (:top, 2, 2))
+    )
+
+    ΔT = Array(thermal.T .- thermal.Told)[2:(end - 1), 2:(end - 1)]
+    gain_local = sum(ΔT .* JustRelax2D.owned_cells(ΔT)) / n_g^2
+    gain = JustRelax.MPI.Allreduce(gain_local, +, JustRelax.MPI.COMM_WORLD)
+    inflow = dt * (flux.left - flux.right + flux.bot - flux.top)
+
+    # the inner block of each rank tiles the global interior exactly once
+    T_local = Array(thermal.T)[3:(end - 2), 3:(end - 2)]
+    T_global = zeros(dims[1] * size(T_local, 1), dims[2] * size(T_local, 2))
+    gather!(T_local, T_global)
+    me = igg.me
+    finalize_global_grid(; finalize_MPI = false)
+    return (; converged = out.norm_ResT[end] ≤ ϵ, gain, inflow, T_global, me, filtered_ok)
+end
+
+@testset "Prescribed flux is independent of the rank count" begin
+    (; converged, gain, inflow, T_global, me, filtered_ok) = @suppress prescribed_flux_MPI()
+    @test filtered_ok
+    @test converged
+    @test gain ≈ inflow rtol = 1.0e-6
+    if me == 0
+        # single-rank reference
+        @test sum(T_global) / length(T_global) ≈ 0.3031702604899868 rtol = 1.0e-7
+        @test T_global[1, 4] ≈ 0.33129908583383794 rtol = 1.0e-7
+        @test T_global[16, 32] ≈ 0.29031808105661666 rtol = 1.0e-7
+    end
+end

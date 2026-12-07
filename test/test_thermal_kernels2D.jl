@@ -83,10 +83,10 @@ function reference_flux(T, K, θ, qx0, qy0, dx, dy, bc)
         qy2[i, j] = -Kf * (T[i + 1, j + 1] - T[i + 1, j]) / dy
         qy[i, j] = (qy0[i, j] * θf + qy2[i, j]) / (1 + θf)
     end
-    bc.left isa Bool || (qx[1, :] .= bc.left)
-    bc.right isa Bool || (qx[end, :] .= bc.right)
-    bc.bot isa Bool || (qy[:, 1] .= bc.bot)
-    bc.top isa Bool || (qy[:, end] .= bc.top)
+    bc.left isa Bool || (qx[1, :] .= qx2[1, :] .= bc.left)
+    bc.right isa Bool || (qx[end, :] .= qx2[end, :] .= bc.right)
+    bc.bot isa Bool || (qy[:, 1] .= qy2[:, 1] .= bc.bot)
+    bc.top isa Bool || (qy[:, end] .= qy2[:, end] .= bc.top)
     return qx, qy, qx2, qy2
 end
 
@@ -161,9 +161,9 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
             qx, qy, qx2, qy2 = reference_flux(Th, Kh, θh, qx0, qy0, dx, dy, bc)
             @test Array(thermal.qTx) ≈ qx
             @test Array(thermal.qTy) ≈ qy
-            # the undamped flux is independent of the prescribed boundary flux
-            @test Array(thermal.qTx2)[2:(end - 1), :] ≈ qx2[2:(end - 1), :]
-            @test Array(thermal.qTy2)[:, 2:(end - 1)] ≈ qy2[:, 2:(end - 1)]
+            # the undamped flux equals the prescribed flux on the faces that carry one
+            @test Array(thermal.qTx2) ≈ qx2
+            @test Array(thermal.qTy2) ≈ qy2
         end
     end
 

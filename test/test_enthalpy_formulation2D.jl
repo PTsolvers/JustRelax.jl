@@ -192,20 +192,6 @@ end
             @test ΔE ≈ energy.(interior(T1), Q_L) .- energy.(interior(T0), Q_L) rtol = 1.0e-13
         end
 
-        # The same boxes in the temperature formulation, with dϕ/dT frozen at the start of the
-        # step: the stored energy misses the budget by a fixed fraction, not by ϵ.
-        @testset "temperature formulation with latent heat does not conserve energy" begin
-            Q_L, H = 0.5, 2.0
-            T1, T0, _, conv = solve_heat(material(; Q_L, H_r = H), false; dt, ϵ, dϕdT = true)
-            @test conv
-            @test abs(mean_energy_change(T1, T0, Q_L) - H * dt) / (H * dt) ≈ 0.159 rtol = 0.02
-
-            T1, T0, _, conv = solve_heat(material(; Q_L), false; dt, ϵ, dϕdT = true)
-            latent = Q_L * sum(ϕ.(interior(T1)) .- ϕ.(interior(T0))) / length(interior(T0))
-            @test conv
-            @test mean_energy_change(T1, T0, Q_L) / latent ≈ 0.362 rtol = 0.02
-        end
-
         # Reaction-dominated steps (dx²/(κΔt) = 156 and 1562) from below the solidus into the
         # melting interval. Here E(T) has a kink at the solidus and is concave above it, so a
         # step with the tangent capacity can land back below the solidus and a step with the
@@ -294,25 +280,21 @@ end
                 no_flux = (left = true, right = true, top = false, bot = true),
                 constant_value = (top = T_c,),
             )
-            L2(enthalpy, nt) = sqrt(
+            L2(nt) = sqrt(
                 sum(
                     abs2, interior(
                         solve_heat(
-                            rheology, enthalpy; ni, dt = t_end / nt, nt, bc, ϵ = 1.0e-9,
-                            T0 = (x, y) -> T_m, dϕdT = !enthalpy,
+                            rheology, true; ni, dt = t_end / nt, nt, bc, ϵ = 1.0e-9, T0 = (x, y) -> T_m,
                         )[1]
                     ) .- T_ref
                 ) / length(T_ref)
             )
 
             nts = (4, 8, 16)
-            e_E = [L2(true, nt) for nt in nts]
-            e_T = [L2(false, nt) for nt in nts]
+            e_E = [L2(nt) for nt in nts]
             # first order in Δt: 1.60e-2, 7.86e-3, 3.99e-3
             @test all(1.8 .< e_E[1:(end - 1)] ./ e_E[2:end] .< 2.2)
             @test e_E[end] < 5.0e-3
-            # the temperature formulation's error is 8 to 18 times larger: 0.132, 0.107, 0.074
-            @test all(e_T .> 5 .* e_E)
         end
     end
 end

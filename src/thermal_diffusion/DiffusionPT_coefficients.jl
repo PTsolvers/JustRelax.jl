@@ -110,6 +110,12 @@ function PTThermalCoeffs(
     return JustRelax.PTThermalCoeffs(CFL, ϵ, max_lxyz, max_lxyz^2, Vpdτ, θr_dτ, dτ_ρ)
 end
 
+# Pseudo-time steps `θr_dτ` and `dτ_ρ` of a cell from its capacity and inverse conductivity.
+@inline function pt_thermal_steps(capacity, _K, max_lxyz, Vpdτ, _dt)
+    _Re = inv(π + √(π * π + capacity * max_lxyz^2 * _K * _dt)) # Numerical Reynolds number
+    return max_lxyz / Vpdτ * _Re, Vpdτ * max_lxyz * _K * _Re
+end
+
 @parallel_indices (I...) function compute_pt_thermal_arrays!(
         θr_dτ::AbstractArray, dτ_ρ, rheology, phase, args, max_lxyz, Vpdτ, _dt
     )
@@ -136,9 +142,7 @@ end
     ρCp = compute_ρCp(rheology, phase_ij, args_ij)
     _K = inv(fn_ratio(compute_conductivity, rheology, phase_ij, args_ij))
 
-    _Re = inv(π + √(π * π + ρCp * max_lxyz^2 * _K * _dt)) # Numerical Reynolds number
-    θr_dτ[Idx...] = max_lxyz / Vpdτ * _Re
-    dτ_ρ[Idx...] = Vpdτ * max_lxyz * _K * _Re
+    θr_dτ[Idx...], dτ_ρ[Idx...] = pt_thermal_steps(ρCp, _K, max_lxyz, Vpdτ, _dt)
 
     return nothing
 end
@@ -151,9 +155,7 @@ end
     ρCp = compute_ρCp(rheology, args_ij)
     _K = inv(compute_conductivity(rheology, args_ij))
 
-    _Re = inv(π + √(π * π + ρCp * max_lxyz^2 * _K * _dt)) # Numerical Reynolds number
-    θr_dτ[Idx...] = max_lxyz / Vpdτ * _Re
-    dτ_ρ[Idx...] = Vpdτ * max_lxyz * _K * _Re
+    θr_dτ[Idx...], dτ_ρ[Idx...] = pt_thermal_steps(ρCp, _K, max_lxyz, Vpdτ, _dt)
 
     return nothing
 end
@@ -232,9 +234,7 @@ end
     c[I...] = c_I
     _K = inv(compute_phase(compute_conductivity, rheology, phase_I, args_I))
 
-    _Re = inv(π + √(π * π + c_I * max_lxyz^2 * _K * _dt)) # Numerical Reynolds number
-    θr_dτ[I...] = max_lxyz / Vpdτ * _Re
-    dτ_ρ[I...] = Vpdτ * max_lxyz * _K * _Re
+    θr_dτ[I...], dτ_ρ[I...] = pt_thermal_steps(c_I, _K, max_lxyz, Vpdτ, _dt)
 
     return nothing
 end

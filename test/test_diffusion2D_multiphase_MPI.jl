@@ -236,6 +236,8 @@ run_diffusion2D_multiphase_MPI()
 # the rank id.
 function prescribed_flux_MPI(; n_g = 34, dt = 1.0e-2, ϵ = 1.0e-9)
     JustRelax.ImplicitGlobalGrid.grid_is_initialized() && finalize_global_grid(; finalize_MPI = false)
+    # the test above skips itself on GPU backends without initializing MPI
+    JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
     nprocs = JustRelax.MPI.Comm_size(JustRelax.MPI.COMM_WORLD)
     dims = JustRelax.MPI.Dims_create(nprocs, [0, 0, 1])
     all(iszero, (n_g - 2) .% dims[1:2]) ||
@@ -245,7 +247,7 @@ function prescribed_flux_MPI(; n_g = 34, dt = 1.0e-2, ϵ = 1.0e-9)
     igg = IGG(
         init_global_grid(
             ni..., 1; dimx = dims[1], dimy = dims[2],
-            init_MPI = !JustRelax.MPI.Initialized(), select_device = false, quiet = true,
+            init_MPI = false, select_device = false, quiet = true,
         )...,
     )
     li = (1.0, 1.0)
@@ -284,6 +286,14 @@ function prescribed_flux_MPI(; n_g = 34, dt = 1.0e-2, ϵ = 1.0e-9)
         kwargs = (; igg, phase = phase_ratios, iterMax = 1.0e4, nout = 10, verbose = false),
     )
 
+    # prescribed fluxes survive on physical boundaries only
+    neighbors = JustRelax.ImplicitGlobalGrid.global_grid().neighbors
+    active = JustRelax2D.physical_boundary_flux(thermal_bc.constant_flux, Val(2))
+    filtered_ok = all(
+        (getproperty(active, k) === false) == (neighbors[s, d] != JustRelax.MPI.PROC_NULL)
+            for (k, s, d) in ((:left, 1, 1), (:right, 2, 1), (:bot, 1, 2), (:top, 2, 2))
+    )
+
     ΔT = Array(thermal.T .- thermal.Told)[2:(end - 1), 2:(end - 1)]
     gain_local = sum(ΔT .* JustRelax2D.owned_cells(ΔT)) / n_g^2
     gain = JustRelax.MPI.Allreduce(gain_local, +, JustRelax.MPI.COMM_WORLD)
@@ -295,11 +305,12 @@ function prescribed_flux_MPI(; n_g = 34, dt = 1.0e-2, ϵ = 1.0e-9)
     gather!(T_local, T_global)
     me = igg.me
     finalize_global_grid(; finalize_MPI = false)
-    return (; converged = out.norm_ResT[end] ≤ ϵ, gain, inflow, T_global, me)
+    return (; converged = out.norm_ResT[end] ≤ ϵ, gain, inflow, T_global, me, filtered_ok)
 end
 
 @testset "Prescribed flux is independent of the rank count" begin
-    (; converged, gain, inflow, T_global, me) = @suppress prescribed_flux_MPI()
+    (; converged, gain, inflow, T_global, me, filtered_ok) = @suppress prescribed_flux_MPI()
+    @test filtered_ok
     @test converged
     @test gain ≈ inflow rtol = 1.0e-6
     if me == 0

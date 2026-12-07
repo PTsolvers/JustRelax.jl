@@ -124,8 +124,11 @@ Note the argument order differs from `solve!`: `ρg` and `dyrel` come second and
 
 Instead of fixed PT damping, DYREL estimates the largest eigenvalue of the iteration
 operator from Gershgorin bounds (`src/DYREL/Gershgorin.jl`, `Gershgorin_VS.jl`) and
-recomputes per-node pseudo-time steps `dτVx/dτVy` and damping `βV`, `αV`, `cV` at each
-outer Powell–Hestenes iteration. This removes CFL/damping hand-tuning for strongly
+recomputes per-node pseudo-time steps `dτVx/dτVy` and damping `βV`, `αV`, `cV` at every
+inner residual check (`nout`). With a nonlinear viscosity, which changes every inner
+iteration, the bound is also recomputed as soon as any viscosity has risen 1.5× above the
+value it was computed from (`viscosity_outgrew_bound`); a stale bound makes the step too
+large and the iteration diverges. This removes CFL/damping hand-tuning for strongly
 heterogeneous or non-linear rheologies.
 
 `DYREL(...; global_penalty=true)` uses mean finite viscosity for the numerical penalty

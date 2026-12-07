@@ -290,6 +290,24 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         @test all(==(k[2]), Kz_ref[:, :, k0])
     end
 
+    @testset "flux reads args at the cells it joins, as the update does" begin
+        # No cell-sized array in args: cell (i, j, k) reads the vertex pressure at (i + 1, j + 1, k + 1).
+        d = 0.05
+        rheo_k = SetMaterialParams(; Phase = 1, Conductivity = TP_Conductivity(; a = 1.0, b = 0.0, c = 1.0, d))
+        Pv = [0.3 * i + 0.7 * j^2 - 0.2 * k for i in 1:(nx + 1), j in 1:(ny + 1), k in 1:(nz + 1)]
+        Kc = [1 + d * Pv[i + 1, j + 1, k + 1] for i in 1:nx, j in 1:ny, k in 1:nz]
+        thermal = thermal_with()
+        args_v = (; T = thermal.T, P = to_device(Pv))
+        @parallel (@idx ni .+ 1) JR3K.compute_flux!(
+            @qT(thermal)..., @qT2(thermal)..., thermal.T, rheo_k, nothing, nothing, nothing,
+            to_device(θh), _di, args_v, no_flux_bc,
+        )
+        _, q2 = reference_flux(Th, Kc, θh, q0, di, no_flux_bc)
+        for d in 1:3
+            @test Array(@qT2(thermal)[d]) ≈ q2[d]
+        end
+    end
+
     @testset "phase-ratio update and residual" begin
         ρCp_ref = ρCp_mix(Th)
         Hsrc = Hh .+ Hr_mix .+ Ah .* interior(Th)

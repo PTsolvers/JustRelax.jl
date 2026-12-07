@@ -92,8 +92,8 @@ end
             iR = clamp(i, 1, nx)
             T_ijk = (T[i, j + 1, k + 1] + T[i + 1, j + 1, k + 1]) * 0.5
 
-            args_L = (; getindex_NamedTuple(args, iL, j, k)..., T = T_ijk)
-            args_R = (; getindex_NamedTuple(args, iR, j, k)..., T = T_ijk)
+            args_L = (; getindex_NamedTuple(args, size(θr_dτ), iL, j, k)..., T = T_ijk)
+            args_R = (; getindex_NamedTuple(args, size(θr_dτ), iR, j, k)..., T = T_ijk)
             phase_L, phase_R = phase_at_face(phase_ratios_qx, nx, 1, (i, j, k), (iL, j, k), (iR, j, k))
             K = (get_K(phase_L, args_L) + get_K(phase_R, args_R)) * 0.5
             θx = (θr_dτ[iL, j, k] + θr_dτ[iR, j, k]) * 0.5
@@ -114,8 +114,8 @@ end
             jB = clamp(j, 1, ny)
             T_ijk = (T[i + 1, j, k + 1] + T[i + 1, j + 1, k + 1]) * 0.5
 
-            args_F = (; getindex_NamedTuple(args, i, jF, k)..., T = T_ijk)
-            args_B = (; getindex_NamedTuple(args, i, jB, k)..., T = T_ijk)
+            args_F = (; getindex_NamedTuple(args, size(θr_dτ), i, jF, k)..., T = T_ijk)
+            args_B = (; getindex_NamedTuple(args, size(θr_dτ), i, jB, k)..., T = T_ijk)
             phase_F, phase_B = phase_at_face(phase_ratios_qy, ny, 2, (i, j, k), (i, jF, k), (i, jB, k))
             K = (get_K(phase_F, args_F) + get_K(phase_B, args_B)) * 0.5
             θy = (θr_dτ[i, jF, k] + θr_dτ[i, jB, k]) * 0.5
@@ -136,8 +136,8 @@ end
             kT = clamp(k, 1, nz)
             T_ijk = (T[i + 1, j + 1, k] + T[i + 1, j + 1, k + 1]) * 0.5
 
-            args_B = (; getindex_NamedTuple(args, i, j, kB)..., T = T_ijk)
-            args_T = (; getindex_NamedTuple(args, i, j, kT)..., T = T_ijk)
+            args_B = (; getindex_NamedTuple(args, size(θr_dτ), i, j, kB)..., T = T_ijk)
+            args_T = (; getindex_NamedTuple(args, size(θr_dτ), i, j, kT)..., T = T_ijk)
             phase_B, phase_T = phase_at_face(phase_ratios_qz, nz, 3, (i, j, k), (i, j, kB), (i, j, kT))
             K = (get_K(phase_B, args_B) + get_K(phase_T, args_T)) * 0.5
             θz = (θr_dτ[i, j, kB] + θr_dτ[i, j, kT]) * 0.5
@@ -430,10 +430,10 @@ end
             T_ij = (T[i, j + 1] + T[i + 1, j + 1]) * 0.5
 
             phase_L, phase_R = phase_at_face(phase_ratios_qx, nx, 1, (i, j), (iL, j), (iR, j))
-            args_ij = (; getindex_NamedTuple(args, iL, j)..., T = T_ij)
+            args_ij = (; getindex_NamedTuple(args, size(θr_dτ), iL, j)..., T = T_ij)
             K1 = compute_phase(compute_conductivity, rheology, phase_L, args_ij)
 
-            args_ij = (; getindex_NamedTuple(args, iR, j)..., T = T_ij)
+            args_ij = (; getindex_NamedTuple(args, size(θr_dτ), iR, j)..., T = T_ij)
             K2 = compute_phase(compute_conductivity, rheology, phase_R, args_ij)
             K = (K1 + K2) * 0.5
             θx = (θr_dτ[iL, j] + θr_dτ[iR, j]) * 0.5
@@ -455,10 +455,10 @@ end
             T_ij = (T[i + 1, j] + T[i + 1, j + 1]) * 0.5
 
             phase_B, phase_T = phase_at_face(phase_ratios_qy, ny, 2, (i, j), (i, jB), (i, jT))
-            args_ij = (; getindex_NamedTuple(args, i, jB)..., T = T_ij)
+            args_ij = (; getindex_NamedTuple(args, size(θr_dτ), i, jB)..., T = T_ij)
             K1 = compute_phase(compute_conductivity, rheology, phase_B, args_ij)
 
-            args_ij = (; getindex_NamedTuple(args, i, jT)..., T = T_ij)
+            args_ij = (; getindex_NamedTuple(args, size(θr_dτ), i, jT)..., T = T_ij)
             K2 = compute_phase(compute_conductivity, rheology, phase_T, args_ij)
             K = (K1 + K2) * 0.5
             θy = (θr_dτ[i, jB] + θr_dτ[i, jT]) * 0.5

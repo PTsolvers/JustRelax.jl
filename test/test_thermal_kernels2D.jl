@@ -449,6 +449,24 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         @test Array(thermal.ResT) ≈ (Array(thermal.T) .- Th)[2:(end - 1), 2:(end - 1)] ./ dτh
     end
 
+    @testset "flux reads args at the cells it joins, as the update does" begin
+        # No cell-sized array in args: cell (i, j) reads the vertex pressure at (i + 1, j + 1).
+        d = 0.05
+        rheo_k = SetMaterialParams(; Phase = 1, Conductivity = TP_Conductivity(; a = 1.0, b = 0.0, c = 1.0, d))
+        Pv = [0.3 * i + 0.7 * j^2 for i in 1:(nx + 1), j in 1:(ny + 1)]
+        Kc = [1 + d * Pv[i + 1, j + 1] for i in 1:nx, j in 1:ny]
+        thermal = ThermalArrays(backend, ni)
+        copyto!(thermal.T, Th)
+        args_v = (; T = thermal.T, P = to_device(Pv))
+        @parallel (@idx ni .+ 1) JR2K.compute_flux!(
+            @qT(thermal)..., @qT2(thermal)..., thermal.T, rheo_k, nothing, nothing,
+            to_device(θh), _di, args_v, no_flux_bc,
+        )
+        _, _, qx2, qy2 = reference_flux(Th, Kc, θh, qx0, qy0, dx, dy, no_flux_bc)
+        @test Array(thermal.qTx2) ≈ qx2
+        @test Array(thermal.qTy2) ≈ qy2
+    end
+
     @testset "enthalpy change and capacity of one cell" begin
         melt = MeltingParam_Quadratic(; T_s = 1.0, T_l = 1.4)
         sensible = SetMaterialParams(;

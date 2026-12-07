@@ -57,8 +57,6 @@ function _heatdiffusion_PT!(
             "enthalpy = true requires material parameters: call heatdiffusion_PT! with `rheology` and `args` instead of precomputed `K` and `ρCp` arrays.",
         ),
     )
-    # Compute some constant stuff
-    di = grid.di
     _di = grid._di
     _dt = inv(dt)
 
@@ -69,13 +67,11 @@ function _heatdiffusion_PT!(
     weightT = owned_cells(thermal.ResT)
     @copy thermal.Told thermal.T
 
-    # errors
     iter_count = Int64[]
     norm_ResT = Float64[]
     sizehint!(iter_count, Int(iterMax))
     sizehint!(norm_ResT, Int(iterMax))
 
-    # Pseudo-transient iteration
     iter = 0
     wtime0 = 0.0e0
     err = 2 * ϵ
@@ -87,27 +83,15 @@ function _heatdiffusion_PT!(
 
     while err > ϵ && iter < iterMax
         wtime0 += @elapsed begin
-            if length(ni) == 2
-                @parallel flux_range(ni...) compute_flux!(
-                    @qT(thermal)...,
-                    @qT2(thermal)...,
-                    thermal.T,
-                    K,
-                    pt_thermal.θr_dτ,
-                    _di,
-                    thermal_bc.constant_flux,
-                )
-            else
-                @parallel flux_range(ni...) compute_flux!(
-                    @qT(thermal)...,
-                    @qT2(thermal)...,
-                    thermal.T,
-                    K,
-                    pt_thermal.θr_dτ,
-                    _di,
-                    thermal_bc.constant_flux,
-                )
-            end
+            @parallel flux_range(ni...) compute_flux!(
+                @qT(thermal)...,
+                @qT2(thermal)...,
+                thermal.T,
+                K,
+                pt_thermal.θr_dτ,
+                _di,
+                thermal_bc.constant_flux,
+            )
             update_T(
                 nothing,
                 b_width,
@@ -245,8 +229,6 @@ function _heatdiffusion_PT!(
     formulation = Val(enthalpy)
     enthalpy && fill!(thermal.capacity, 0)
 
-    # Compute some constant stuff
-    di = grid.di
     _di = grid._di
     _dt = inv(dt)
     ϵ = pt_thermal.ϵ
@@ -259,17 +241,13 @@ function _heatdiffusion_PT!(
     phases = get_phase(phase)
     phase_flux = get_phase_fluxes(phase, ni)
 
-
-    # compute constant part of the adiabatic heating term
     adiabatic_heating!(thermal, stokes, rheology, phases, _dt)
 
-    # errors
     iter_count = Int64[]
     norm_ResT = Float64[]
     sizehint!(iter_count, Int(iterMax))
     sizehint!(norm_ResT, Int(iterMax))
 
-    # Pseudo-transient iteration
     iter = 0
     wtime0 = 0.0e0
     err = 2 * ϵ
@@ -311,8 +289,6 @@ function _heatdiffusion_PT!(
             thermal_bcs!(thermal, thermal_bc)
             # the flux kernel treats each rank edge as a domain boundary
             update_overlap_halo!(thermal.T)
-
-
         end
 
         iter += 1

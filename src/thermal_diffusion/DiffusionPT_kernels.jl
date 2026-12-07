@@ -926,7 +926,7 @@ end
 end
 
 """
-    adiabatic_heating!(thermal, stokes, rheology, phases, _dt, grid)
+    adiabatic_heating!(thermal, stokes, rheology, phases, _dt)
 
 Fill `thermal.adiabatic` with the adiabatic heating term inferred from the
 pressure change between `stokes.P0` and `stokes.P`.

@@ -335,7 +335,6 @@ end
     Base.@propagate_inbounds @inline av_xa(A) = _av_xa_wrap(A, i, j)
     Base.@propagate_inbounds @inline av_ya(A) = _av_ya_wrap(A, i, j)
 
-    # @inbounds begin
     if i ≤ size(Rx, 1) && j ≤ size(Rx, 2)
         _dx_c = @dx(_di_center, i)
         _dy_v = @dy(_di_vertex, j)
@@ -350,7 +349,6 @@ end
         Base.@propagate_inbounds @inline d_xi(A) = _d_xi(A, _dx_v, i, j)
         Ry[i, j] = d_ya(τyy) + d_xi(τxy) - d_ya(P) - d_ya(ΔPψ) - av_ya(ρgy)
     end
-    # end
     return nothing
 end
 
@@ -592,26 +590,6 @@ end
     return nothing
 end
 
-@parallel_indices (I...) function update_V_damping_DR_V!(
-        V::NTuple{N, AbstractArray{T, N}},
-        dVdτ::NTuple{N, AbstractArray{T, N}},
-        R::NTuple{N, AbstractArray{T, N}},
-        αV::NTuple{N, AbstractArray{T, N}},
-        βV::NTuple{N, AbstractArray{T, N}},
-        dτV::NTuple{N, AbstractArray{T, N}},
-    ) where {N, T}
-
-    ntuple(Val(N)) do d
-        @inline
-        if all(I .≤ size(R[d]))
-            dVdτ[d][I...] = αV[d][I...] * dVdτ[d][I...] + R[d][I...]
-            V[d][I .+ 1...] += dVdτ[d][I...] * βV[d][I...] * dτV[d][I...]
-        end
-    end
-
-    return nothing
-end
-
 @parallel_indices (I...) function compute_dV!(
         dV::NTuple{N, AbstractArray{T, N}},
         dVdτ::NTuple{N, AbstractArray{T, N}},
@@ -644,9 +622,9 @@ end
 end
 
 ## DR VELOCITY RESIDUAL + DAMPED UPDATE (fused)
-# Per-index damped pseudo-transient velocity update, shared between the fused residual kernel
-# below and the standalone `update_V_damping_DR_V!`. Returns (dVdτⁿ⁺¹, ΔV) so the caller can
-# update V without re-reading the residual from global memory. GPU-safe (tuple return).
+# Per-index damped pseudo-transient velocity update of the fused residual kernels. Returns
+# (dVdτⁿ⁺¹, ΔV) so the caller can update V without re-reading the residual from global memory.
+# GPU-safe (tuple return).
 @inline function damped_update_V(dVdτ, R, α, β, dτ)
     dVdτ_new = α * dVdτ + R
     return dVdτ_new, dVdτ_new * β * dτ
@@ -654,7 +632,7 @@ end
 
 # Fuses the velocity residual (R = ∂ⱼτiⱼ − ∂ᵢ(P + θc) − ρgᵢ, /Dᵢ, where the
 # small pressure correction θc = P_num + ΔPψ is assembled once per iteration by the stress kernel)
-# with the damped update of `update_V_damping_DR_V!`. Folding only the two small corrections (not the
+# with the damped update `damped_update_V`. Folding only the two small corrections (not the
 # large hydrostatic P) collapses three neighbour-stencil reads into two while keeping P differenced
 # at full precision. R[I] is written to global memory (needed by the residual norm / λmin) and
 # immediately reused in-register for the velocity update.

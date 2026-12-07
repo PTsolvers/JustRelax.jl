@@ -469,7 +469,7 @@ end
                 if increment
                     @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
                         @strain(stokes), @strain_increment(stokes), @plastic_strain(stokes),
-                        stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+                        stokes.EII_pl, stokes.ε_vol_pl,
                         @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
                         stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
                         relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
@@ -477,7 +477,7 @@ end
                 else
                     @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
                         @strain(stokes), @plastic_strain(stokes),
-                        stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+                        stokes.EII_pl, stokes.ε_vol_pl,
                         @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
                         stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
                         relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,

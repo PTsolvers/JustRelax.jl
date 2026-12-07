@@ -299,6 +299,12 @@ function _solve!(
             args,
         )
         center2vertex!(stokes.τ.xy, stokes.τ.xy_c)
+        @views begin
+            flow_bcs.free_slip.left && (stokes.τ.xy[1, :] .= 0)
+            flow_bcs.free_slip.right && (stokes.τ.xy[end, :] .= 0)
+            flow_bcs.free_slip.bot && (stokes.τ.xy[:, 1] .= 0)
+            flow_bcs.free_slip.top && (stokes.τ.xy[:, end] .= 0)
+        end
         update_halo!(stokes.τ.xy)
         free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
 
@@ -509,7 +515,7 @@ function _solve!(
                 @strain_increment(stokes)...,
                 stokes.∇U,
                 @displacement(stokes)...,
-                _di.center,
+                _di.vertex,
                 _di.velocity[1],
                 _di.velocity[2],
             )

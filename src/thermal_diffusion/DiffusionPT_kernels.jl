@@ -82,7 +82,7 @@ end
     @inline get_K(idx, args) = compute_phase(compute_conductivity, rheology, idx, args)
     nx, ny, nz = size(θr_dτ)
 
-    @inbounds if all(I .≤ size(qTx))
+    if all(I .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
             qTx[I...] = qTx2[I...] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
@@ -104,7 +104,7 @@ end
         end
     end
 
-    @inbounds if all(I .≤ size(qTy))
+    if all(I .≤ size(qTy))
         if j == 1 && !isa(bc_flux.front, Bool)
             qTy[I...] = qTy2[I...] = bc_flux.front
         elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
@@ -126,7 +126,7 @@ end
         end
     end
 
-    @inbounds if all(I .≤ size(qTz))
+    if all(I .≤ size(qTz))
         if k == 1 && !isa(bc_flux.bot, Bool)
             qTz[I...] = qTz2[I...] = bc_flux.bot
         elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
@@ -370,7 +370,7 @@ end
     ) where {_T}
     nx, ny = size(θr_dτ)
 
-    @inbounds if all((i, j) .≤ size(qTx))
+    if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
             qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
@@ -386,7 +386,7 @@ end
         end
     end
 
-    @inbounds if all((i, j) .≤ size(qTy))
+    if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
             qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
@@ -462,77 +462,6 @@ end
 
             args_ij = (; getindex_NamedTuple(args, i, jT)..., T = T_ij)
             K2 = compute_phase(compute_conductivity, rheology, phase_T, args_ij)
-            K = (K1 + K2) * 0.5
-            θy = (θr_dτ[i, jB] + θr_dτ[i, jT]) * 0.5
-
-            _dy = @dy((j == 1 || j == ny + 1) ? _di.vertex : _di.center, clamp(j - 1, 1, ny))
-            qy = qTy2[i, j] = -K * (T[i + 1, j + 1] - T[i + 1, j]) * _dy
-            qTy[i, j] = (qTy[i, j] * θy + qy) / (1.0 + θy)
-        end
-    end
-
-    return nothing
-end
-
-@parallel_indices (i, j) function compute_flux!(
-        qTx::AbstractArray{_T, 2},
-        qTy,
-        qTx2,
-        qTy2,
-        T,
-        rheology::NTuple{N, AbstractMaterialParamsStruct},
-        phase_ratios_qx::CellArray{C1, C2, C3, C4},
-        phase_ratios_qy::CellArray{C1, C2, C3, C4},
-        θr_dτ,
-        _di,
-        args,
-        bc_flux,
-    ) where {_T, N, C1, C2, C3, C4}
-    nx, ny = size(θr_dτ)
-
-    @inline compute_K(phase, args) = fn_ratio(compute_conductivity, rheology, phase, args)
-
-    @inbounds if all((i, j) .≤ size(qTx))
-        if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[i, j] = qTx2[i, j] = bc_flux.left
-        elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[i, j] = qTx2[i, j] = bc_flux.right
-        else
-            iL = clamp(i - 1, 1, nx)
-            iR = clamp(i, 1, nx)
-            T_ij = (T[i, j + 1] + T[i + 1, j + 1]) * 0.5
-
-            phase_L, phase_R = phase_at_face(phase_ratios_qx, nx, 1, (i, j), (iL, j), (iR, j))
-            args_ij = (; getindex_NamedTuple(args, iL, j)..., T = T_ij)
-            K1 = compute_K(phase_L, args_ij)
-
-            args_ij = (; getindex_NamedTuple(args, iR, j)..., T = T_ij)
-            K2 = compute_K(phase_R, args_ij)
-            K = (K1 + K2) * 0.5
-            θx = (θr_dτ[iL, j] + θr_dτ[iR, j]) * 0.5
-
-            _dx = @dx((i == 1 || i == nx + 1) ? _di.vertex : _di.center, clamp(i - 1, 1, nx))
-            qx = qTx2[i, j] = -K * (T[i + 1, j + 1] - T[i, j + 1]) * _dx
-            qTx[i, j] = (qTx[i, j] * θx + qx) / (1.0 + θx)
-        end
-    end
-
-    @inbounds if all((i, j) .≤ size(qTy))
-        if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy[i, j] = qTy2[i, j] = bc_flux.bot
-        elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy[i, j] = qTy2[i, j] = bc_flux.top
-        else
-            jB = clamp(j - 1, 1, ny)
-            jT = clamp(j, 1, ny)
-            T_ij = (T[i + 1, j] + T[i + 1, j + 1]) * 0.5
-
-            phase_B, phase_T = phase_at_face(phase_ratios_qy, ny, 2, (i, j), (i, jB), (i, jT))
-            args_ij = (; getindex_NamedTuple(args, i, jB)..., T = T_ij)
-            K1 = compute_K(phase_B, args_ij)
-
-            args_ij = (; getindex_NamedTuple(args, i, jT)..., T = T_ij)
-            K2 = compute_K(phase_T, args_ij)
             K = (K1 + K2) * 0.5
             θy = (θr_dτ[i, jB] + θr_dτ[i, jT]) * 0.5
 

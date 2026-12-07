@@ -318,3 +318,9 @@ end
 # the iterates visited, the update cannot step back across a kink of E(T) at the solidus or
 # the liquidus.
 @inline ratchet_capacity(c, c_previous) = max(c, c_previous)
+
+# Energy change per unit volume of the storage term in each formulation.
+@inline energy_change(::Val{false}, rheology, phase, args, Told) =
+    compute_ρCp(rheology, phase, args) * (args.T - Told)
+@inline energy_change(::Val{true}, rheology, phase, args, Told) =
+    compute_phase(enthalpy_change, rheology, phase, (; args..., Told))

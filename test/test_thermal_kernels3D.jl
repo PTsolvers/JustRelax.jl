@@ -299,7 +299,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         @parallel (@idx ni) JR3K.check_res!(
             thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., to_device(Hh), to_device(SHh),
             thermal.adiabatic, rheology, phase_ratios.center, JustRelax.DirichletBoundaryCondition(),
-            inv(dt), _di_v, args,
+            inv(dt), _di_v, args, Val(false),
         )
         @test Array(thermal.ResT) ≈ reference_residual(Th, Toldh, q0, Hsrc, SHh, ρCp_ref, dt, di)
 
@@ -350,8 +350,9 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         copyto!(thermal.H, Hh)
         copyto!(thermal.shear_heating, SHh)
         copyto!(thermal.adiabatic, Ah)
-        JR3K.thermal_residual!(
-            thermal, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, ni, args,
+        @parallel (@idx ni) JR3K.check_res!(
+            thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., thermal.H, thermal.shear_heating,
+            thermal.adiabatic, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, args,
             Val(true),
         )
         @test Array(thermal.ResT) ≈ R

@@ -416,8 +416,37 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         @parallel (@idx ni) JR2K.check_res!(
             thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., to_device(Hh), to_device(SHh),
             thermal.adiabatic, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, args,
+            Val(false),
         )
         @test Array(thermal.ResT) ≈ reference_residual(Th, Toldh, qx0, qy0, Hsrc, SHh, ρCp_ref, dt, dx, dy)
+    end
+
+    @testset "update and residual read args at the same cell" begin
+        # No cell-sized array in args: the vertex pressure is offset by one, like a ghosted field.
+        # Without sources, the residual at the updated T is (T_new - T) / dτ only if both
+        # kernels evaluate ρCp at the same pressure.
+        rheo_P = SetMaterialParams(;
+            Phase = 1,
+            Density = PT_Density(; ρ0 = 2.0, α = 0.0, β = 0.05, T0 = 0.0),
+            HeatCapacity = ConstantHeatCapacity(; Cp = 1.5),
+            Conductivity = ConstantConductivity(; k = 1.0),
+        )
+        thermal = ThermalArrays(backend, ni)
+        copyto!(thermal.T, Th)
+        copyto!(thermal.Told, Toldh)
+        foreach(q -> copyto!(q, qx0), (thermal.qTx, thermal.qTx2))
+        foreach(q -> copyto!(q, qy0), (thermal.qTy, thermal.qTy2))
+        args_v = (; T = thermal.T, P = to_device([0.3 * i + 0.7 * j^2 for i in 1:(nx + 1), j in 1:(ny + 1)]))
+        dirichlet = JustRelax.DirichletBoundaryCondition()
+        JR2K.update_T(
+            nothing, nothing, thermal, rheo_P, nothing, (; dτ_ρ = to_device(dτh)), dirichlet, inv(dt), _di_v, ni,
+            args_v,
+        )
+        @parallel (@idx ni) JR2K.check_res!(
+            thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., thermal.H, thermal.shear_heating,
+            thermal.adiabatic, rheo_P, nothing, dirichlet, inv(dt), _di_v, args_v, Val(false),
+        )
+        @test Array(thermal.ResT) ≈ (Array(thermal.T) .- Th)[2:(end - 1), 2:(end - 1)] ./ dτh
     end
 
     @testset "enthalpy change and capacity of one cell" begin
@@ -490,8 +519,9 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         copyto!(thermal.T, Th)
         copyto!(thermal.qTx2, qx0)
         copyto!(thermal.qTy2, qy0)
-        JR2K.thermal_residual!(
-            thermal, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, ni, args,
+        @parallel (@idx ni) JR2K.check_res!(
+            thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., thermal.H, thermal.shear_heating,
+            thermal.adiabatic, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, args,
             Val(true),
         )
         @test Array(thermal.ResT) ≈ R
@@ -531,8 +561,9 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
             copyto!(thermal.qTy2, qy0)
             copyto!(thermal.H, Hh)
             copyto!(thermal.shear_heating, SHh)
-            JR2K.thermal_residual!(
-                thermal, rheo_L, nothing, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, ni,
+            @parallel (@idx ni) JR2K.check_res!(
+                thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., thermal.H, thermal.shear_heating,
+                thermal.adiabatic, rheo_L, nothing, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v,
                 args_L, Val(true),
             )
             @test Array(thermal.ResT) ≈ R

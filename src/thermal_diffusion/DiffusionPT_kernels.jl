@@ -218,7 +218,7 @@ end
 
     else
         T_ijk = T[I1...]
-        args_ijk = (; getindex_NamedTuple(args, i, j, k)..., T = T_ijk)
+        args_ijk = (; getindex_NamedTuple(args, size(dτ_ρ), i, j, k)..., T = T_ijk)
         phase_ijk = getindex_phase(phase, i, j, k)
         ρCp = compute_ρCp(rheology, phase_ijk, args_ijk)
 
@@ -291,16 +291,17 @@ end
         _dt,
         _di,
         args,
+        formulation,
     ) where {_T}
     _dx, _dy, _dz = @dxi(_di, i, j, k)
 
     I = i + 1, j + 1, k + 1
     T_ijk = T[I...]
-    args_ijk = (; getindex_NamedTuple(args, i, j, k)..., T = T_ijk)
+    args_ijk = (; getindex_NamedTuple(args, size(ResT), i, j, k)..., T = T_ijk)
     phase_ijk = getindex_phase(phase, i, j, k)
 
     ResT[i, j, k] = if isNotDirichlet(dirichlet.mask, I...)
-        -compute_ρCp(rheology, phase_ijk, args_ijk) * (T_ijk - Told[I...]) * _dt -
+        -energy_change(formulation, rheology, phase_ijk, args_ijk, Told[I...]) * _dt -
             (
             (qTx2[i + 1, j, k] - qTx2[i, j, k]) * _dx +
                 (qTy2[i, j + 1, k] - qTy2[i, j, k]) * _dy +
@@ -358,48 +359,6 @@ end
             shear_heating[i, j, k] +
             adiabatic[i, j, k] * T_ijk
         T[I1...] = T_ijk + dτ_ρ[i, j, k] * R / (one(_T) + dτ_ρ[i, j, k] * c[i, j, k] * _dt)
-    end
-    return nothing
-end
-
-@parallel_indices (i, j, k) function check_res!(
-        ResT::AbstractArray{_T, 3},
-        T,
-        Told,
-        qTx2,
-        qTy2,
-        qTz2,
-        H,
-        shear_heating,
-        adiabatic,
-        rheology,
-        phase,
-        dirichlet,
-        _dt,
-        _di,
-        args,
-        formulation::Val{true},
-    ) where {_T}
-    _dx, _dy, _dz = @dxi(_di, i, j, k)
-
-    I = i + 1, j + 1, k + 1
-    T_ijk = T[I...]
-    args_ijk = (; getindex_NamedTuple(args, size(ResT), i, j, k)..., T = T_ijk, Told = Told[I...])
-    phase_ijk = getindex_phase(phase, i, j, k)
-
-    ResT[i, j, k] = if isNotDirichlet(dirichlet.mask, I...)
-        -compute_phase(enthalpy_change, rheology, phase_ijk, args_ijk) * _dt -
-            (
-            (qTx2[i + 1, j, k] - qTx2[i, j, k]) * _dx +
-                (qTy2[i, j + 1, k] - qTy2[i, j, k]) * _dy +
-                (qTz2[i, j, k + 1] - qTz2[i, j, k]) * _dz
-        ) +
-            compute_radioactive_heating(rheology, phase_ijk) +
-            H[i, j, k] +
-            shear_heating[i, j, k] +
-            adiabatic[i, j, k] * T_ijk
-    else
-        zero(_T)
     end
     return nothing
 end
@@ -648,7 +607,7 @@ end
         _dy = @dy(_di_vertex, j)
 
         T_ij = T[i + 1, j + 1]
-        args_ij = (; getindex_NamedTuple(args, i, j)..., T = T_ij)
+        args_ij = (; getindex_NamedTuple(args, size(dτ_ρ), i, j)..., T = T_ij)
         phase_ij = getindex_phase(phase, i, j)
         ρCp = compute_ρCp(rheology, phase_ij, args_ij)
 
@@ -711,18 +670,18 @@ end
         _dt,
         _di_vertex,
         args,
+        formulation,
     ) where {_T}
     _dx = @dx(_di_vertex, i)
     _dy = @dy(_di_vertex, j)
 
     T_ij = T[i + 1, j + 1]
-    args_ij = (; getindex_NamedTuple(args, i, j)..., T = T_ij)
+    args_ij = (; getindex_NamedTuple(args, size(ResT), i, j)..., T = T_ij)
     phase_ij = getindex_phase(phase, i, j)
-    ρCp = compute_ρCp(rheology, phase_ij, args_ij)
 
     I1 = i + 1, j + 1
     ResT[i, j] = if isNotDirichlet(dirichlet.mask, I1...)
-        -ρCp * (T[I1...] - Told[I1...]) * _dt -
+        -energy_change(formulation, rheology, phase_ij, args_ij, Told[I1...]) * _dt -
             ((qTx2[i + 1, j] - qTx2[i, j]) * _dx + (qTy2[i, j + 1] - qTy2[i, j]) * _dy) +
             compute_radioactive_heating(rheology, phase_ij) +
             H[i, j] +
@@ -774,45 +733,6 @@ end
             shear_heating[i, j] +
             adiabatic[i, j] * T_ij
         T[I1...] = T_ij + dτ_ρ[i, j] * R / (one(_T) + dτ_ρ[i, j] * c[i, j] * _dt)
-    end
-
-    return nothing
-end
-
-@parallel_indices (i, j) function check_res!(
-        ResT::AbstractArray{_T, 2},
-        T,
-        Told,
-        qTx2,
-        qTy2,
-        H,
-        shear_heating,
-        adiabatic,
-        rheology,
-        phase,
-        dirichlet,
-        _dt,
-        _di_vertex,
-        args,
-        formulation::Val{true},
-    ) where {_T}
-    _dx = @dx(_di_vertex, i)
-    _dy = @dy(_di_vertex, j)
-
-    I1 = i + 1, j + 1
-    T_ij = T[I1...]
-    args_ij = (; getindex_NamedTuple(args, size(ResT), i, j)..., T = T_ij, Told = Told[I1...])
-    phase_ij = getindex_phase(phase, i, j)
-
-    ResT[i, j] = if isNotDirichlet(dirichlet.mask, I1...)
-        -compute_phase(enthalpy_change, rheology, phase_ij, args_ij) * _dt -
-            ((qTx2[i + 1, j] - qTx2[i, j]) * _dx + (qTy2[i, j + 1] - qTy2[i, j]) * _dy) +
-            compute_radioactive_heating(rheology, phase_ij) +
-            H[i, j] +
-            shear_heating[i, j] +
-            adiabatic[i, j] * T_ij
-    else
-        zero(_T)
     end
 
     return nothing
@@ -880,36 +800,6 @@ function update_T(
     )
 end
 
-"""
-    thermal_residual!(thermal, rheology, phase, dirichlet, _dt, _di, ni, args, formulation)
-
-Launch the residual kernel of the heat equation in the given formulation, writing
-`thermal.ResT` from the unrelaxed fluxes `thermal.qTx2`, `thermal.qTy2` (and `thermal.qTz2`).
-"""
-function thermal_residual!(
-        thermal, rheology, phase, dirichlet, _dt, _di, ni, args, formulation::F
-    ) where {F}
-    return @parallel (@idx ni...) check_res!(
-        thermal.ResT,
-        thermal.T,
-        thermal.Told,
-        @qT2(thermal)...,
-        thermal.H,
-        thermal.shear_heating,
-        thermal.adiabatic,
-        rheology,
-        phase,
-        dirichlet,
-        _dt,
-        _di,
-        args,
-        formulation_kernel_args(formulation)...,
-    )
-end
-
-# The temperature kernels take no formulation argument; the enthalpy kernels dispatch on it.
-@inline formulation_kernel_args(::Val{false}) = ()
-@inline formulation_kernel_args(formulation::Val{true}) = (formulation,)
 # The enthalpy update reads ΔE and the capacity written by `update_pt_thermal_arrays!`.
 @inline formulation_kernel_args(::Val{false}, thermal) = ()
 @inline formulation_kernel_args(formulation::Val{true}, thermal) = (thermal.ΔE, thermal.capacity, formulation)

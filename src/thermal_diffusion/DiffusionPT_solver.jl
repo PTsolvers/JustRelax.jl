@@ -295,8 +295,21 @@ function _heatdiffusion_PT!(
         iter += 1
 
         if iter % nout == 0
-            wtime0 += @elapsed thermal_residual!(
-                thermal, rheology, phases, thermal_bc.dirichlet, _dt, _di.vertex, ni, args, formulation
+            wtime0 += @elapsed @parallel (@idx ni...) check_res!(
+                thermal.ResT,
+                thermal.T,
+                thermal.Told,
+                @qT2(thermal)...,
+                thermal.H,
+                thermal.shear_heating,
+                thermal.adiabatic,
+                rheology,
+                phases,
+                thermal_bc.dirichlet,
+                _dt,
+                _di.vertex,
+                args,
+                formulation,
             )
 
             err = masked_norm_mpi(weightT, thermal.ResT) * _sq_len_RT

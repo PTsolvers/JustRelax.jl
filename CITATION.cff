@@ -85,5 +85,35 @@ preferred-citation:
   type: article
   url: "https://joss.theoj.org/papers/10.21105/joss.09365"
   volume: 11
+references:
+- authors:
+  - family-names: Montserrat
+    given-names: Albert
+    name-particle: de
+    orcid: "https://orcid.org/0000-0003-1694-3735"
+  - family-names: Aellig
+    given-names: Pascal S.
+    orcid: "https://orcid.org/0009-0008-9039-5646"
+  - family-names: Räss
+    given-names: Ludovic
+    orcid: "https://orcid.org/0000-0002-1136-899X"
+  - family-names: Schuler
+    given-names: Christian
+    orcid: "https://orcid.org/0009-0004-9873-9774"
+  - family-names: Duretz
+    given-names: Thibault
+    orcid: "https://orcid.org/0000-0001-8472-7490"
+  - family-names: Kaus
+    given-names: Boris J. P.
+    orcid: "https://orcid.org/0000-0002-0247-8660"
+  date-published: 2026-11-02
+  doi: 10.5194/egusphere-2026-5366
+  journal: EGUsphere
+  publisher:
+    name: Copernicus Publications
+  status: preprint
+  title: "A GPU-accelerated geodynamic modelling framework: JUSTRELAX.JL v0.8"
+  type: article
+  url: "https://egusphere.copernicus.org/preprints/2026/egusphere-2026-5366/"
 title: "`JustRelax.jl`: A Julia package for geodynamic modeling with
   matrix-free solvers"

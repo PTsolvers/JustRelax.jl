@@ -94,6 +94,24 @@ end
     grid = Geometry(Array, xv, yv)
     yc = 0.5 .* (yv[1:(end - 1)] .+ yv[2:end])
 
+    @testset "no-slip velocity vanishes at the walls of a nonuniform grid" begin
+        # The ghost and first interior node straddle the wall at unequal distances unless the
+        # ghost mirrors the node (`verification/JustRelax/Ghosts.lean`, `no_slip_needs_mirror`).
+        stokes = StokesArrays(backend, grid.ni)
+        nx, ny = grid.ni
+        stokes.V.Vx .= PTArray(backend)([1.0 + i + 0.3 * j^2 for i in 1:(nx + 1), j in 1:(ny + 2)])
+        stokes.V.Vy .= PTArray(backend)([2.0 - 0.5 * i^2 + j for i in 1:(nx + 2), j in 1:(ny + 1)])
+        all_on = (left = true, right = true, bot = true, top = true)
+        flow_bcs!(stokes, VelocityBoundaryConditions(; no_slip = all_on, free_slip = inactive))
+        Vx, Vy = Array(stokes.V.Vx), Array(stokes.V.Vy)
+        yVx, xVy = Array(grid.xi_vel[1][2]), Array(grid.xi_vel[2][1])
+        lerp(x0, v0, x1, v1, x) = v0 + (v1 - v0) * (x - x0) / (x1 - x0)
+        @test all(abs.(lerp.(yVx[1], Vx[:, 1], yVx[2], Vx[:, 2], yv[1])) .< 1.0e-12)
+        @test all(abs.(lerp.(yVx[end - 1], Vx[:, end - 1], yVx[end], Vx[:, end], yv[end])) .< 1.0e-12)
+        @test all(abs.(lerp.(xVy[1], Vy[1, :], xVy[2], Vy[2, :], xv[1])) .< 1.0e-12)
+        @test all(abs.(lerp.(xVy[end - 1], Vy[end - 1, :], xVy[end], Vy[end, :], xv[end])) .< 1.0e-12)
+    end
+
     @testset "pure shear background field" begin
         εbg = 0.35
         for call in (s -> pureshear_bc!(s, grid.xci, grid.xvi, εbg), s -> pureshear_bc!(s, grid.xci, grid.xvi, εbg, backend))

@@ -45,7 +45,6 @@ function _heatdiffusion_PT!(
         nout = 1.0e3,
         verbose = true,
         bc_flux = physical_boundary_flux(thermal_bc.constant_flux, Val(ndims(thermal.H))),
-        kwargs...,
     )
     _di = grid._di
     _dt = inv(dt)
@@ -81,6 +80,7 @@ function _heatdiffusion_PT!(
                 pt_thermal.θr_dτ,
                 _di,
                 bc_flux,
+                thermal_bc.periodic,
             )
             update_T(
                 nothing,
@@ -186,7 +186,6 @@ function _heatdiffusion_PT!(
         nout = 1.0e3,
         verbose = true,
         bc_flux = physical_boundary_flux(thermal_bc.constant_flux, Val(ndims(thermal.H))),
-        kwargs...,
     )
 
     _di = grid._di
@@ -232,6 +231,7 @@ function _heatdiffusion_PT!(
                 grid._di,
                 args,
                 bc_flux,
+                thermal_bc.periodic,
             )
             update_T(
                 nothing,

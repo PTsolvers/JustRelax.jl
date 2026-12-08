@@ -151,7 +151,7 @@ function _solve_DYREL!(
         kwargs...,
     ) where {N}
 
-    check_periodic_bcs(stokes, flow_bcs, igg, grid.di.center)
+    check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
     check_velocity_dirichlet(flow_bcs, @velocity(stokes))
     dirichlet = velocity_dirichlet(flow_bcs)
     if any(JustRelax.has_dirichlet, dirichlet)
@@ -219,6 +219,8 @@ function _solve_DYREL!(
 
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : (similar(stokes.viscosity.η), similar(stokes.viscosity.ηv))
+    # viscosities the current Gershgorin bound was computed from
+    η_bound = linear_viscosity ? nothing : (copy(stokes.viscosity.η), copy(stokes.viscosity.ηv))
 
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
@@ -304,6 +306,12 @@ function _solve_DYREL!(
             end
             update_stress_halo!(stokes, dim, linear_viscosity)
             free_surface_stress_bcs!(stokes, flow_bcs, dim)
+            if !linear_viscosity && viscosity_outgrew_bound((stokes.viscosity.η, stokes.viscosity.ηv), η_bound)
+                Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
+                free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+                update_dτV_α_β!(dyrel)
+                foreach(copyto!, η_bound, (stokes.viscosity.η, stokes.viscosity.ηv))
+            end
 
             # Velocity residuals + damped pseudo-transient velocity update (fused; the small pressure
             # correction θc = γ_eff·RP + ΔPψ was assembled by the stress kernel above; P stays separate)
@@ -358,6 +366,7 @@ function _solve_DYREL!(
                 # Optimal pseudo-time steps - can be replaced by AD
                 Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
                 free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+                linear_viscosity || foreach(copyto!, η_bound, (stokes.viscosity.η, stokes.viscosity.ηv))
 
                 # Select dτ
                 update_dτV_α_β!(dyrel)
@@ -619,6 +628,14 @@ function viscosity_residual(η_new, η_old, ν, mask)
     sum_sq = sum_mpi((m, a, b) -> m ? abs2(log(a / b)) : zero(a), mask, η_new, η_old)
     return sqrt(sum_sq / max(sum_mpi(m -> m ? 1.0 : 0.0, mask), 1)) / ν
 end
+
+# The Gershgorin bound that sets the pseudo-time steps scales with the viscosity. A nonlinear
+# viscosity updated between two refreshes of the bound can outgrow it, and the damped iteration
+# then diverges. The bound is refreshed early once any viscosity exceeds `VISCOSITY_DRIFT_FACTOR`
+# times the value it was computed from; a falling viscosity only makes the bound conservative.
+const VISCOSITY_DRIFT_FACTOR = 1.5
+viscosity_outgrew_bound(η, η_bound) = maximum_mpi((a, b) -> a / b, η, η_bound) > VISCOSITY_DRIFT_FACTOR
+viscosity_outgrew_bound(η::Tuple, η_bound::Tuple) = any(map(viscosity_outgrew_bound, η, η_bound))
 
 # Number of momentum unknowns per direction, used to turn the residual norms into per-degree-of-
 # freedom quantities. `global_grid_size` counts vertices, so a direction of `n` cells contributes

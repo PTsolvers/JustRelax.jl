@@ -83,5 +83,26 @@ end
         @test [JR2K.limit_periodic(a, 7) for a in -2:10] == clamp.(-2:10, 1, 7)
         weno = WENO5(backend, Val(1), (4, 4))
         @test_throws "Unknown method for the WENO Scheme" JR2K.weno_alphas_downwind(weno, Val(3), 1.0, 1.0, 1.0)
+        @test_throws "Unknown method for the WENO Scheme" JR2K.weno_alphas_upwind(weno, Val(3), 1.0, 1.0, 1.0)
+    end
+
+    @testset "face reconstruction" begin
+        weno = WENO5(backend, Val(1), (4, 4))
+        # cell averages over [j - 1/2, j + 1/2] of h(x) = 0.4 - 1.1x + 0.6x² + 0.3x³ - 0.2x⁴, j = -2:2
+        h(x) = 0.4 - 1.1x + 0.6x^2 + 0.3x^3 - 0.2x^4
+        avg(j) = 0.4 - 1.1j + 0.6 * (j^2 + 1 / 12) + 0.3 * (j^3 + j / 4) - 0.2 * (j^4 + j^2 / 2 + 1 / 80)
+        u = avg.((-2, -1, 0, 1, 2))
+        s = JR2K.stencil_candidate_upwind(u..., weno)
+        # ideal weights reconstruct a quartic exactly at the downstream face
+        @test weno.d0L * s[1] + weno.d1L * s[2] + weno.d2L * s[3] ≈ h(0.5)
+        # the downwind reconstruction is the upwind one mirrored
+        @test all(JR2K.stencil_candidate_downwind(u..., weno) .≈ reverse(JR2K.stencil_candidate_upwind(reverse(u)..., weno)))
+        @test all(JR2K.weno_betas(u..., weno) .≈ reverse(JR2K.weno_betas(reverse(u)..., weno)))
+        @test (weno.d0R, weno.d1R, weno.d2R) == (weno.d2L, weno.d1L, weno.d0L)
+        # convex nonlinear weights for both variants
+        for m in (Val(1), Val(2))
+            α = JR2K.weno_alphas_upwind(weno, m, JR2K.weno_betas(u..., weno)...)
+            @test all(>(0), α)
+        end
     end
 end

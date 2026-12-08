@@ -160,7 +160,7 @@ end
             Base.@propagate_inbounds @inline d_xa(A, ϕ) = _d_xa_wrap(A, ϕ, _dx_c, i, j)
             Base.@propagate_inbounds @inline d_yi(A, ϕ) = _d_yi(A, ϕ, _dy_v, i, j)
             Rx[i, j] = if isvalid_vx(ϕ, i + 1, j) && !isdirichlet(dirichlet.Vx, i + 1, j + 1)
-                d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) - d_xa(ΔPψ, ϕ.center) - av_xa(ρgx, ϕ.center)
+                d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) - d_xa(ΔPψ, ϕ.center) - _face_body_force(ρgx, ϕ.center, ϕ.Vx[i + 1, j], Val(1), i, j)
             else
                 0.0e0
             end
@@ -180,7 +180,7 @@ end
                 ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
                 ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
 
-                d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(ΔPψ, ϕ.center) - av_ya(ρgy, ϕ.center) + ρg_correction
+                d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(ΔPψ, ϕ.center) - _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j) + ρg_correction
             else
                 0.0e0
             end
@@ -240,7 +240,7 @@ end
                 Rx[i, j] = zero(T)
                 dVxdτ[i, j] = zero(T)
             elseif isvalid_vx(ϕ, i + 1, j)
-                Rx_ij = (d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) - d_xa(θc, ϕ.center) - av_xa(ρgx, ϕ.center)) / Dx[i, j]
+                Rx_ij = (d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) - d_xa(θc, ϕ.center) - _face_body_force(ρgx, ϕ.center, ϕ.Vx[i + 1, j], Val(1), i, j)) / Dx[i, j]
                 Rx[i, j] = Rx_ij
                 dVx_new, ΔVx = damped_update_V(dVxdτ[i, j], Rx_ij, αVx[i, j], βVx[i, j], dτVx[i, j])
                 dVxdτ[i, j] = dVx_new
@@ -270,7 +270,7 @@ end
                 ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
                 ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
 
-                Ry_ij = (d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(θc, ϕ.center) - av_ya(ρgy, ϕ.center) + ρg_correction) / Dy[i, j]
+                Ry_ij = (d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(θc, ϕ.center) - _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j) + ρg_correction) / Dy[i, j]
                 Ry[i, j] = Ry_ij
                 dVy_new, ΔVy = damped_update_V(dVydτ[i, j], Ry_ij, αVy[i, j], βVy[i, j], dτVy[i, j])
                 dVydτ[i, j] = dVy_new

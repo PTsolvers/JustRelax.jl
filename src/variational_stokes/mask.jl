@@ -81,7 +81,7 @@ end
 # Weight of a continuity row. Every additive term of the residual — the divergence,
 # the compressibility term and the volumetric sources — carries the rock fraction
 # exactly once, matching the momentum rows, where it arrives through
-# `d_xa(P, ϕ.center)`, `av_xa(ρgx, ϕ.center)` and the stress divergence. Weighting
+# `d_xa(P, ϕ.center)`, `_face_body_force` and the stress divergence. Weighting
 # the assembled residual keeps that true term by term, and keeps the Powell-Hestenes
 # penalty `Bᵀ γ B` quadratic in the rock fraction rather than cubic.
 @inline variational_continuity_residual(RP, center_fraction) = RP * center_fraction

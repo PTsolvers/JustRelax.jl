@@ -131,7 +131,7 @@ const powerlaw = (η0 = 2.0, n = 3.0, ε0 = 1.0)
             η_c = [harmonic(drop_air(ratios[I]), (η_arrhenius(T_center[I]), ηp(AII[I]), η_air)) for I in c]
             stokes = stokes_with_fields()
             fn!(stokes, phase_ratios, args, rheology, cutoff; air_phase, relaxation = ν)
-            @test Array(stokes.viscosity.η) ≈ clamp.((1 - ν) .* η_old .+ ν .* η_c, cutoff...)
+            @test Array(stokes.viscosity.η) ≈ clamp.(η_old .^ (1 - ν) .* η_c .^ ν, cutoff...)
         end
         stokes = stokes_with_fields()
         compute_viscosity!(stokes, phase_ratios, args, rheology, (0.0, Inf); air_phase)
@@ -163,7 +163,7 @@ const powerlaw = (η0 = 2.0, n = 3.0, ε0 = 1.0)
             )
             stokes = stokes_with_fields()
             fn!(stokes, args, rheo, (0.0, Inf); relaxation = ν)
-            @test Array(stokes.viscosity.η) ≈ (1 - ν) .* η_old .+ ν .* ηtarget
+            @test Array(stokes.viscosity.η) ≈ η_old .^ (1 - ν) .* ηtarget .^ ν
         end
     end
 

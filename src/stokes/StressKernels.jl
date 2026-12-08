@@ -131,7 +131,6 @@ end
 @parallel_indices (i, j) function compute_τ_vertex!(
         τxy::AbstractArray{T, 2}, εxy, η, θ_dτ
     ) where {T}
-    @inline av(A) = _av_a(A, i, j)
     @inline harm(A) = _harm_a(A, i, j)
 
     # Shear components
@@ -459,13 +458,6 @@ end
     return nothing
 end
 
-@parallel_indices (I...) function tensor_invariant_center!(
-        II, tensor::NTuple{N, T}
-    ) where {N, T}
-    @inbounds II[I...] = second_invariant_staggered(getindex.(tensor, I...)...)
-    return nothing
-end
-
 """
     tensor_invariant!(A::JustRelax.SymmetricTensor)
 
@@ -636,7 +628,6 @@ end
         ε_pl::NTuple{6},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{6},         # whole Voigt tensor @ centers
         τshear_v::NTuple{3},  # shear tensor components @ vertices
         τ_o::NTuple{6},
@@ -654,7 +645,6 @@ end
         θ_dτ,
         rheology,
         phase_center,
-        phase_vertex,
         phase_xy,
         phase_yz,
         phase_xz,
@@ -928,7 +918,6 @@ end
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{3},         # whole Voigt tensor @ centers
         τshear_v::NTuple{1},  # shear tensor components @ vertices
         τ_o::NTuple{3},
@@ -1068,7 +1057,6 @@ end
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{3},         # whole Voigt tensor @ centers
         τshear_v::NTuple{1},  # shear tensor components @ vertices
         τ_o::NTuple{3},

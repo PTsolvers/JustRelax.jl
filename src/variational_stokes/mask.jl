@@ -81,7 +81,7 @@ end
 # Weight of a continuity row. Every additive term of the residual — the divergence,
 # the compressibility term and the volumetric sources — carries the rock fraction
 # exactly once, matching the momentum rows, where it arrives through
-# `d_xa(P, ϕ.center)`, `av_xa(ρgx, ϕ.center)` and the stress divergence. Weighting
+# `d_xa(P, ϕ.center)`, `_face_body_force` and the stress divergence. Weighting
 # the assembled residual keeps that true term by term, and keeps the Powell-Hestenes
 # penalty `Bᵀ γ B` quadratic in the rock fraction rather than cubic.
 @inline variational_continuity_residual(RP, center_fraction) = RP * center_fraction
@@ -341,6 +341,85 @@ end
 end
 
 """
+    extend_velocity_into_air!(stokes, ϕ::JustRelax.RockRatio, flow_bcs)
+
+Fill every inactive velocity unknown that borders an active face of the same component
+with the mean of those active neighbours, then reapply `flow_bcs` and the halo exchange.
+Neighbours wrap across periodic seams. With `DisplacementBoundaryConditions` the
+displacement gets the same extension, because the next solve rebuilds the velocity from it.
+
+Inactive faces take no part in the reduced operator, so the extension leaves the
+converged solution unchanged. It gives a face that the marker chain activates in the
+next time step the value of its neighbours as initial guess instead of zero. Faces with
+no active neighbour are left unchanged, and without any inactive face the call does
+nothing. Particle and marker-chain advection after the solve see the extended values in
+the first air layer.
+"""
+function extend_velocity_into_air!(stokes, ϕ::JustRelax.RockRatio, flow_bcs)
+    V = @velocity(stokes)
+    ϕV = ntuple(d -> (ϕ.Vx, ϕ.Vy, ϕ.Vz)[d], Val(length(V)))
+    has_inactive_face(ϕV) || return nothing
+    periodic = periodic_dims(stokes)
+    extend_into_air!(V, ϕV, periodic, flow_bcs)
+    extend_displacement_into_air!(stokes, ϕV, periodic, flow_bcs)
+    return nothing
+end
+
+# Global, so that every rank takes the same branch: the halo exchange is collective.
+function has_inactive_face(ϕV)
+    n = sum(A -> count(!variational_active, A), ϕV)
+    return MPI.Allreduce(n, MPI.SUM, MPI.COMM_WORLD) > 0
+end
+
+extend_displacement_into_air!(stokes, ϕV, periodic, ::VelocityBoundaryConditions) = nothing
+function extend_displacement_into_air!(stokes, ϕV, periodic, flow_bcs::DisplacementBoundaryConditions)
+    return extend_into_air!(@displacement(stokes), ϕV, periodic, flow_bcs)
+end
+
+function extend_into_air!(V, ϕV, periodic, flow_bcs)
+    for (d, Vd) in enumerate(V)
+        @parallel (@idx size(ϕV[d])) _extend_velocity_into_air!(Vd, ϕV[d], d, periodic)
+    end
+    flow_bcs!(flow_bcs, V...)
+    update_halo!(V...)
+    return nothing
+end
+
+# Map index `K` along an axis of length `n` whose unknowns are `lo:n` back into that range when
+# the axis is periodic. The face-normal axis of a periodic direction has `lo = 2`: face 1 is the
+# copy of seam face `n`.
+@inline function wrap_index(K, n, lo, periodic)
+    periodic || return K
+    p = n - lo + 1
+    return K < lo ? K + p : (K > n ? K - p : K)
+end
+
+# Reads only active faces and writes only inactive ones, so the threads do not race.
+@parallel_indices (I...) function _extend_velocity_into_air!(V, ϕV, d, periodic)
+    N = Val(length(I))
+    n = size(ϕV)
+    # V carries a ghost layer along every axis except its own: ϕV[I...] sits at V[I .+ offset...]
+    offset = ntuple(k -> Int(k != d), N)
+    lo = ntuple(k -> 1 + (k == d && periodic[k]), N)
+    # Boundary faces along `d` are excluded, except the periodic seam face `n[d]`, an unknown
+    if 1 < I[d] ≤ n[d] - !periodic[d] && !isvalid(ϕV, I...)
+        s = zero(eltype(V))
+        m = 0
+        for k in 1:length(I), o in (-1, 1)
+            K = ntuple(j -> wrap_index(I[j] + (j == k) * o, n[j], lo[j], periodic[j]), N)
+            if all(1 .≤ K .≤ n) && isvalid(ϕV, K...)
+                s += V[(K .+ offset)...]
+                m += 1
+            end
+        end
+        if m > 0
+            V[(I .+ offset)...] = s / m
+        end
+    end
+    return nothing
+end
+
+"""
     isvalid_vz(ϕ::JustRelax.RockRatio, inds...)
 
 Check whether the z-velocity degree of freedom at `inds` is not a nullspace.
@@ -352,15 +431,6 @@ Retained when `ϕ.Vz > 0`; see [`isvalid_vx`](@ref).
 """
 Base.@propagate_inbounds @inline function isvalid_vz(ϕ::JustRelax.RockRatio, i, j, k)
     return isvalid(ϕ.Vz, i, j, k)
-end
-
-"""
-    isvalid_velocity(ϕ::JustRelax.RockRatio, inds...)
-
-Check if the velocity components at the given indices are not nullspaces in 2D.
-"""
-Base.@propagate_inbounds @inline function isvalid_velocity(ϕ::JustRelax.RockRatio, i, j)
-    return isvalid(ϕ.Vx, i, j) * isvalid(ϕ.Vy, i, j)
 end
 
 """
@@ -479,63 +549,3 @@ end
 
 Base.@propagate_inbounds @inline isvalid(ϕ, I::Vararg{Integer, N}) where {N} =
     variational_active(ϕ[I...])
-
-######
-
-# """
-#     isvalid_c(ϕ::JustRelax.RockRatio, inds...)
-
-# Check if  `ϕ.center[inds...]` is a not a nullspace.
-
-# # Arguments
-# - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
-# - `inds`: Cartesian indices to check.
-# """
-# Base.@propagate_inbounds @inline function isvalid_c(ϕ::JustRelax.RockRatio, i, j)
-#     return isvalid(ϕ.center, i, j)
-# end
-
-# """
-#     isvalid_v(ϕ::JustRelax.RockRatio, inds...)
-
-# Check if  `ϕ.vertex[inds...]` is a not a nullspace.
-
-# # Arguments
-# - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
-# - `inds`: Cartesian indices to check.
-# """
-# Base.@propagate_inbounds @inline function isvalid_v(ϕ::JustRelax.RockRatio, i, j)
-#     return isvalid(ϕ.vertex, i, j)
-# end
-
-# """
-#     isvalid_vx(ϕ::JustRelax.RockRatio, inds...)
-
-# Check if  `ϕ.Vx[inds...]` is a not a nullspace.
-
-# # Arguments
-# - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
-# - `inds`: Cartesian indices to check.
-# """
-# Base.@propagate_inbounds @inline function isvalid_vx(ϕ::JustRelax.RockRatio, i, j)
-#     c = isvalid(ϕ.center, i, j) || isvalid(ϕ.center, i - 1, j)
-#     v = isvalid(ϕ.vertex, i, j) || isvalid(ϕ.vertex, i, j + 1)
-#     cv = c || v
-#     return cv || isvalid(ϕ.Vx, i, j)
-# end
-
-# """
-#     isvalid_vy(ϕ::JustRelax.RockRatio, inds...)
-
-# Check if  `ϕ.Vy[inds...]` is a not a nullspace.
-
-# # Arguments
-# - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
-# - `inds`: Cartesian indices to check.
-# """
-# Base.@propagate_inbounds @inline function isvalid_vy(ϕ::JustRelax.RockRatio, i, j)
-#     c = isvalid(ϕ.center, i, j) || isvalid(ϕ.center, i, j - 1)
-#     v = isvalid(ϕ.vertex, i, j) || isvalid(ϕ.vertex, i + 1, j)
-#     cv = c || v
-#     return cv || isvalid(ϕ.Vy, i, j)
-# end

@@ -1,25 +1,34 @@
 isNotDirichlet(m, inds::Vararg{Int, N}) where {N} = iszero(m[inds...])
 isNotDirichlet(::Nothing, ::Vararg{Int, N}) where {N} = true
 
+# Inverse distance between the cell centers on either side of face `i` of `n` cells, whose
+# neighbor cells are `iL` and `iR`. A boundary face sees a ghost center mirrored across it
+# (`iL == iR`); a periodic seam joins the two boundary cells (`iL = n`, `iR = 1`).
+Base.@propagate_inbounds @inline function _face_inv_spacing(_dc, _dv, i, n, iL, iR)
+    1 < i ≤ n && return JustRelax.getindex_dxi(_dc, i - 1)
+    _dL, _dR = JustRelax.getindex_dxi(_dv, iL), JustRelax.getindex_dxi(_dv, iR)
+    return ifelse(iL == iR, _dL, 2 / (inv(_dL) + inv(_dR)))
+end
+
 ## 3D KERNELS
 
 @parallel_indices (I...) function compute_flux!(
-        qTx::AbstractArray{_T, 3}, qTy, qTz, qTx2, qTy2, qTz2, T, K, θr_dτ, _di, bc_flux
+        qTx::AbstractArray{_T, 3}, qTy, qTz, qTx2, qTy2, qTz2, T, K, θr_dτ, _di, bc_flux, periodic
     ) where {_T}
     i, j, k = I
     nx, ny, nz = size(θr_dτ)
 
     if all(I .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[I...] = bc_flux.left
+            qTx[I...] = qTx2[I...] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[I...] = bc_flux.right
+            qTx[I...] = qTx2[I...] = bc_flux.right
         else
-            iL = clamp(i - 1, 1, nx)
-            iR = clamp(i, 1, nx)
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
             Kx = (K[iL, j, k] + K[iR, j, k]) * 0.5
             θx = (θr_dτ[iL, j, k] + θr_dτ[iR, j, k]) * 0.5
-            _dx = @dx((i == 1 || i == nx + 1) ? _di.vertex : _di.center, clamp(i - 1, 1, nx))
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
             qx = qTx2[I...] = -Kx * (T[i + 1, j + 1, k + 1] - T[i, j + 1, k + 1]) * _dx
             qTx[I...] = (qTx[I...] * θx + qx) / (1.0 + θx)
         end
@@ -27,15 +36,15 @@ isNotDirichlet(::Nothing, ::Vararg{Int, N}) where {N} = true
 
     if all(I .≤ size(qTy))
         if j == 1 && !isa(bc_flux.front, Bool)
-            qTy[I...] = bc_flux.front
+            qTy[I...] = qTy2[I...] = bc_flux.front
         elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
-            qTy[I...] = bc_flux.back
+            qTy[I...] = qTy2[I...] = bc_flux.back
         else
-            jF = clamp(j - 1, 1, ny)
-            jB = clamp(j, 1, ny)
+            jF = _clamped_index(j - 1, ny, periodic.front)
+            jB = _clamped_index(j, ny, periodic.front)
             Ky = (K[i, jF, k] + K[i, jB, k]) * 0.5
             θy = (θr_dτ[i, jF, k] + θr_dτ[i, jB, k]) * 0.5
-            _dy = @dy((j == 1 || j == ny + 1) ? _di.vertex : _di.center, clamp(j - 1, 1, ny))
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jF, jB)
             qy = qTy2[I...] = -Ky * (T[i + 1, j + 1, k + 1] - T[i + 1, j, k + 1]) * _dy
             qTy[I...] = (qTy[I...] * θy + qy) / (1.0 + θy)
         end
@@ -43,15 +52,15 @@ isNotDirichlet(::Nothing, ::Vararg{Int, N}) where {N} = true
 
     if all(I .≤ size(qTz))
         if k == 1 && !isa(bc_flux.bot, Bool)
-            qTz[I...] = bc_flux.bot
+            qTz[I...] = qTz2[I...] = bc_flux.bot
         elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
-            qTz[I...] = bc_flux.top
+            qTz[I...] = qTz2[I...] = bc_flux.top
         else
-            kB = clamp(k - 1, 1, nz)
-            kT = clamp(k, 1, nz)
+            kB = _clamped_index(k - 1, nz, periodic.bot)
+            kT = _clamped_index(k, nz, periodic.bot)
             Kz = (K[i, j, kB] + K[i, j, kT]) * 0.5
             θz = (θr_dτ[i, j, kB] + θr_dτ[i, j, kT]) * 0.5
-            _dz = @dz((k == 1 || k == nz + 1) ? _di.vertex : _di.center, clamp(k - 1, 1, nz))
+            _dz = _face_inv_spacing(_di.center[3], _di.vertex[3], k, nz, kB, kT)
             qz = qTz2[I...] = -Kz * (T[i + 1, j + 1, k + 1] - T[i + 1, j + 1, k]) * _dz
             qTz[I...] = (qTz[I...] * θz + qz) / (1.0 + θz)
         end
@@ -76,6 +85,7 @@ end
         _di,
         args,
         bc_flux,
+        periodic,
     ) where {_T}
     I = i, j, k
 
@@ -84,12 +94,12 @@ end
 
     @inbounds if all(I .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[I...] = bc_flux.left
+            qTx[I...] = qTx2[I...] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[I...] = bc_flux.right
+            qTx[I...] = qTx2[I...] = bc_flux.right
         else
-            iL = clamp(i - 1, 1, nx)
-            iR = clamp(i, 1, nx)
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
             T_ijk = (T[i, j + 1, k + 1] + T[i + 1, j + 1, k + 1]) * 0.5
 
             args_L = (; getindex_NamedTuple(args, iL, j, k)..., T = T_ijk)
@@ -98,7 +108,7 @@ end
             K = (get_K(phase_L, args_L) + get_K(phase_R, args_R)) * 0.5
             θx = (θr_dτ[iL, j, k] + θr_dτ[iR, j, k]) * 0.5
 
-            _dx = @dx((i == 1 || i == nx + 1) ? _di.vertex : _di.center, clamp(i - 1, 1, nx))
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
             qx = qTx2[I...] = -K * (T[i + 1, j + 1, k + 1] - T[i, j + 1, k + 1]) * _dx
             qTx[I...] = (qTx[I...] * θx + qx) / (1.0 + θx)
         end
@@ -106,12 +116,12 @@ end
 
     @inbounds if all(I .≤ size(qTy))
         if j == 1 && !isa(bc_flux.front, Bool)
-            qTy[I...] = bc_flux.front
+            qTy[I...] = qTy2[I...] = bc_flux.front
         elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
-            qTy[I...] = bc_flux.back
+            qTy[I...] = qTy2[I...] = bc_flux.back
         else
-            jF = clamp(j - 1, 1, ny)
-            jB = clamp(j, 1, ny)
+            jF = _clamped_index(j - 1, ny, periodic.front)
+            jB = _clamped_index(j, ny, periodic.front)
             T_ijk = (T[i + 1, j, k + 1] + T[i + 1, j + 1, k + 1]) * 0.5
 
             args_F = (; getindex_NamedTuple(args, i, jF, k)..., T = T_ijk)
@@ -120,7 +130,7 @@ end
             K = (get_K(phase_F, args_F) + get_K(phase_B, args_B)) * 0.5
             θy = (θr_dτ[i, jF, k] + θr_dτ[i, jB, k]) * 0.5
 
-            _dy = @dy((j == 1 || j == ny + 1) ? _di.vertex : _di.center, clamp(j - 1, 1, ny))
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jF, jB)
             qy = qTy2[I...] = -K * (T[i + 1, j + 1, k + 1] - T[i + 1, j, k + 1]) * _dy
             qTy[I...] = (qTy[I...] * θy + qy) / (1.0 + θy)
         end
@@ -128,12 +138,12 @@ end
 
     @inbounds if all(I .≤ size(qTz))
         if k == 1 && !isa(bc_flux.bot, Bool)
-            qTz[I...] = bc_flux.bot
+            qTz[I...] = qTz2[I...] = bc_flux.bot
         elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
-            qTz[I...] = bc_flux.top
+            qTz[I...] = qTz2[I...] = bc_flux.top
         else
-            kB = clamp(k - 1, 1, nz)
-            kT = clamp(k, 1, nz)
+            kB = _clamped_index(k - 1, nz, periodic.bot)
+            kT = _clamped_index(k, nz, periodic.bot)
             T_ijk = (T[i + 1, j + 1, k] + T[i + 1, j + 1, k + 1]) * 0.5
 
             args_B = (; getindex_NamedTuple(args, i, j, kB)..., T = T_ijk)
@@ -142,7 +152,7 @@ end
             K = (get_K(phase_B, args_B) + get_K(phase_T, args_T)) * 0.5
             θz = (θr_dτ[i, j, kB] + θr_dτ[i, j, kT]) * 0.5
 
-            _dz = @dz((k == 1 || k == nz + 1) ? _di.vertex : _di.center, clamp(k - 1, 1, nz))
+            _dz = _face_inv_spacing(_di.center[3], _di.vertex[3], k, nz, kB, kT)
             qz = qTz2[I...] = -K * (T[i + 1, j + 1, k + 1] - T[i + 1, j + 1, k]) * _dz
             qTz[I...] = (qTz[I...] * θz + qz) / (1.0 + θz)
         end
@@ -319,19 +329,19 @@ end
 ## 2D KERNELS
 
 @parallel_indices (i, j) function compute_flux!(
-        qTx::AbstractArray{_T, 2}, qTy, qTx2, qTy2, T, K, θr_dτ, _di, bc_flux
+        qTx::AbstractArray{_T, 2}, qTy, qTx2, qTy2, T, K, θr_dτ, _di, bc_flux, periodic
     ) where {_T}
     nx, ny = size(θr_dτ)
 
     @inbounds if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
-            _dx = @dx((i == 1 || i == nx + 1) ? _di.vertex : _di.center, clamp(i - 1, 1, nx))
-            iL = clamp(i - 1, 1, nx)
-            iR = clamp(i, 1, nx)
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
             Kx = (K[iL, j] + K[iR, j]) * 0.5
             θx = (θr_dτ[iL, j] + θr_dτ[iR, j]) * 0.5
             qx = qTx2[i, j] = -Kx * (T[i + 1, j + 1] - T[i, j + 1]) * _dx
@@ -341,13 +351,13 @@ end
 
     @inbounds if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
-            _dy = @dy((j == 1 || j == ny + 1) ? _di.vertex : _di.center, clamp(j - 1, 1, ny))
-            jB = clamp(j - 1, 1, ny)
-            jT = clamp(j, 1, ny)
+            jB = _clamped_index(j - 1, ny, periodic.bot)
+            jT = _clamped_index(j, ny, periodic.bot)
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jB, jT)
             Ky = (K[i, jB] + K[i, jT]) * 0.5
             θy = (θr_dτ[i, jB] + θr_dτ[i, jT]) * 0.5
             qy = qTy2[i, j] = -Ky * (T[i + 1, j + 1] - T[i + 1, j]) * _dy
@@ -370,18 +380,19 @@ end
         _di,
         args,
         bc_flux,
+        periodic,
     ) where {_T}
 
     nx, ny = size(θr_dτ)
 
     if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
-            iL = clamp(i - 1, 1, nx)
-            iR = clamp(i, 1, nx)
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
             T_ij = (T[i, j + 1] + T[i + 1, j + 1]) * 0.5
 
             phase_L, phase_R = phase_at_face(phase_ratios_qx, nx, 1, (i, j), (iL, j), (iR, j))
@@ -393,7 +404,7 @@ end
             K = (K1 + K2) * 0.5
             θx = (θr_dτ[iL, j] + θr_dτ[iR, j]) * 0.5
 
-            _dx = @dx((i == 1 || i == nx + 1) ? _di.vertex : _di.center, clamp(i - 1, 1, nx))
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
             qx = qTx2[i, j] = -K * (T[i + 1, j + 1] - T[i, j + 1]) * _dx
             qTx[i, j] = (qTx[i, j] * θx + qx) / (1.0 + θx)
         end
@@ -401,12 +412,12 @@ end
 
     if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
-            jB = clamp(j - 1, 1, ny)
-            jT = clamp(j, 1, ny)
+            jB = _clamped_index(j - 1, ny, periodic.bot)
+            jT = _clamped_index(j, ny, periodic.bot)
             T_ij = (T[i + 1, j] + T[i + 1, j + 1]) * 0.5
 
             phase_B, phase_T = phase_at_face(phase_ratios_qy, ny, 2, (i, j), (i, jB), (i, jT))
@@ -418,7 +429,7 @@ end
             K = (K1 + K2) * 0.5
             θy = (θr_dτ[i, jB] + θr_dτ[i, jT]) * 0.5
 
-            _dy = @dy((j == 1 || j == ny + 1) ? _di.vertex : _di.center, clamp(j - 1, 1, ny))
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jB, jT)
             qy = qTy2[i, j] = -K * (T[i + 1, j + 1] - T[i + 1, j]) * _dy
             qTy[i, j] = (qTy[i, j] * θy + qy) / (1.0 + θy)
         end
@@ -440,6 +451,7 @@ end
         _di,
         args,
         bc_flux,
+        periodic,
     ) where {_T, N, C1, C2, C3, C4}
     nx, ny = size(θr_dτ)
 
@@ -447,12 +459,12 @@ end
 
     @inbounds if all((i, j) .≤ size(qTx))
         if i == 1 && !isa(bc_flux.left, Bool)
-            qTx[i, j] = bc_flux.left
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
         elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
-            qTx[i, j] = bc_flux.right
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
         else
-            iL = clamp(i - 1, 1, nx)
-            iR = clamp(i, 1, nx)
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
             T_ij = (T[i, j + 1] + T[i + 1, j + 1]) * 0.5
 
             phase_L, phase_R = phase_at_face(phase_ratios_qx, nx, 1, (i, j), (iL, j), (iR, j))
@@ -464,7 +476,7 @@ end
             K = (K1 + K2) * 0.5
             θx = (θr_dτ[iL, j] + θr_dτ[iR, j]) * 0.5
 
-            _dx = @dx((i == 1 || i == nx + 1) ? _di.vertex : _di.center, clamp(i - 1, 1, nx))
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
             qx = qTx2[i, j] = -K * (T[i + 1, j + 1] - T[i, j + 1]) * _dx
             qTx[i, j] = (qTx[i, j] * θx + qx) / (1.0 + θx)
         end
@@ -472,12 +484,12 @@ end
 
     @inbounds if all((i, j) .≤ size(qTy))
         if j == 1 && !isa(bc_flux.bot, Bool)
-            qTy[i, j] = bc_flux.bot
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
         elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
-            qTy[i, j] = bc_flux.top
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
         else
-            jB = clamp(j - 1, 1, ny)
-            jT = clamp(j, 1, ny)
+            jB = _clamped_index(j - 1, ny, periodic.bot)
+            jT = _clamped_index(j, ny, periodic.bot)
             T_ij = (T[i + 1, j] + T[i + 1, j + 1]) * 0.5
 
             phase_B, phase_T = phase_at_face(phase_ratios_qy, ny, 2, (i, j), (i, jB), (i, jT))
@@ -489,7 +501,7 @@ end
             K = (K1 + K2) * 0.5
             θy = (θr_dτ[i, jB] + θr_dτ[i, jT]) * 0.5
 
-            _dy = @dy((j == 1 || j == ny + 1) ? _di.vertex : _di.center, clamp(j - 1, 1, ny))
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jB, jT)
             qy = qTy2[i, j] = -K * (T[i + 1, j + 1] - T[i + 1, j]) * _dy
             qTy[i, j] = (qTy[i, j] * θy + qy) / (1.0 + θy)
         end
@@ -709,7 +721,7 @@ end
 end
 
 """
-    adiabatic_heating!(thermal, stokes, rheology, phases, _dt, grid)
+    adiabatic_heating!(thermal, stokes, rheology, phases, _dt)
 
 Fill `thermal.adiabatic` with the adiabatic heating term inferred from the
 pressure change between `stokes.P0` and `stokes.P`.

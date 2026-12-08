@@ -4,7 +4,6 @@
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{3},         # whole Voigt tensor @ centers
         τshear_v::NTuple{1},  # shear tensor components @ vertices
         τ_o::NTuple{3},
@@ -161,7 +160,6 @@ end
         ε_pl::NTuple{6},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{6},         # whole Voigt tensor @ centers
         τshear_v::NTuple{3},  # shear tensor components @ vertices
         τ_o::NTuple{6},
@@ -179,7 +177,6 @@ end
         θ_dτ,
         rheology,
         phase_center,
-        phase_vertex,
         phase_xy,
         phase_yz,
         phase_xz,
@@ -469,7 +466,6 @@ end
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{3},         # whole Voigt tensor @ centers
         τshear_v::NTuple{1},  # shear tensor components @ vertices
         τ_o::NTuple{3},

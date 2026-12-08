@@ -61,9 +61,11 @@ re-enabling one, keep the boundary width consistent with the stencil's reach.
 `MPI.Allreduce` over `MPI.COMM_WORLD`. They are internal (not exported), so reach them as
 `JustRelax.JustRelax2D.norm_mpi` if you need them outside the package.
 
-**Any convergence criterion, time-step bound, or diagnostic printed from a solver must go
-through these**, never through a bare `norm`/`maximum` on a local array — otherwise ranks
-disagree on whether to stop and the run deadlocks or diverges silently.
+Distributed convergence criteria, time-step bounds, and diagnostics presented as
+global values must use global reductions. Rank-local debugging output may remain
+local when labeled as such. All participating ranks must enter a collective in the
+same order; reduce before a rank-0 print guard, not inside it. Otherwise ranks can
+disagree on stopping or deadlock.
 
 Residual norms are normalized by the *global* problem size, from `nx_g()`, `ny_g()`,
 `nz_g()` (re-exported from ImplicitGlobalGrid) or the internal
@@ -73,8 +75,9 @@ Residual norms are normalized by the *global* problem size, from `nx_g()`, `ny_g
 norm_mpi(stokes.R.RP) / √(nx_g() * ny_g())
 ```
 
-`compute_dt` has `igg`-aware methods: `compute_dt(stokes, di, dt_diff, igg)` reduces with
-`maximum_mpi`, while `compute_dt(stokes, di, dt_diff)` reduces locally. Passing `igg` is not
+`compute_dt` has `igg`-aware methods: `compute_dt(stokes, di, dt_diff, igg)` uses
+global velocity maxima and a final global minimum of the time-step bound (spacing
+may differ between ranks), while `compute_dt(stokes, di, dt_diff)` reduces locally. Passing `igg` is not
 optional in a distributed run — without it, ranks pick different time steps.
 
 `compute_lithostatic_pressure!(P, ρg, dz, igg)` integrates down a column that spans several

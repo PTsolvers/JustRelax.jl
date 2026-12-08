@@ -24,10 +24,10 @@ binary active-cell policy.
 
 ## Continuous problem
 
-Let \(\Omega_L\) be the liquid part of the computational domain. For a
+Let $\Omega_L$ be the liquid part of the computational domain. For a
 Newtonian, incompressible liquid, the steady equations are
 
-\[
+```math
 \begin{aligned}
  -\nabla\!\cdot\boldsymbol{\tau} + \nabla p &= \boldsymbol{f},\\
  \nabla\!\cdot\boldsymbol{u} &= 0,\\
@@ -35,36 +35,34 @@ Newtonian, incompressible liquid, the steady equations are
  \boldsymbol{\varepsilon}(\boldsymbol{u})
  &= \tfrac12\left(\nabla\boldsymbol{u}+\nabla\boldsymbol{u}^{T}\right).
 \end{aligned}
-\]
-
-Here \(\boldsymbol{f}\) includes the buoyancy force \(\rho\boldsymbol{g}\).
+```
+Here $\boldsymbol{f}$ includes the buoyancy force $\rho\boldsymbol{g}$.
 The Larionov et al. formulation is written for unsteady Stokes without a body
 force; gravity is therefore an additional geodynamic term in this package.
 
 ## Weighted variational formulation
 
 The embedded-boundary discretization is obtained by restricting the weak form
-to \(\Omega_L\). After discretization, the liquid volume is represented by
+to $\Omega_L$. After discretization, the liquid volume is represented by
 diagonal weights:
 
-\[
- W_L^u=\operatorname{diag}(w^u_f),\qquad
+```math
+W_L^u=\operatorname{diag}(w^u_f),\qquad
  W_L^p=\operatorname{diag}(w^p_c),\qquad
  W_L^\tau=\operatorname{diag}(w^\tau_v).
-\]
-
+```
 The subscripts identify the discrete locations:
 
 | Weight | `RockRatio` field | Location |
 | --- | --- | --- |
-| \(W_L^p\) | `ϕ.center` | cell-centred pressure and normal stresses |
-| \(W_L^\tau\) | `ϕ.vertex` | vertex shear stress |
-| \(W_L^u\) | `ϕ.Vx`, `ϕ.Vy` | staggered face velocities |
+| $W_L^p$ | `ϕ.center` | cell-centred pressure and normal stresses |
+| $W_L^\tau$ | `ϕ.vertex` | vertex shear stress |
+| $W_L^u$ | `ϕ.Vx`, `ϕ.Vy` | staggered face velocities |
 
-With \(G\) the discrete gradient and \(D\) the discrete divergence, the
+With $G$ the discrete gradient and $D$ the discrete divergence, the
 mathematical target weighted saddle-point system has the schematic form
 
-\[
+```math
 \begin{bmatrix}
  A^T W_L^\tau A + P W_L^u & G^T W_L^p\\
  W_L^p G & 0
@@ -72,30 +70,28 @@ mathematical target weighted saddle-point system has the schematic form
 \begin{bmatrix}\boldsymbol{u}\\p\end{bmatrix}
 =
 \begin{bmatrix}\boldsymbol{b}_u\\0\end{bmatrix}.
-\]
-
+```
 The exact block factors depend on the staggered-grid constitutive operator,
 but the important rule is that a liquid weight belongs to the location of the
-unknown it measures. In particular, \(W_L^u\) must not be replaced by a cell
+unknown it measures. In particular, $W_L^u$ must not be replaced by a cell
 weight when assembling a face-velocity row.
 
 Eliminating the velocity gives the pressure system described by Larionov et al.:
 
-\[
+```math
 \left[
  W_L^p G\,P^{-1}(W_L^u)^{-1}W_F^u G^T W_L^p
  + A_p
 \right]p = b_p,
-\]
-
-where \(P\) is the diagonal velocity preconditioner, \(W_F^u\) denotes any
-solid/fluid weight, and \(A_p\) contains compressibility or pressure
+```
+where $P$ is the diagonal velocity preconditioner, $W_F^u$ denotes any
+solid/fluid weight, and $A_p$ contains compressibility or pressure
 regularization. JustRelax does not explicitly assemble this matrix; its
 operators apply the same weighted blocks matrix-free.
 
 ## Staggered-grid operators
 
-For a cell \((i,j)\), the divergence is evaluated from the surrounding face
+For a cell $(i,j)$, the divergence is evaluated from the surrounding face
 velocities. A liquid cell is active only if the pressure cell and the required
 velocity faces are connected to liquid degrees of freedom. In 2D this
 reduced-space rule is represented by `isvalid_c`,
@@ -105,22 +101,20 @@ reduced-space rule is represented by `isvalid_c`,
 The normal strain components are stored at cell centres and the shear component
 at vertices. The active normal components are weighted by the centre fraction:
 
-\[
+```math
 \varepsilon_{xx,ij}
  = w^p_{ij}\left(\partial_x u_x - \tfrac13\nabla\!\cdot u\right),
 \qquad
 \varepsilon_{yy,ij}
  = w^p_{ij}\left(\partial_y u_y - \tfrac13\nabla\!\cdot u\right),
-\]
-
+```
 while the shear component is weighted by the vertex fraction:
 
-\[
+```math
 \varepsilon_{xy,ij}
  = w^\tau_{ij}\,\tfrac12
  \left(\partial_y u_x+\partial_x u_y\right).
-\]
-
+```
 Pressure and stress derivatives use the corresponding centre or vertex weight
 in their masked finite-difference stencils. Inactive rows are set to zero and
 are not allowed to contribute to the pressure or velocity residual.
@@ -131,20 +125,18 @@ JustRelax solves a matrix-free approximation to this weighted system with
 accelerated pseudo-transient iterations rather than a direct sparse solve. The
 velocity update has the form
 
-\[
- u_f^{k+1}=u_f^k+
+```math
+u_f^{k+1}=u_f^k+
  \frac{\eta_{d\tau}}{w_f^u\,\eta_{\tau,f}}R_{u,f},
-\]
-
-where \(R_{u,f}\) is the weighted momentum residual, \(\eta_{\tau,f}\) is the
-local diagonal preconditioner, and \(\eta_{d\tau}\) is the pseudo-transient
+```
+where $R_{u,f}$ is the weighted momentum residual, $\eta_{\tau,f}$ is the
+local diagonal preconditioner, and $\eta_{d\tau}$ is the pseudo-transient
 coefficient. To avoid an unbounded inverse in nearly dry faces, the current
 implementation uses
 
-\[
- \widehat w_f^u=\max(w_f^u,0.1)
-\]
-
+```math
+\widehat w_f^u=\max(w_f^u,0.1)
+```
 in the diagonal update. A face with zero liquid volume is still inactive; the
 floor is only a bounded preconditioning approximation for active sliver faces.
 
@@ -154,12 +146,11 @@ but the current divergence stencil itself is not face-weighted; this is one of
 the coupled-operator items still requiring re-derivation. For finite bulk and
 shear moduli, the pressure kernel uses
 
-\[
- R_p = -(p-p_0)(K\Delta t)^{-1}
+```math
+R_p = -(p-p_0)(K\Delta t)^{-1}
        -w^p\nabla\!\cdot u
        +Q\Delta t^{-1},
-\]
-
+```
 with the corresponding relaxation formula. Thermal expansion and melt terms,
 when supplied, enter the same pressure kernel through the volumetric source.
 Invalid pressure cells are explicitly set to zero rather than being left as
@@ -172,7 +163,7 @@ is binary. A zero-weight unknown is removed from the reduced system; a positive
 weight remains active. For a cell-centred pressure unknown, the 2D rule
 requires the pressure cell and all four surrounding velocity faces to be active:
 
-\`\`\`text
+```text
                  Vy[i, j+1]
                        o
                        |
@@ -182,13 +173,13 @@ requires the pressure cell and all four surrounding velocity faces to be active:
                  Vy[i, j]
 
        p[i,j] is retained only when all four o faces have liquid weight > 0
-\`\`\`
+```
 
 Thus a pressure cell cut away by the surface is not merely assigned a small
 coefficient. Its pressure row and residual are eliminated (P = RP = 0), and
 the associated disconnected velocity rows are also set to zero. A face with a
 positive but small liquid fraction remains active; its preconditioner uses the
-bounded mass \(\widehat w^u=\max(w^u,0.1)\). Replacing a small positive fraction
+bounded mass $\widehat w^u=\max(w^u,0.1)$. Replacing a small positive fraction
 by zero changes the reduced operator, while dividing by the raw fraction makes
 sliver faces numerically unstable.
 
@@ -198,7 +189,7 @@ by the shear stencil are active. Consequently, the surface system is a reduced
 staggered system, not a full-grid system with air material properties assigned
 to the missing rows.
 
-\`\`\`text
+```text
                  liquid surface
              ~~~~~~~~~~~~~~~~~~~~~
              x   x   o   o   x   x
@@ -206,11 +197,11 @@ to the missing rows.
           eliminated   retained
           pressure/    pressure/
           face rows    face rows
-\`\`\`
+```
 
 The marker chain supplies the geometry used to compute these fractions. The
-solver applies the reduced-space rule locally through isvalid_c, isvalid_v,
-isvalid_vx, and isvalid_vy; no global sparse matrix containing air unknowns is
+solver applies the reduced-space rule locally through `isvalid_c`, `isvalid_v`,
+`isvalid_vx`, and `isvalid_vy`; no global sparse matrix containing air unknowns is
 assembled.
 
 ## Density-gradient free-surface correction
@@ -218,23 +209,21 @@ assembled.
 When the solver keyword `free_surface` is enabled, the vertical momentum row
 contains the density-gradient correction
 
-\[
- c_f=u_y\,\partial_y(\rho g_y)\,\Delta t.
-\]
-
+```math
+c_f=u_y\,\partial_y(\rho g_y)\,\Delta t.
+```
 This term is nonzero near a liquid/air density jump. Treating it explicitly is
-unstable for geodynamic timesteps because \(\Delta t\) is a physical timestep,
+unstable for geodynamic timesteps because $\Delta t$ is a physical timestep,
 not the small pseudo-time increment. The variational implementation therefore
 incorporates it into the face-local diagonal:
 
-\[
- u_y^{k+1}=u_y^k+
+```math
+u_y^{k+1}=u_y^k+
  \frac{\eta_{d\tau}\left(R_y^0+u_y^k\,\partial_y(\rho g_y)\Delta t\right)}
  {\widehat w_y^u\eta_{\tau,y}
   -\eta_{d\tau}\partial_y(\rho g_y)\Delta t},
-\]
-
-where \(R_y^0\) is the momentum residual without the correction. This is the
+```
+where $R_y^0$ is the momentum residual without the correction. This is the
 matrix-free equivalent of treating the correction implicitly in the local
 face row, and it uses the same liquid face mass as the variational velocity
 operator.
@@ -258,7 +247,7 @@ One physical timestep follows this order:
 6. Recompute `RockRatio` from the marker chain.
 
 The last two fields have different roles: phase ratios determine material
-properties such as \(\rho\) and \(\eta\), while `RockRatio` supplies the liquid
+properties such as $\rho$ and $\eta$, while `RockRatio` supplies the liquid
 weights in the variational operator. Replenishment must occur before phase-ratio
 normalization; otherwise an empty particle cell can produce a zero-weight
 normalization and hence `NaN` phase fractions. JustPIC's phase-aware
@@ -329,14 +318,13 @@ solve_VariationalStokes!(
 
 The default, `nothing`, preserves zero external traction. A real scalar applies
 uniform pressure; a real array must have the same axes and backend as `stokes.P`.
-Positive values compress the rock. With the outward rock normal \(\boldsymbol n\),
+Positive values compress the rock. With the outward rock normal $\boldsymbol n$,
 the imposed condition is
 
-\[
+```math
 (\boldsymbol\tau-P\mathbf I)\boldsymbol n
 =-P_{\mathrm{load}}\boldsymbol n.
-\]
-
+```
 The array is a prescribed field sampled at cell centers, not a set of pressure
 unknowns. Extend it smoothly through the interface stencil on both sides of the
 surface. For example, a horizontal load can be constant along the vertical
@@ -345,14 +333,13 @@ discontinuity. Construct fields from global coordinates under MPI.
 
 Following Larionov et al. (2017), §5.1, the momentum residual receives
 
-\[
+```math
 \boldsymbol f_{\mathrm{load}}
 =G(\widetilde W_L^pP_{\mathrm{load}})
 -W_L^uG(P_{\mathrm{load}}).
-\]
-
-Here \(G\) is the staggered gradient, \(W_L^u\) contains velocity-face
-fractions, and \(\widetilde W_L^p\) contains center fractions projected onto
+```
+Here $G$ is the staggered gradient, $W_L^u$ contains velocity-face
+fractions, and $\widetilde W_L^p$ contains center fractions projected onto
 retained pressure rows. This projection matches JustRelax's pressure elimination:
 a removed pressure cell also has zero weight in the prescribed-pressure term.
 For a constant load, the source balances a constant pressure offset on retained

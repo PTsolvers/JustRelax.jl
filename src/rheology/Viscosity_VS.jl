@@ -131,7 +131,7 @@ end
 
         # compute and update stress viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ij, AII, fn_viscosity, args_ij)
-        ηi = clamp(continuation_linear(ηi, η[I...], ν), cutoff...)
+        ηi = clamp(continuation_log(ηi, η[I...], ν), cutoff...)
         η[I...] = ηi
     end
 

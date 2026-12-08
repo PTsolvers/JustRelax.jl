@@ -149,16 +149,14 @@ function _solve_DYREL!(
         kwargs...,
     ) where {N}
 
-    check_periodic_bcs(stokes, flow_bcs, igg, grid.di.center)
+    check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
 
     @copy stokes.P0 stokes.P
 
     dim = Val(N)
     v_dofs = velocity_dofs(dim, periodic_dims(stokes))
     p_dof = pressure_dof(dim)
-    di = grid.di
     _di = grid._di
-    di_center = di.center
     ni = size(stokes.P)
 
     residuals = @residuals(stokes.R)
@@ -167,11 +165,6 @@ function _solve_DYREL!(
     weightR = map(owned_cells, residuals)
     weightP = owned_cells(stokes.R.RP)
 
-    # errors
-    err = 1.0
-    iter = 0
-
-    # solver loop
     residuals0 = fields.R0
 
     for Aij in @tensor_center(stokes.ε_pl)
@@ -182,10 +175,8 @@ function _solve_DYREL!(
     stokes.λ .= 0.0
     reset_dyrel_vertex_λ!(dyrel_vertex_λ(stokes, dim))
 
-    # Iteration loop
     converged = false
     err_min = Inf
-    err = 1.0
     errV0 = ntuple(_ -> 1.0, dim)
     errPt0 = 1.0
     errV00 = ntuple(_ -> 1.0, dim)
@@ -196,7 +187,6 @@ function _solve_DYREL!(
     err_evo_V = Float64[]
     err_evo_P = Float64[]
     err_evo_it = Float64[]
-    itg = 0
     # small pressure correction θc = P_num + ΔPψ = γ_eff·RP + ΔPψ, assembled by the stress kernel and
     # read (alongside the separately-differenced P) by the momentum kernel. Reuses the dyrel.P_num
     # scratch — P_num is no longer materialized separately.
@@ -219,14 +209,14 @@ function _solve_DYREL!(
 
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : (similar(stokes.viscosity.η), similar(stokes.viscosity.ηv))
+    # viscosities the current Gershgorin bound was computed from
+    η_bound = linear_viscosity ? nothing : (copy(stokes.viscosity.η), copy(stokes.viscosity.ηv))
 
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
-        # update buoyancy forces
         update_material && update_ρg!(ρg, phase_ratios, rheology, args)
 
         # compute divergence, deviatoric strain rate and pressure residual in one pass
-        # isone(itPH) &&
         compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, true; args...)
 
         # compute deviatoric stress, refresh τII viscosity, and assemble θc = γ_eff·RP + ΔPψ in one pass
@@ -238,12 +228,7 @@ function _solve_DYREL!(
             )
         update_stress_halo!(stokes, dim, linear_viscosity)
         free_surface_stress_bcs!(stokes, flow_bcs, dim)
-        # update_halo!(stokes.λv)
-        # update_halo!(stokes.τ.xx_v)
-        # update_halo!(stokes.τ.yy_v)
-        # update_halo!(stokes.τ.xy)
 
-        # compute velocity residuals
         @parallel (@idx ni) compute_PH_residual_V!(
             residuals...,
             @velocity(stokes)...,
@@ -261,13 +246,8 @@ function _solve_DYREL!(
         # Residual check
         errV = ntuple(d -> masked_norm_mpi(weightR[d], residuals[d]) / √(v_dofs[d]), dim)
         errPt = masked_norm_mpi(weightP, stokes.R.RP) / √(p_dof)
-        if isone(itPH)
-            errV0 = map(x -> x + eps(), errV)
-            errPt0 = errPt + eps()
-        end
-        if itPH == 2
-            errPt0 = errPt + eps()
-        end
+        isone(itPH) && (errV0 = map(x -> x + eps(), errV))
+        itPH ≤ 2 && (errPt0 = errPt + eps())
         errV_rel = ntuple(d -> min(errV[d] / errV0[d], errV[d]), dim)
         err = maximum((errV_rel..., min(errPt / errPt0, errPt), errη))
         itAA, err_PH_prev = anderson_restart(itAA, err, err_PH_prev)
@@ -288,18 +268,14 @@ function _solve_DYREL!(
 
         # Set tolerance of velocity solve proportional to residual
         if err > err_min * 1.05
-            # rel_drop = max(rel_drop * 0.1, ϵ)
             rel_drop = max(rel_drop * 0.1, 1.0e-3)
         end
-        if err_min > err
-            err_min = err
-        end
+        err_min = min(err_min, err)
 
         ϵ_vel = err * rel_drop
         itPT = 0
         while (err > ϵ_vel && itPT ≤ iterMax_DR)
             itPT += 1
-            itg += 1
             iter += 1
 
             # Pseudo-old dudes (only needed by compute_λminV! on residual-check iterations)
@@ -319,6 +295,12 @@ function _solve_DYREL!(
             end
             update_stress_halo!(stokes, dim, linear_viscosity)
             free_surface_stress_bcs!(stokes, flow_bcs, dim)
+            if !linear_viscosity && viscosity_outgrew_bound((stokes.viscosity.η, stokes.viscosity.ηv), η_bound)
+                Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
+                free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+                update_dτV_α_β!(dyrel)
+                foreach(copyto!, η_bound, (stokes.viscosity.η, stokes.viscosity.ηv))
+            end
 
             # Velocity residuals + damped pseudo-transient velocity update (fused; the small pressure
             # correction θc = γ_eff·RP + ΔPψ was assembled by the stress kernel above; P stays separate)
@@ -363,7 +345,6 @@ function _solve_DYREL!(
                 push!(err_evo_P, errPt / errPt0)
                 push!(err_evo_it, iter)
 
-                # @printf("it = %d, iter = %d, ϵ_vel = %1.3e, err = %1.3e norm[Rx=%1.3e, Ry=%1.3e] \n", itPT, iter, ϵ_vel, err, errVx, errVy)
                 if verbose_DR && igg.me == 0
                     @printf("it = %d, iter = %d, err = %1.3e \n", itPT, iter, err)
                 end
@@ -373,6 +354,7 @@ function _solve_DYREL!(
                 # Optimal pseudo-time steps - can be replaced by AD
                 Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
                 free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+                linear_viscosity || foreach(copyto!, η_bound, (stokes.viscosity.η, stokes.viscosity.ηv))
 
                 # Select dτ
                 update_dτV_α_β!(dyrel)
@@ -398,17 +380,14 @@ function _solve_DYREL!(
     # DYREL/PH loop — see compute_∇V_strain_rate_RP!)
     @parallel (@idx ni) compute_∇V!(stokes.∇V, @velocity(stokes), _di.vertex)
 
-    # compute vorticity
     compute_vorticity!(stokes, _di, ni, dim)
 
     update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)
 
-    # Interpolate shear components to cell center arrays
     shear2center!(stokes.ε)
     shear2center!(stokes.ε_pl)
     shear2center!(stokes.Δε)
 
-    # accumulate plastic strain tensor
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     accumulate_vol!(stokes.EVol_pl, stokes.ε_vol_pl, dt)
 
@@ -625,24 +604,32 @@ end
 
 @inline pressure_dof(N) = prod(global_grid_size(N))
 
-# Number of momentum unknowns per direction, used to turn the residual norms into per-degree-of-
-# freedom quantities. `global_grid_size` counts vertices, so a direction of `n` cells contributes
-# its `n - 1` interior faces, or all `n` of them when it is periodic and the two boundary faces
-# collapse onto a single unknown.
-# Viscosity residual of a nonlinear rheology: the RMS of |h(τ) - η| / η over the selected points,
-# recovered from the relaxed update η_new = η + ν (h(τ) - η). The momentum and continuity
+# Viscosity residual of a nonlinear rheology: the RMS of |log(h(τ) / η)| over the selected points,
+# recovered from the relaxed update log η_new = log η + ν log(h(τ) / η). The momentum and continuity
 # residuals use the stress of the previous viscosity, so they alone can be small while η is
 # still far from the viscosity its stress implies.
 function viscosity_residual(η_new, η_old, ν)
-    sum_sq = sum_mpi((a, b) -> abs2((a - b) / b), η_new, η_old)
+    sum_sq = sum_mpi((a, b) -> abs2(log(a / b)), η_new, η_old)
     return sqrt(sum_sq / sum_mpi(_ -> 1.0, η_old)) / ν
 end
 
 function viscosity_residual(η_new, η_old, ν, mask)
-    sum_sq = sum_mpi((m, a, b) -> m ? abs2((a - b) / b) : zero(a), mask, η_new, η_old)
+    sum_sq = sum_mpi((m, a, b) -> m ? abs2(log(a / b)) : zero(a), mask, η_new, η_old)
     return sqrt(sum_sq / max(sum_mpi(m -> m ? 1.0 : 0.0, mask), 1)) / ν
 end
 
+# The Gershgorin bound that sets the pseudo-time steps scales with the viscosity. A nonlinear
+# viscosity updated between two refreshes of the bound can outgrow it, and the damped iteration
+# then diverges. The bound is refreshed early once any viscosity exceeds `VISCOSITY_DRIFT_FACTOR`
+# times the value it was computed from; a falling viscosity only makes the bound conservative.
+const VISCOSITY_DRIFT_FACTOR = 1.5
+viscosity_outgrew_bound(η, η_bound) = maximum_mpi((a, b) -> a / b, η, η_bound) > VISCOSITY_DRIFT_FACTOR
+viscosity_outgrew_bound(η::Tuple, η_bound::Tuple) = any(map(viscosity_outgrew_bound, η, η_bound))
+
+# Number of momentum unknowns per direction, used to turn the residual norms into per-degree-of-
+# freedom quantities. `global_grid_size` counts vertices, so a direction of `n` cells contributes
+# its `n - 1` interior faces, or all `n` of them when it is periodic and the two boundary faces
+# collapse onto a single unknown.
 function velocity_dofs(::Val{N}, periodic::NTuple{N, Bool}) where {N}
     global_size = global_grid_size(Val(N))
     return ntuple(Val(N)) do d
@@ -650,8 +637,6 @@ function velocity_dofs(::Val{N}, periodic::NTuple{N, Bool}) where {N}
         prod(i -> i == d ? global_size[i] - 2 + periodic[d] : global_size[i] - 1, 1:N)
     end
 end
-
-velocity_dofs(::Val{N}) where {N} = velocity_dofs(Val(N), ntuple(_ -> false, Val(N)))
 
 function compute_λminV!(fields, residuals, residuals0, weights, ni)
     @parallel (@idx ni) compute_dV!(fields.dV, fields.dVdτ, fields.βV, fields.dτV)

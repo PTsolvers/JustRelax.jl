@@ -9,6 +9,7 @@ using Test
 using GeoParams
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
+using LinearAlgebra
 
 const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     @init_parallel_stencil(AMDGPU, Float64, 2)
@@ -66,6 +67,26 @@ end
         @test ΔV ≈ (a * dVdτ + R) * b * dτ
     end
 
+    # On an eigenmode λ of D⁻¹A the damped update is stable iff λ dτ² < 4, and
+    # dτ = 2 CFL / √λmax meets that for every λ ≤ λmax when CFL < 1.
+    @testset "damped update stability" begin
+        λmax, CFL, c = 4.0, 0.99, 0.3
+        dτV, βV, αV = ntuple(_ -> (@zeros(1, 1), @zeros(1, 1)), 3)
+        cV = (@fill(c, 1, 1), @fill(c, 1, 1))
+        λmaxV = (@fill(λmax, 1, 1), @fill(λmax, 1, 1))
+        JR2K.update_dτV_α_β!(dτV, βV, αV, cV, λmaxV, CFL)
+        dτ, β, α = only(Array(dτV[1])), only(Array(βV[1])), only(Array(αV[1]))
+        function step(w, v, λ)
+            w′, ΔV = JustRelax2D.damped_update_V(w, -λ * v, α, β, dτ)
+            return [w′, v + ΔV]
+        end
+        ρ(λ) = maximum(abs, eigvals(hcat(step(1.0, 0.0, λ), step(0.0, 1.0, λ))))
+        @test dτ ≈ 2CFL / √λmax
+        @test all(ρ(λ) < 1 for λ in range(1.0e-3, λmax; length = 50))
+        @test ρ(3.96 / dτ^2) < 1
+        @test ρ(4.04 / dτ^2) > 1
+    end
+
     # ------------------------------------------------------------------ #
     # Geometric divergence + deviatoric strain rate (2D), driven through
     # the public wrapper with an analytic pure-strain velocity field:
@@ -121,6 +142,43 @@ end
         residual = -JustRelax2D._av_ya(ρgy_host, i, j) - c_fs * Vy_old
         expected = Vy_old + residual * JustRelax2D.free_surface_pseudotime(ηdτ, 2.0, c_fs)
         @test Array(stokes.V.Vy)[i + 1, j + 1] ≈ expected
+    end
+
+    @testset "Gershgorin bound on a stretched grid" begin
+        xv = [0.0, 0.05, 0.2, 0.6, 1.0]
+        yv = [0.0, 0.1, 0.3, 0.7, 1.0]
+        ni = (length(xv) - 1, length(yv) - 1)
+        grid = Geometry(PTArray(backend), xv, yv)
+        phases = PhaseRatios(backend_JP, 1, ni)
+        @parallel (@idx ni) _init_single_phase!(phases.center)
+        @parallel (@idx ni .+ 1) _init_single_phase!(phases.vertex)
+        η = @ones(ni...)
+        ηv = @ones(ni .+ 1...)
+        γ = @ones(ni...)
+        Dx, λx = @zeros(ni[1] - 1, ni[2]), @zeros(ni[1] - 1, ni[2])
+        Dy, λy = @zeros(ni[1], ni[2] - 1), @zeros(ni[1], ni[2] - 1)
+        rheology = (
+            SetMaterialParams(;
+                Phase = 1,
+                CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)),
+                Elasticity = ConstantElasticity(; G = Inf, Kb = Inf),
+            ),
+        )
+        JR2K.Gershgorin_Stokes2D_SchurComplement!(
+            Dx, Dy, λx, λy, η, ηv, γ, phases, rheology, grid.di, 1.0,
+        )
+
+        i, j = 2, 2
+        dc, dv = Array.(grid.di.center), Array.(grid.di.vertex)
+        dvel = map(v -> Array.(v), grid.di.velocity)
+        expected_Dx = (inv(dvel[1][2][j]) + inv(dvel[1][2][j + 1])) / dv[2][j] +
+            (1 + 4 / 3) * (inv(dv[1][i]) + inv(dv[1][i + 1])) / dc[1][i]
+        expected_Dy = (inv(dvel[2][1][i]) + inv(dvel[2][1][i + 1])) / dv[1][i] +
+            (1 + 4 / 3) * (inv(dv[2][j]) + inv(dv[2][j + 1])) / dc[2][j]
+        @test Array(Dx)[i, j] ≈ expected_Dx
+        @test Array(Dy)[i, j] ≈ expected_Dy
+        @test Array(λx)[i, j] ≈ 2 + 16 / (3 * dc[1][i] * dv[2][j] * expected_Dx)
+        @test Array(λy)[i, j] ≈ 2 + 16 / (3 * dv[1][i] * dc[2][j] * expected_Dy)
     end
 
     # ------------------------------------------------------------------ #

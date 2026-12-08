@@ -535,9 +535,6 @@ end
     minimum_mpi(_compute_dt(@velocity(S), di, Inf, maximum_mpi))
 
 @inline function _compute_dt(V::NTuple, di, dt_diff, max_fun::F) where {F <: Function}
-    # n = inv(length(V) + 0.1)
-    # dt_adv = mapreduce(x -> x[1] * inv(max_fun(abs.(x[2]))), min, zip(di, V)) * n
-
     dt_adv = mapreduce(x -> x[1] * inv(max_fun(abs.(x[2]))), min, zip(di, V)) * 0.9
 
     return min(dt_diff, dt_adv)
@@ -667,17 +664,11 @@ take(fldr::String) = !isdir(fldr) && mkpath(fldr)
 """
     continuation_log(x_new, x_old, ν)
 
-Do a continuation step `exp((1-ν)*log(x_old) + ν*log(x_new))` with damping parameter `ν`
+Do a continuation step `exp((1-ν)*log(x_old) + ν*log(x_new))` with damping parameter `ν`;
+`ν = 1` returns `x_new` exactly.
 """
-@inline function continuation_log(x_new::T, x_old::T, ν) where {T}
-    # a = iszero(x_old) ? zero(T) : log(x_old)
-    # b = iszero(x_new) ? zero(T) : log(x_new)
-    # x_cont = @fastmath exp((1 - ν) * a + ν * b)
-    # return isnan(x_cont) ? 0.0 : x_cont
-
-    x_cont = @fastmath exp((1 - ν) * log(x_old) + ν * log(x_new))
-    return isnan(x_cont) ? x_old : x_cont
-end
+@inline continuation_log(x_new, x_old, ν) =
+    isone(ν) ? x_new : @fastmath exp((1 - ν) * log(x_old) + ν * log(x_new))
 
 """
     continuation_linear(x_new, x_old, ν)
@@ -837,6 +828,10 @@ Compute the maximum value of array `A` across all MPI processes.
 function maximum_mpi(A)
     max_l = _maximum(A)
     return MPI.Allreduce(max_l, MPI.MAX, MPI.COMM_WORLD)
+end
+
+function maximum_mpi(f::F, A, Bs...) where {F <: Function}
+    return MPI.Allreduce(mapreduce(f, max, A, Bs...), MPI.MAX, MPI.COMM_WORLD)
 end
 
 @inline global_grid_size(::Val{2}) = nx_g(), ny_g()

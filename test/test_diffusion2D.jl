@@ -23,6 +23,23 @@ end
 
 using GeoParams
 
+using JustPIC
+const backend_JP = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    AMDGPU.ROCBackend
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    CUDA.CUDABackend
+else
+    JustPIC.CPU
+end
+
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
 # HELPER FUNCTIONS ---------------------------------------------------------------
 @parallel_indices (i, j) function init_T!(T, z)
     T[i, j + 1] = z[j] * (1900.0 - 1600.0) / minimum(z) + 1600.0
@@ -167,10 +184,8 @@ end
 
 @testset "heatdiffusion_PT! runs on a non-uniform grid" begin
     # src/thermal_diffusion/DiffusionPT_solver.jl: update_T!/check_res! must divide the
-    # flux divergence by the thermal cell width, `grid._di.vertex` (one entry per cell).
-    # `grid._di.center` is one entry shorter (the gaps between interior cell centers)
-    # and throws a BoundsError as soon as the grid spacing is a genuine vector instead
-    # of a repeated scalar.
+    # flux divergence by the thermal cell width, `grid._di.vertex` (one entry per cell),
+    # not by the center-to-center distances in `grid._di.center`.
     xv = [0.0, 0.2, 0.5, 0.6, 1.0, 1.3, 1.45, 1.8] .* 1.0e3
     yv = [0.0, 0.1, 0.35, 0.45, 0.7, 0.8, 1.0] .* 1.0e3
     nx, ny = length(xv) - 1, length(yv) - 1
@@ -206,6 +221,53 @@ end
     finally
         finalize_global_grid(; finalize_MPI = false)
     end
+end
+
+@testset "Prescribed flux enters the residual in 2D" begin
+    ni = (4, 3)
+    grid = Geometry(ni, (1.0, 1.0))
+    thermal = ThermalArrays(backend, ni)
+    thermal.qTx2 .= NaN
+    thermal.qTy2 .= NaN
+    K, θ, ρCp = @ones(ni...), @zeros(ni...), @ones(ni...)
+    flux = (left = 1.25, right = -0.5, bot = 2.0, top = -3.0)
+    @parallel (@idx (ni .+ 1)) JR2K.compute_flux!(
+        thermal.qTx, thermal.qTy, thermal.qTx2, thermal.qTy2,
+        thermal.T, K, θ, grid._di, flux, (left = false, right = false, top = false, bot = false),
+    )
+    qx, qy = Array(thermal.qTx2), Array(thermal.qTy2)
+    @test all(==(flux.left), qx[1, :]) && all(==(flux.right), qx[end, :])
+    @test all(==(flux.bot), qy[:, 1]) && all(==(flux.top), qy[:, end])
+    dirichlet = (; mask = nothing)
+    @parallel (@idx ni) JR2K.check_res!(
+        thermal.ResT, thermal.T, thermal.Told, thermal.qTx2, thermal.qTy2,
+        thermal.H, thermal.shear_heating, ρCp, dirichlet, 1.0, grid._di.vertex,
+    )
+    @test Array(thermal.ResT)[1, 1] ≈ flux.left * ni[1] + flux.bot * ni[2]
+end
+
+@testset "Periodic seam flux on a stretched grid in 2D" begin
+    ni = (5, 3)
+    xv = [0.0, 0.1, 0.3, 0.6, 1.0, 1.5]  # h1 = 0.1 ≠ hn = 0.5
+    grid = Geometry(typeof(@zeros(1)), xv, collect(range(0.0, 1.0; length = ni[2] + 1)); distributed = false)
+    thermal = ThermalArrays(backend, ni)
+    T = zeros((ni .+ 2)...)
+    T[2:(end - 1), 2:(end - 1)] .= [Float64(i^2 + 3j) for i in 1:ni[1], j in 1:ni[2]]
+    thermal.T .= PTArray(backend)(T)
+    periodic = (left = true, right = true, top = false, bot = false)
+    @parallel (@idx maximum(size(thermal.T))) JR2K.periodic_boundary!(thermal.T, periodic)
+    Kh = [1.0 + i for i in 1:ni[1], j in 1:ni[2]]
+    @parallel (@idx (ni .+ 1)) JR2K.compute_flux!(
+        thermal.qTx, thermal.qTy, thermal.qTx2, thermal.qTy2, thermal.T,
+        PTArray(backend)(Kh), @zeros(ni...), grid._di,
+        (left = false, right = false, top = false, bot = false), periodic,
+    )
+    qx = Array(thermal.qTx2)
+    T = Array(thermal.T)
+    # Both copies of the seam face carry the flux between the two boundary cells.
+    q_seam = -(Kh[1, :] + Kh[end, :]) / 2 .* (T[2, 2:(end - 1)] - T[end - 1, 2:(end - 1)]) / 0.3
+    @test qx[1, :] ≈ q_seam
+    @test qx[end, :] ≈ q_seam
 end
 
 @testset "Precomputed diffusion uses nonuniform cell widths" begin
@@ -245,6 +307,85 @@ end
         end
     finally
         finalize_global_grid(; finalize_MPI = false)
+    end
+end
+
+const flux_faces = (:left, :right, :bot, :top)
+
+# Boundary conditions with the given fluxes, and zero gradient on the other faces.
+function flux_bcs(flux)
+    no_flux = NamedTuple{flux_faces}(map(f -> !haskey(flux, f), flux_faces))
+    return TemperatureBoundaryConditions(; no_flux, constant_flux = flux)
+end
+
+# One time step of a nondimensional box with ρ = Cp = k = 1, whose energy gain is the integral
+# of ΔT. `prior_bc` selects boundary conditions of a preceding solve on the same thermal arrays.
+function solve_flux_box(path, flux; prior_bc = nothing, ni = (8, 10), li = (1.0, 1.5), dt = 1.0e-2, ϵ = 1.0e-9)
+    igg = IGG(init_global_grid(ni..., 1; init_MPI = !JustRelax.MPI.Initialized(), quiet = true)...)
+    di = li ./ ni
+    grid = Geometry(ni, li)
+    thermal = ThermalArrays(backend, ni)
+    thermal.T .= 1.0
+    CFL = 0.95 / √2.1
+
+    K, ρCp = @ones(ni...), @ones(ni...)
+    args = (; P = @zeros(ni...), T = thermal.T)
+    rheology = SetMaterialParams(;
+        Phase = 1,
+        Density = ConstantDensity(; ρ = 1.0),
+        HeatCapacity = ConstantHeatCapacity(; Cp = 1.0),
+        Conductivity = ConstantConductivity(; k = 1.0),
+    )
+    phase = nothing
+    properties, pt = if path === :precomputed
+        (K, ρCp), PTThermalCoeffs(backend, K, ρCp, dt, di, li; ϵ, CFL)
+    elseif path === :single_material
+        (rheology, args), PTThermalCoeffs(backend, rheology, args, dt, ni, di, li; ϵ, CFL)
+    else
+        phase_ratios = phase = PhaseRatios(backend_JP, 1, ni)
+        for r in (phase_ratios.center, phase_ratios.Vx, phase_ratios.Vy)
+            fill!(r.data, 1.0)
+        end
+        ((rheology,), args), PTThermalCoeffs(backend, (rheology,), phase, args, dt, ni, di, li; ϵ, CFL)
+    end
+    solver_kwargs = (; igg, iterMax = 5.0e3, nout = 10, verbose = false)
+    solver_kwargs = path === :precomputed ? solver_kwargs : (; solver_kwargs..., phase)
+    step!(bc) = heatdiffusion_PT!(thermal, pt, bc, properties..., dt, grid; kwargs = solver_kwargs)
+
+    isnothing(prior_bc) || step!(prior_bc)
+    T0 = Array(thermal.T)[2:(end - 1), 2:(end - 1)]
+    out = step!(flux_bcs(flux))
+    gain = sum(Array(thermal.T)[2:(end - 1), 2:(end - 1)] .- T0) * prod(di)
+    finalize_global_grid(; finalize_MPI = false)
+
+    # outward normal fluxes leave through the faces on the positive side of each axis
+    inflow_area = (left = li[2], right = -li[2], bot = li[1], top = -li[1])
+    inflow = dt * sum(flux[f] * inflow_area[f] for f in keys(flux))
+    return (; converged = out.norm_ResT[end] ≤ ϵ, gain, inflow)
+end
+
+@testset "heatdiffusion_PT! converges with a prescribed boundary flux" begin
+    @suppress for path in (:precomputed, :single_material, :phase_ratios)
+        fluxes = (
+            map(f -> NamedTuple{(f,)}((0.1,)), flux_faces)...,
+            (left = 0.3, right = -0.2, bot = 0.15, top = 0.25),
+        )
+        @testset "$path, $flux" for flux in fluxes
+            (; converged, gain, inflow) = solve_flux_box(path, flux)
+            @test converged
+            @test gain ≈ inflow rtol = 1.0e-6
+        end
+
+        # the prior solve leaves a nonzero undamped flux on the face
+        prior_bc = TemperatureBoundaryConditions(;
+            no_flux = merge(NamedTuple{flux_faces}(map(_ -> true, flux_faces)), (; left = false)),
+            constant_value = (; left = 2.0),
+        )
+        @testset "$path, arrays reused with left = $left" for left in (0.0, 0.1)
+            (; converged, gain, inflow) = solve_flux_box(path, (; left); prior_bc)
+            @test converged
+            @test gain ≈ inflow rtol = 1.0e-6 atol = 1.0e-9
+        end
     end
 end
 

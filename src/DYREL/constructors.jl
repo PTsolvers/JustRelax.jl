@@ -137,7 +137,7 @@ end
 
 
 """
-    DYREL(stokes, rheology, phase_ratios, di, dt; ϵ=1e-6, ϵ_vel=1e-6, CFL=0.99, c_fact=0.5, γfact=20.0)
+    DYREL(stokes, rheology, phase_ratios, di, dt; ϵ=1e-6, ϵ_vel=1e-6, CFL=0.99, c_fact=0.5, γfact=20.0, global_penalty=true)
     DYREL(stokes, rheology, phase_ratios, ϕ::RockRatio, di, dt; kwargs...)
 
 Constructs and initializes a `DYREL` object based on existing Stokes fields.
@@ -195,6 +195,7 @@ end
 
 """
     DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, di, dt; CFL=dyrel.CFL, γfact=dyrel.γfact)
+    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, di, dt, ρgy = nothing; CFL=dyrel.CFL, γfact=dyrel.γfact)
 
 Updates the fields of the `DYREL` struct in-place for the current time step.
 
@@ -207,8 +208,10 @@ This function recomputes:
 - `dyrel`: `JustRelax.DYREL` struct to modify.
 - `stokes`: `JustRelax.StokesArrays` containing current simulation state.
 - `rheology`, `phase_ratios`: Material properties.
+- `ϕ`: `JustRelax.RockRatio` volume fractions (variational method only).
 - `di`: Grid spacing.
 - `dt`: Current time step.
+- `ρgy`: y body force for the free-surface diagonal; `nothing` omits it (variational method only).
 - `CFL`: Courant number (default: the value stored in `dyrel`).
 - `γfact`: Penalty factor (default: the value stored in `dyrel`).
 
@@ -250,26 +253,22 @@ end
 """
     compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, γfact, dt)
 
-Computes the bulk viscosity `ηb` and the effective penalty parameter `γ_eff`.
+Compute the bulk viscosity `dyrel.ηb` and the effective penalty `dyrel.γ_eff` at cell
+centers, with `Kb` the phase-averaged bulk modulus:
 
-1. **Bulk Viscosity (`ηb`)**: Computed based on the bulk modulus of the material phases.
-   - If `Kb` is infinite (incompressible), `ηb` defaults to `γfact * η_mean`.
-   - Otherwise `ηb = Kb * dt`.
-
-2. **Penalty Parameter (`γ_eff`)**: A combination of numerical (`γ_num`) and physical (`γ_phy`) penalty terms.
-   - `γ_num = γfact * η_mean`, with `η_mean` the mean of the finite viscosities
-   - `γ_phy = Kb * dt` (or `γ_num` where `Kb` is infinite)
-   - `γ_eff = (γ_phy * γ_num) / (γ_phy + γ_num)`
+- `ηb = Kb * dt` (infinite for incompressible phases);
+- `γ_num = γfact * η`, with `η` the local viscosity, or the mean of the finite
+  viscosities when `dyrel.global_penalty` is set or the local viscosity is infinite;
+- `γ_phy = Kb * dt` (`γ_num` where `Kb` is infinite);
+- `γ_eff = γ_phy * γ_num / (γ_phy + γ_num)`.
 
 # Arguments
 - `dyrel`: `JustRelax.DYREL` struct to update.
 - `stokes`: `JustRelax.StokesArrays`.
 - `rheology`: Material properties.
 - `phase_ratios`: Phase fraction information.
-- `γfact`: Numerical factor for penalty parameter (default: 20.0).
+- `γfact`: Numerical factor for penalty parameter.
 - `dt`: Time step.
-
-This function parallelizes the computation across grid cells.
 """
 function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, γfact, dt)
     ni = size(stokes.P)

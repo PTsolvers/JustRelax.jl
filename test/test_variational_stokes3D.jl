@@ -466,7 +466,6 @@ else
             @plastic_strain(stokes),
             stokes.EII_pl,
             stokes.ε_vol_pl,
-            stokes.EVol_pl,
             @tensor_center(stokes.τ),
             (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
             @tensor_center(stokes.τ_o),
@@ -484,7 +483,6 @@ else
             θ_dτ,
             rheology,
             pr.center,
-            pr.vertex,
             pr.xy,
             pr.yz,
             pr.xz,
@@ -499,7 +497,6 @@ else
             @plastic_strain(stokes),
             stokes.EII_pl,
             stokes.ε_vol_pl,
-            stokes.EVol_pl,
             @tensor_center(stokes.τ),
             (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
             @tensor_center(stokes.τ_o),
@@ -517,7 +514,6 @@ else
             θ_dτ,
             rheology,
             pr.center,
-            pr.vertex,
             pr.xy,
             pr.yz,
             pr.xz,
@@ -780,7 +776,7 @@ else
     end
 
     stress_args2(stokes, Pin, λ, λv) = (
-        @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+        @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
         @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
         Pin, stokes.P, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
     )
@@ -1103,7 +1099,7 @@ else
         end
 
         @testset "free-surface stabilization and face mass" begin
-            # No stress or pressure: the Vz row is R = -⟨fz⟩ plus the implicit buoyancy term
+            # No stress or pressure: the Vz row is R = -ϕ.Vz ⟨fz⟩ plus the implicit buoyancy term
             # Vz ∂(ϕ fz)/∂z dt, and the update divides by max(ϕ.Vz, 0.1) ⟨ητ⟩ - ηdτ ∂(ϕ fz)/∂z dt.
             ηdτ, ητ0, ϕVz = 0.3, 2.0, 0.05
             fz_h = [1 + 0.1i + 0.3k^2 for i in 1:nx, j in 1:ny, k in 1:nz]
@@ -1124,7 +1120,7 @@ else
                 for I in CartesianIndices(Rz)
                     i, j, k = Tuple(I)
                     ∂ρg∂z = (fz_h[i, j, k + 1] - fz_h[i, j, k]) / dz
-                    expected_R[I] = -(fz_h[i, j, k] + fz_h[i, j, k + 1]) / 2 +
+                    expected_R[I] = -ϕVz * (fz_h[i, j, k] + fz_h[i, j, k + 1]) / 2 +
                         Vz0[i + 1, j + 1, k + 1] * ∂ρg∂z * dt
                     expected_V[i + 1, j + 1, k + 1] +=
                         ηdτ * expected_R[I] / (0.1 * ητ0 - ηdτ * ∂ρg∂z * dt)
@@ -1224,7 +1220,7 @@ else
         )
 
         # Air in the top two cell layers: dry pressure cells and faces are eliminated, the
-        # rest converges.
+        # rest converges. The first dry Vz layer carries the extension into the air.
         function cut_mask_solution_is_consistent()
             ϕ = full_rock()
             for f in (:center, :Vx, :Vy, :xy)
@@ -1240,7 +1236,8 @@ else
             stokes, out = run(solve_VariationalStokes!, ϕ; kwargs = opts)
             P, Vz = Array(stokes.P), Array(stokes.V.Vz)
             return all(isfinite, Vz) && all(iszero, P[:, :, (n[3] - 1):end]) &&
-                all(iszero, Vz[2:(end - 1), 2:(end - 1), n[3]:end]) &&
+                all(iszero, Vz[2:(end - 1), 2:(end - 1), (n[3] + 1):end]) &&
+                any(!iszero, Vz[2:(end - 1), 2:(end - 1), n[3]]) &&
                 last(out.err_evo1) < first(out.err_evo1)
         end
         @test cut_mask_solution_is_consistent()

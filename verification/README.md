@@ -11,7 +11,7 @@ transitive dependencies.
 Install [elan](https://lean-lang.org/install/manual/), then from this directory:
 
 ```sh
-lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum
+lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases
 lake build
 lake check
 lake exe exportOperators > ../test/fixtures/lean_operators.tsv
@@ -189,6 +189,61 @@ reproduces a quadratic at the face (`candUp_quadratic`) and the ideal weights re
 exactly with any weights per face (`quadratic_derivative_exact`); higher degrees are exact only
 when the weights are ideal. The downwind reconstruction mirrors the upwind one
 (`down_mirrors_up`). `test_weno5_kernels` checks the quartic, the mirror and the weights.
+
+## Principal stresses
+
+`PrincipalStress.lean` models the 2D `principal_stresses_eigen!` (`src/stokes/PrincipalStresses.jl`),
+with Julia's `atan(y, x)` read as `Complex.arg`. `σ1 = a + b` and `σ2 = a - b` are the roots of
+the characteristic polynomial (`charpoly`), ordered (`order`), with the tensor's trace and
+determinant (`trace`, `det`). The angle satisfies `b cos 2θ = (τ11 - τ22)/2` and
+`b sin 2θ = τ12`, including the isotropic case `b = 0` (`twoθ_spec`), so `e1` and `e2` are the
+eigenvectors of `σ1` and `σ2` (`eigvecs`). `test_stokes_kernels2D` compares the production
+kernel with `LinearAlgebra.eigen`.
+
+## Stress rotation
+
+`Rotation.lean` models the GeoParams 0.10 rotations that `rotate_stress_particles!`
+(`src/stress_rotation/stress_rotation_particles.jl`) calls. In 2D, `tensor_rotation` is the
+conjugation `R τ Rᵀ` by a counterclockwise rotation (`rot2_eq_conj`), which keeps the trace,
+determinant and `τxx² + τyy² + 2τxy²` (`rot2_invariants`). With `θ = ω dt` and the vorticity
+`ω = (∂x Vy - ∂y Vx)/2` of `compute_vorticity!`, its rate at `dt = 0` is the Jaumann rate `Wτ - τW`
+(`rot2_jaumann`), which fixes the sign convention. In 3D the Euler–Rodrigues matrix of a unit axis
+is orthogonal (`rodrigues_orthogonal`), so the trace, `tr τ²` and determinant are preserved
+(`conj_invariants`). About the `z` axis it reduces to the 2D rotation (`rot3_z_reduces`). Passing
+`2ω` makes its angle and axis those of the 2D rotation by `ω dt` (`rot3_angle_matches_2D`).
+`test_stress_rotation2D` and `test_stress_rotation3D` check the production kernels.
+
+## Stokes saddle point
+
+`Stokes.lean` lifts `summation_by_parts` to 2D tensor-product grids. Cells are weighted by area,
+`Vx` faces by `cdist x · width y` and `Vy` faces by `width x · cdist y`. When the normal
+velocity vanishes on all walls (free slip or no slip), the cell divergence `div2` against `P`
+equals minus the face velocities against the pressure gradient `dxa` (`grad_div_adjoint`). With
+`x` periodic it does the same with `pdist` and `dxaw` across the seam
+(`grad_div_adjoint_periodic`). The discrete divergence is therefore the negative adjoint of the
+pressure gradient, and the Stokes saddle-point operator is symmetric on any nonuniform grid.
+
+## Viscosity relaxation
+
+`Continuation.lean` models `continuation_log` (`src/Utils.jl`), the weighted geometric mean
+`exp((1 - ν) log x_old + ν log x_new)`. It is positive (`cont_pos`). It returns `x_old` at
+`ν = 0` and `x_new` at `ν = 1`, the value of the `isone(ν)` shortcut (`cont_zero`, `cont_one`).
+It moves monotonically from `x_old` toward `x_new` as `ν` grows (`cont_mono`, `cont_anti`), so
+for `ν ∈ [0, 1]` it never leaves the interval between them (`cont_between`). Julia's `clamp`
+then keeps the viscosity in the cutoff (`clampJ_mem`), as `src/rheology/Viscosity.jl` relies on.
+
+## DYREL step stability
+
+`Dyrel.lean` models `damped_update_V` on one eigenmode `λ` of `D⁻¹A` (written `μ`, since `λ` is
+a Lean keyword), with `α` and `β` from `_update_α_β!`. Every eigenvalue of the step is a root of
+`z² - (1 + α - β dτ λ) z + α` (`eig_charpoly`). A Jury criterion (`jury`) then gives modulus
+below 1 whenever `c, dτ, λ > 0` and `λ dτ² < 4` (`stable`). For `λ dτ² > 4` there is a real
+eigenvalue below `-1` (`unstable`). The step `dτ = 2 CFL/√λmax` of `_update_dτV_α_β!` meets the
+condition for every `0 < λ ≤ λmax` when `CFL < 1` (`cfl_condition`), and `λmax` bounds `λ` by
+`eigenvalue_norm_le_row_sum`. The argument is modal: it assumes one `dτ` and one `c` for the whole
+operator, while the solver uses per-node values. `test_dyrel_kernels` builds the step from the
+production `update_dτV_α_β!` and `damped_update_V` and checks the spectral radius on both sides
+of `λ dτ² = 4`.
 
 ## Trust boundary
 

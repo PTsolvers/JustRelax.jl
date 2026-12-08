@@ -9,6 +9,7 @@ using Test
 using GeoParams
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
+using LinearAlgebra
 
 const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     @init_parallel_stencil(AMDGPU, Float64, 2)
@@ -64,6 +65,26 @@ end
         dVdτ_new, ΔV = JustRelax2D.damped_update_V(dVdτ, R, a, b, dτ)
         @test dVdτ_new ≈ a * dVdτ + R
         @test ΔV ≈ (a * dVdτ + R) * b * dτ
+    end
+
+    # On an eigenmode λ of D⁻¹A the damped update is stable iff λ dτ² < 4, and
+    # dτ = 2 CFL / √λmax meets that for every λ ≤ λmax when CFL < 1.
+    @testset "damped update stability" begin
+        λmax, CFL, c = 4.0, 0.99, 0.3
+        dτV, βV, αV = ntuple(_ -> (@zeros(1, 1), @zeros(1, 1)), 3)
+        cV = (@fill(c, 1, 1), @fill(c, 1, 1))
+        λmaxV = (@fill(λmax, 1, 1), @fill(λmax, 1, 1))
+        JR2K.update_dτV_α_β!(dτV, βV, αV, cV, λmaxV, CFL)
+        dτ, β, α = only(Array(dτV[1])), only(Array(βV[1])), only(Array(αV[1]))
+        function step(w, v, λ)
+            w′, ΔV = JustRelax2D.damped_update_V(w, -λ * v, α, β, dτ)
+            return [w′, v + ΔV]
+        end
+        ρ(λ) = maximum(abs, eigvals(hcat(step(1.0, 0.0, λ), step(0.0, 1.0, λ))))
+        @test dτ ≈ 2CFL / √λmax
+        @test all(ρ(λ) < 1 for λ in range(1.0e-3, λmax; length = 50))
+        @test ρ(3.96 / dτ^2) < 1
+        @test ρ(4.04 / dτ^2) > 1
     end
 
     # ------------------------------------------------------------------ #

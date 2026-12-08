@@ -82,7 +82,7 @@ function init_rheologies(CharDim; η_vp = 1.0e20 * Pa * s, pT_factor = 0.5, tens
             softening_ϕ = soft_ϕ,
         )
     # pl = DruckerPrager_regularised(;
-    #     C = cohesion, ϕ = friction, Ψ = 10.0NoUnits, η_vp = η_vp, softening_ϕ = soft_ϕ,
+    #     C = cohesion, ϕ = friction, Ψ = 0.0NoUnits, η_vp = η_vp, softening_ϕ = soft_ϕ,
     # )
 
     g = ConstantGravity(; g = 9.81m / s^2)

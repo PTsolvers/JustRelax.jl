@@ -246,6 +246,38 @@ Base.@propagate_inbounds @inline function isvalid_c(ϕ::JustRelax.RockRatio, i, 
 end
 
 """
+    prune_orphan_faces!(ϕ::JustRelax.RockRatio)
+
+Set to zero the rock fraction of every velocity face that borders no retained pressure
+cell (see [`isvalid_c`](@ref)). Such a face, e.g. between two cut slivers whose lids are
+dry, has no continuity row on either side and would act as a mass source or sink.
+
+Faces of a retained cell are never dropped, so a single pass is exact and the in-place
+update is race-free. The variational solvers call it before iterating.
+"""
+function prune_orphan_faces!(ϕ::JustRelax.RockRatio)
+    faces = velocity_faces(ϕ)
+    for d in eachindex(faces)
+        @parallel (@idx size(faces[d])) _prune_orphan_faces!(faces[d], ϕ, d)
+    end
+    return nothing
+end
+
+velocity_faces(ϕ::JustRelax.RockRatio{T, 2}) where {T} = (ϕ.Vx, ϕ.Vy)
+velocity_faces(ϕ::JustRelax.RockRatio{T, 3}) where {T} = (ϕ.Vx, ϕ.Vy, ϕ.Vz)
+
+# Face `I` along `d` separates cells `I - e_d` and `I`.
+@parallel_indices (I...) function _prune_orphan_faces!(ϕf, ϕ, d)
+    if isvalid(ϕf, I...)
+        e = ntuple(k -> Int(k == d), Val(length(I)))
+        lower = I[d] > 1 && isvalid_c(ϕ, (I .- e)...)
+        upper = I[d] ≤ size(ϕ.center, d) && isvalid_c(ϕ, I...)
+        lower || upper || (ϕf[I...] = zero(eltype(ϕf)))
+    end
+    return nothing
+end
+
+"""
     isvalid_v(ϕ::JustRelax.RockRatio, inds...)
 
 Check if  `ϕ.vertex[inds...]` is a not a nullspace 2D.

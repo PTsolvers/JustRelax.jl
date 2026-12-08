@@ -185,9 +185,7 @@ function run_case(
     # lithostatic pressure of the rock column only, then undo the cut-cell weighting
     ρg = @zeros(ni...), @zeros(ni...)
     compute_ρg!(ρg[2], phase_ratios, rheology, args; air_phase = air_phase)
-    ρg_rock = ρg[2] .* ϕ.center
-    compute_lithostatic_pressure!(stokes.P, ρg_rock, di[2], igg)
-    @. stokes.P = ifelse(ϕ.center > 0, stokes.P / ϕ.center, 0)
+    compute_lithostatic_pressure!(stokes.P, ρg[2], ϕ, di[2], igg)
 
     stokes.EII_pl .= PTArray(backend)(plastic_strain_seed(xci, ni, lx, air_top; seed = seed))
 

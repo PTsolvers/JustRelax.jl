@@ -368,6 +368,10 @@ function regularize_strain!(::CUDABackendTrait, A, ℓ, grid, igg; kwargs...)
     return _regularize_strain!(A, ℓ, grid, igg; kwargs...)
 end
 
+function JR2D.patch_unsupported_air_ratios!(phase_ratios::JustPIC.PhaseRatios{CUDA.CUDABackend}, air_phase)
+    return patch_unsupported_air_ratios!(phase_ratios, air_phase)
+end
+
 ## Buoyancy forces
 function JR2D.compute_ρg!(ρg::Union{CuArray, NTuple{N, CuArray}}, rheology, args) where {N}
     return compute_ρg!(ρg, rheology, args)
@@ -521,6 +525,7 @@ function JR2D.subgrid_characteristic_time!(
     @parallel (@idx ni) subgrid_characteristic_time!(
         dt₀, phases.center, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
     )
+    fill_ghost_cells!(dt₀)
     return nothing
 end
 
@@ -540,6 +545,7 @@ function JR2D.subgrid_characteristic_time!(
     @parallel (@idx ni) subgrid_characteristic_time!(
         dt₀, phases, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
     )
+    fill_ghost_cells!(dt₀)
     return nothing
 end
 

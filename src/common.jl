@@ -33,6 +33,7 @@ export @allocate,
     @qT2,
     @residuals,
     compute_dt,
+    fill_ghost_cells!,
     compute_lithostatic_pressure!,
     multi_copy!,
     take
@@ -59,7 +60,7 @@ include("phases/phases.jl")
 export fn_ratio
 
 include("phases/PhaseRatios.jl")
-export update_phase_ratios_2D!, update_phase_ratios_3D!
+export update_phase_ratios_2D!, update_phase_ratios_3D!, patch_unsupported_air_ratios!
 
 include("rheology/BuoyancyForces.jl")
 export compute_ρg!
@@ -76,6 +77,9 @@ export compute_dissolved_volatiles!
 
 include("particles/subgrid_diffusion.jl")
 export subgrid_characteristic_time!
+
+include("particles/plastic_strain.jl")
+export plastic_strain2particles!
 
 include("Interpolations.jl")
 export vertex2center!,

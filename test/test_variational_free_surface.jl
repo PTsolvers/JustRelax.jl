@@ -144,6 +144,8 @@ function rigid(igg, n, U, ω)
     setmask!(ϕ.Vx, frac, xv, yc)
     setmask!(ϕ.Vy, frac, xc, yv)
 
+    # the solver drops orphan faces; compare only the faces that stay unknowns
+    JustRelax2D.prune_orphan_faces!(ϕ)
     ϕVx, ϕVy = Array(ϕ.Vx), Array(ϕ.Vy)
     Vx, Vy = m.stokes.V.Vx, m.stokes.V.Vy
     vx0, vy0 = zeros(size(Vx)), zeros(size(Vy))

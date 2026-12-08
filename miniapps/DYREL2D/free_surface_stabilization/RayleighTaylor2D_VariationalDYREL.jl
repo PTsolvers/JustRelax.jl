@@ -170,9 +170,7 @@ function main(igg, nx, ny)
     ρg = @zeros(ni...), @zeros(ni...)
     args = (; T = thermal.T, P = stokes.P, dt = Inf)
     compute_ρg!(ρg[2], phase_ratios, rheology, args; air_phase)
-    ρg_rock = ρg[2] .* ϕ.center
-    compute_lithostatic_pressure!(stokes.P, ρg_rock, di[2], igg)
-    @. stokes.P = ifelse(ϕ.center > 0, stokes.P / ϕ.center, 0)
+    compute_lithostatic_pressure!(stokes.P, ρg[2], ϕ, di[2], igg)
     viscosity_cutoff = (-Inf, Inf)
     compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff; air_phase = air_phase)
 

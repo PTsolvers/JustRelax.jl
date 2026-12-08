@@ -82,6 +82,7 @@ function _solve_VS!(
     require_uniform_spacing(grid, "`solve_VariationalStokes!`")
     _di = grid._di.center
     ni = size(stokes.P)
+    prune_orphan_faces!(ϕ)
     momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
     (; η, η_vep) = stokes.viscosity
 

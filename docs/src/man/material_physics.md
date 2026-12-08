@@ -84,21 +84,54 @@ after the physical timestep. An unsuccessful local solve propagates nonfinite
 stresses to the solver's residual checks; it is not accepted as an elastic state.
 See [Constitutive equations](@ref) for the material laws.
 
-### Regularizing strain softening
+## Regularizing strain softening
 
-Local strain softening has no length scale: shear bands narrow to one or two cells and
-the result depends on the resolution. [`regularize_strain!`](@ref) gives softening a
-length `ℓ` by replacing the accumulated plastic strain with its implicit-gradient average
-`Ē - ℓ²∇²Ē = E` before the Stokes solve:
+Local strain softening makes the solution depend on the mesh. [`regularize_strain!`](@ref JustRelax.JustRelax2D.regularize_strain!)
+replaces the accumulated plastic strain read by the softening law with its
+implicit-gradient average over a length `ℓ`; see
+[Nonlocal regularization](@ref "Nonlocal regularization") for the equations.
+
+```julia
+regularize_strain!(stokes.EII_pl, ℓ, grid, igg; ϕ = nothing, rtol = 1e-6, maxiter = 100_000)
+```
+
+`stokes.EII_pl` is overwritten. `ℓ` is in the units of `grid`, so nondimensionalize it
+together with the coordinates; `ℓ = 0` leaves the field unchanged. Pass the model's
+[`RockRatio`](@ref JustRelax.JustRelax2D.RockRatio) as `ϕ` to keep strain from leaking into the sticky air.
+
+### With particles
+
+Call it once per time step, right after the plastic strain is interpolated from the
+particles, and send only the strain increment of the step back to the particles:
 
 ```julia
 particle2centroid!(stokes.EII_pl, pEII, particles)
-regularize_strain!(stokes.EII_pl, ℓ, grid, igg; ϕ)   # ϕ: optional RockRatio
+regularize_strain!(stokes.EII_pl, ℓ, grid, igg; ϕ)
+
+EII_old .= stokes.EII_pl
+solve_DYREL!(stokes, ...)                   # accumulates the local plastic strain increment
+EII_old .= stokes.EII_pl .- EII_old
+centroid2particle!(pΔEII, EII_old, particles)
+pEII.data .+= pΔEII.data
 ```
 
-The particles keep the local strain history; only the grid field that softening reads
-is averaged. Choose `ℓ` as a physical length that spans several cells, and keep it fixed
-when changing resolution.
+The particles keep the local strain history; only the grid field that softening reads is
+averaged. Averaging a field that is not reloaded between calls averages it again at every
+call, and the effective length grows with time.
+
+### Choosing `ℓ`
+
+- A regularized band is about `4ℓ` wide.
+- `ℓ` must span at least one cell in the coarsest direction crossed by the bands, so
+  that a band covers 4 or more cells.
+- Keep `ℓ` fixed in physical units when changing resolution: band width should then
+  converge as the mesh is refined. A band that narrows with the cell size indicates that
+  `ℓ` is not resolved.
+- The cost per call grows with `ℓ / Δx` (about 50 iterations for `ℓ` of a few cells),
+  and is small compared with a Stokes solve.
+
+An error is thrown when the residual does not reach `rtol * maximum(abs, EII_pl)` within
+`maxiter` iterations.
 
 ## Multiple phases per cell
 

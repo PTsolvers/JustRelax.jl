@@ -381,3 +381,48 @@ end
 
     return nothing
 end
+
+"""
+    patch_unsupported_air_ratios!(phase_ratios::JustPIC.PhaseRatios, air_phase)
+
+Replace the non-finite phase ratios of every vertex, velocity-face and (in 3D) edge node
+whose neighbouring cell centers are all pure `air_phase` with pure `air_phase`.
+
+Particle interpolation leaves such nodes non-finite in full, unevenly populated air cells.
+Nodes next to any cell holding rock are left unchanged: a rock mixture is not inferred
+where the particles give no support.
+"""
+function patch_unsupported_air_ratios!(phase_ratios::JustPIC.PhaseRatios, air_phase)
+    for (ratios, offsets) in staggered_ratios(phase_ratios, Val(ndims(phase_ratios.center)))
+        @parallel (@idx size(ratios)) _patch_unsupported_air_ratios!(
+            ratios, phase_ratios.center, air_phase, offsets
+        )
+    end
+    return nothing
+end
+
+# Each node paired with the directions along which it sits between two cell centers.
+staggered_ratios(r, ::Val{2}) = ((r.Vx, (true, false)), (r.Vy, (false, true)), (r.vertex, (true, true)))
+staggered_ratios(r, ::Val{3}) = (
+    (r.Vx, (true, false, false)), (r.Vy, (false, true, false)), (r.Vz, (false, false, true)),
+    (r.vertex, (true, true, true)),
+    (r.yz, (false, true, true)), (r.xz, (true, false, true)), (r.xy, (true, true, false)),
+)
+
+@parallel_indices (I...) function _patch_unsupported_air_ratios!(ratios, centers, air_phase, offsets)
+    mixture = ratios[I...]
+    if any(x -> !isfinite(x), mixture)
+        n = size(centers)
+        hi = ntuple(d -> clamp(I[d], 1, n[d]), Val(length(I)))
+        lo = ntuple(d -> offsets[d] ? clamp(I[d] - 1, 1, n[d]) : hi[d], Val(length(I)))
+        pure_air = true
+        for J in CartesianIndices(ntuple(d -> lo[d]:hi[d], Val(length(I))))
+            center = centers[Tuple(J)...]
+            pure_air &= all(isfinite, center) && isone(center[air_phase])
+        end
+        if pure_air
+            ratios[I...] = Base.setindex(zero(mixture), one(eltype(mixture)), air_phase)
+        end
+    end
+    return nothing
+end

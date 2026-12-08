@@ -43,6 +43,7 @@ function _solve_VariationalDYREL!(
     _di = grid._di
     lx = grid.max_li
     ni = size(stokes.P)
+    prune_orphan_faces!(ϕ)
     momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
     periodic = periodic_dims(stokes)
     nthreads = N == 3 ? (32, 4, 1) : (32, 8, 1)

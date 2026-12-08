@@ -59,7 +59,6 @@ const MPI = JustRelax.MPI
 # Load file with all the rheology configurations
 include(joinpath(@__DIR__, "Rift2D_Zwaan_rheology.jl"))
 include(joinpath(@__DIR__, "Rift2D_Zwaan_setup.jl"))
-include(joinpath(@__DIR__, "rift_air_phase_patch.jl"))
 include(joinpath(@__DIR__, "Rift2D_Zwaan_restart.jl"))
 
 ## SET OF HELPER FUNCTIONS PARTICULAR FOR THIS SCRIPT --------------------------------
@@ -72,47 +71,6 @@ function set_plate_velocity!(stokes, flow_bcs, v, lx, xvi, xci, backend)
     @views stokes.V.Vy[2:(end - 1), :] .= PTArray(backend)([-ε * y * (y < 0) for x in Array(xci[1]), y in Array(xvi[2])])
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
-    return nothing
-end
-
-# Zero only the velocity faces with no rock in their control volume. Selecting air by the
-# particle phase ratios instead would also zero active free-surface faces of cut cells.
-function zero_inactive_velocity!(stokes, ϕ)
-    @views stokes.V.Vx[:, 2:(end - 1)] .*= ϕ.Vx .> 0
-    @views stokes.V.Vy[2:(end - 1), :] .*= ϕ.Vy .> 0
-    return nothing
-end
-
-# A face with rock that borders no cell keeping its pressure row (e.g. between two cut
-# slivers whose lids are dry) has no continuity equation on either side and acts as a mass
-# source or sink. Faces of a retained cell are never dropped, so one pass is exact and
-# the in-place update is race-free.
-function prune_orphan_faces!(ϕ)
-    @parallel (@idx size(ϕ.Vx)) _prune_orphan_vx!(ϕ.Vx, ϕ.Vy, ϕ.center)
-    @parallel (@idx size(ϕ.Vy)) _prune_orphan_vy!(ϕ.Vy, ϕ.Vx, ϕ.center)
-    # Faces at a rank boundary lack the neighbor cell beyond it; take them from the owner.
-    update_halo!(ϕ.Vx, ϕ.Vy)
-    return nothing
-end
-
-@inline _retained_cell(ϕc, ϕx, ϕy, i, j) =
-    ϕc[i, j] > 0 && ϕx[i, j] > 0 && ϕx[i + 1, j] > 0 && ϕy[i, j] > 0 && ϕy[i, j + 1] > 0
-
-@parallel_indices (i, j) function _prune_orphan_vx!(ϕx, ϕy, ϕc)
-    if ϕx[i, j] > 0
-        left = i > 1 && _retained_cell(ϕc, ϕx, ϕy, i - 1, j)
-        right = i ≤ size(ϕc, 1) && _retained_cell(ϕc, ϕx, ϕy, i, j)
-        left || right || (ϕx[i, j] = zero(eltype(ϕx)))
-    end
-    return nothing
-end
-
-@parallel_indices (i, j) function _prune_orphan_vy!(ϕy, ϕx, ϕc)
-    if ϕy[i, j] > 0
-        bottom = j > 1 && _retained_cell(ϕc, ϕx, ϕy, i, j - 1)
-        top = j ≤ size(ϕc, 2) && _retained_cell(ϕc, ϕx, ϕy, i, j)
-        bottom || top || (ϕy[i, j] = zero(eltype(ϕy)))
-    end
     return nothing
 end
 
@@ -148,16 +106,6 @@ function gather_cells(A, igg)
     return global_cells
 end
 
-# copy cell-centered `A` into `A_ghosted`, which has one more cell on every side, and
-# fill the ghost cells with their nearest interior values
-function fill_ghosted!(A_ghosted, A)
-    @views A_ghosted[2:(end - 1), 2:(end - 1)] .= A
-    @views A_ghosted[1, :] .= A_ghosted[2, :]
-    @views A_ghosted[end, :] .= A_ghosted[end - 1, :]
-    @views A_ghosted[:, 1] .= A_ghosted[:, 2]
-    @views A_ghosted[:, end] .= A_ghosted[:, end - 1]
-    return nothing
-end
 
 
 function compute_meltfraction!(F, thermal, stokes, Xbulk, CharDim)
@@ -272,7 +220,6 @@ function main(
     update_phase_ratios_halo!(phase_ratios)
     ϕ = RockRatio(backend, ni)
     compute_rock_fraction!(ϕ, chain, xvi, dxi)
-    prune_orphan_faces!(ϕ)
     # ----------------------------------------------------
 
     # STOKES ---------------------------------------------
@@ -303,8 +250,7 @@ function main(
     ρg = ntuple(_ -> @zeros(ni...), Val(2))
     for _ in 1:10
         compute_ρg!(ρg[2], phase_ratios, rheology, (T = thermal.T, P = stokes.P); air_phase = air_phase)
-        compute_lithostatic_pressure!(stokes.P, ρg[2] .* ϕ.center, dxi[2], igg)
-        @. stokes.P = ifelse(ϕ.center > 0, stokes.P / ϕ.center, 0)
+        compute_lithostatic_pressure!(stokes.P, ρg[2], ϕ, dxi[2], igg)
     end
     @copy stokes.P0 stokes.P
 
@@ -330,7 +276,6 @@ function main(
         nondimensionalize(t_reverse_Myr * 1.0e6 * yr, CharDim) : Inf
     t_reverse_duration = nondimensionalize(500.0e3 * yr, CharDim)
     set_plate_velocity!(stokes, flow_bcs, v, li_nd[1], xvi, xci, backend)
-    zero_inactive_velocity!(stokes, ϕ)
 
     # IO -------------------------------------------------
     # if it does not exist, make folder where figures are stored
@@ -368,7 +313,6 @@ function main(
             restart_from, stokes, thermal, particles, particle_args, phase_ratios, chain, pτ; P_lith = P_lith
         )
         compute_rock_fraction!(ϕ, chain, xvi, dxi)
-        prune_orphan_faces!(ϕ)
         compute_ρg!(ρg[2], phase_ratios, rheology, (T = thermal.T, P = stokes.P); air_phase = air_phase)
         args0 = (T = thermal.T, P = stokes.P, dt = Inf)
         pt_thermal = PTThermalCoeffs(
@@ -376,7 +320,6 @@ function main(
         )
         @info "Restarted Zwaan model" restart_from it t dt
     end
-    zero_inactive_velocity!(stokes, ϕ)
 
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; γfact = 20, ϵ = 1.0e-3, global_penalty = true)
 
@@ -391,7 +334,6 @@ function main(
             ramp_elapsed = min(t - t_reverse, t_reverse_duration)
             v_current = v * (1 - 2 * ramp_elapsed / t_reverse_duration)
             set_plate_velocity!(stokes, flow_bcs, v_current, li_nd[1], xvi, xci, backend)
-            zero_inactive_velocity!(stokes, ϕ)
             reversal_complete = ramp_elapsed ≥ t_reverse_duration
         end
 
@@ -435,12 +377,9 @@ function main(
                 )
             )
         end
-        zero_inactive_velocity!(stokes, ϕ)
 
         # add this step's plastic strain increment to the particles
-        EII_old .= stokes.EII_pl .- EII_old
-        centroid2particle!(pΔEII, EII_old, particles; ghosted = false)
-        @. pEII.data += ifelse(isnan(pΔEII.data), 0.0, pΔEII.data)
+        plastic_strain2particles!(pEII, pΔEII, stokes.EII_pl, EII_old, particles)
 
         # rotate stresses
         rotate_stress!(pτ, stokes, particles, dt)
@@ -486,11 +425,6 @@ function main(
         subgrid_characteristic_time!(
             subgrid_arrays, particles, dt₀, phase_ratios, rheology, thermal, stokes
         )
-        # Populate the ghost cells before interpolating to particles.
-        @views dt₀[1, :] .= dt₀[2, :]
-        @views dt₀[end, :] .= dt₀[end - 1, :]
-        @views dt₀[:, 1] .= dt₀[:, 2]
-        @views dt₀[:, end] .= dt₀[:, end - 1]
         update_halo!(dt₀)
         centroid2particle!(subgrid_arrays.dt₀, dt₀, particles)
         subgrid_diffusion_centroid!(
@@ -510,7 +444,7 @@ function main(
         semilagrangian_advection_markerchain!(chain, RungeKutta2(), @velocity(stokes), grid_vxi, xvi, dt)
         update_phases_given_markerchain!(pPhases, chain, particles, origin_nd, dxi, air_phase)
         # check if we need to inject particles
-        fill_ghosted!(EII_ghosted, stokes.EII_pl)
+        fill_ghost_cells!(EII_ghosted, stokes.EII_pl)
         inject_particles_phase!(
             particles,
             pPhases,
@@ -523,9 +457,7 @@ function main(
         update_phase_ratios!(phase_ratios, particles, pPhases)
         patch_unsupported_air_ratios!(phase_ratios, air_phase)
         update_phase_ratios_halo!(phase_ratios)
-        zero_inactive_velocity!(stokes, ϕ)
         compute_rock_fraction!(ϕ, chain, xvi, dxi)
-        prune_orphan_faces!(ϕ)
 
         # interpolate fields from particles to centroids
         pT.data[pPhases.data .== air_phase] .= Ttop

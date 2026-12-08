@@ -22,7 +22,8 @@ used for JustPIC's subgrid-diffusion correction of particle temperature, evaluat
 `JustPIC.PhaseRatios` or an integer phase-id array). The material laws receive the temperature
 `thermal.T`, the pressure `stokes.P` and the fields of `args`, numbers or cell arrays of size
 `size(stokes.P)` that add arguments (e.g. phase fractions) or replace `T` and `P`. `dt₀` must be
-ghosted, with size `size(stokes.P) .+ 2`; values are written to its interior region.
+ghosted, with size `size(stokes.P) .+ 2`; its interior is computed and its ghost cells take the
+nearest interior values (see `fill_ghost_cells!`).
 """
 function subgrid_characteristic_time!(
         subgrid_arrays,
@@ -40,6 +41,7 @@ function subgrid_characteristic_time!(
     @parallel (@idx ni) subgrid_characteristic_time!(
         dt₀, phases.center, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
     )
+    fill_ghost_cells!(dt₀)
     return nothing
 end
 
@@ -60,6 +62,7 @@ function subgrid_characteristic_time!(
     @parallel (@idx ni) subgrid_characteristic_time!(
         dt₀, phases, rheology, thermal.T, stokes.P, args, di
     )
+    fill_ghost_cells!(dt₀)
     return nothing
 end
 

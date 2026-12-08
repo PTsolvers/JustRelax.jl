@@ -103,6 +103,7 @@ function _solve_VS!(
     (; ϵ_rel, ϵ_abs, r, θ_dτ, ηdτ) = pt_stokes
     (; η, η_vep) = stokes.viscosity
     ni = size(stokes.P)
+    prune_orphan_faces!(ϕ)
     momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
 
     nRx = √((nx_g() - 2) * (ny_g() - 1))

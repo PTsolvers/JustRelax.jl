@@ -580,6 +580,21 @@ function compute_lithostatic_pressure!(
     return P
 end
 
+"""
+    compute_lithostatic_pressure!(P, ρg, ϕ::JustRelax.RockRatio, dz, igg::IGG)
+
+Lithostatic pressure of the rock column for the variational solvers: integrate the weight
+`ρg .* ϕ.center` of the rock, then divide by `ϕ.center`, which is the pressure the solver
+converges to in a cut cell (`ρg dz / 2` below the cut). Cells without rock get `P = 0`.
+"""
+function compute_lithostatic_pressure!(
+        P::AbstractArray, ρg::AbstractArray, ϕ::JustRelax.RockRatio, dz, igg::IGG
+    )
+    compute_lithostatic_pressure!(P, ρg .* ϕ.center, dz, igg)
+    @. P = ifelse(ϕ.center > 0, P / ϕ.center, zero(eltype(P)))
+    return P
+end
+
 @inline function _cell_weights(P::AbstractArray{<:Any, N}, ρg::AbstractArray, dz) where {N}
     axes(P) == axes(ρg) || throw(
         DimensionMismatch(
@@ -660,6 +675,29 @@ Check if all elements in `x` are zero.
 Create folder `fldr` if it does not exist.
 """
 take(fldr::String) = !isdir(fldr) && mkpath(fldr)
+
+"""
+    fill_ghost_cells!(A)
+    fill_ghost_cells!(A, B)
+
+Fill the single ghost layer on every side of `A` with the nearest interior values. Directions
+are filled in order, so a corner takes the value of its diagonal interior neighbour. With `B`,
+first copy `B` into the interior of `A`; `size(A) == size(B) .+ 2`.
+"""
+function fill_ghost_cells!(A::AbstractArray{T, N}) where {T, N}
+    for d in 1:N
+        size(A, d) ≥ 3 || throw(DimensionMismatch("fill_ghost_cells!: size(A, $d) = $(size(A, d)) leaves no interior cell"))
+        selectdim(A, d, firstindex(A, d)) .= selectdim(A, d, firstindex(A, d) + 1)
+        selectdim(A, d, lastindex(A, d)) .= selectdim(A, d, lastindex(A, d) - 1)
+    end
+    return A
+end
+
+function fill_ghost_cells!(A::AbstractArray{T, N}, B::AbstractArray{S, N}) where {T, S, N}
+    size(A) == size(B) .+ 2 || throw(DimensionMismatch("fill_ghost_cells!: size(A) = $(size(A)) must be size(B) .+ 2 = $(size(B) .+ 2)"))
+    view(A, ntuple(d -> (firstindex(A, d) + 1):(lastindex(A, d) - 1), Val(N))...) .= B
+    return fill_ghost_cells!(A)
+end
 
 """
     continuation_log(x_new, x_old, ν)

@@ -292,6 +292,43 @@ end
             0.5 * (JustRelax2D.center(A3, ϕ3, 2, 2, 2) + JustRelax2D.top(A3, ϕ3, 2, 2, 2))
     end
 
+    @testset "prune_orphan_faces!" begin
+        nx, ny = 4, 3
+        # row 1 is rock; cells (1, 2) and (2, 2) hold rock but their top faces are dry, so
+        # they keep no pressure row; row 3 is air
+        center = zeros(nx, ny); center[:, 1] .= 1; center[1:2, 2] .= 0.4
+        Vx = zeros(nx + 1, ny); Vx[:, 1] .= 1; Vx[1:3, 2] .= 0.3
+        Vy = zeros(nx, ny + 1); Vy[:, 1:2] .= 1
+        ϕ = JustRelax2D.RockRatio(backend, nx, ny)
+        ϕ.center .= PTArray(backend)(center)
+        ϕ.Vx .= PTArray(backend)(Vx)
+        ϕ.Vy .= PTArray(backend)(Vy)
+        JustRelax2D.prune_orphan_faces!(ϕ)
+        Vx_expected = copy(Vx); Vx_expected[1:3, 2] .= 0
+        @test Array(ϕ.Vx) == Vx_expected  # faces between non-retained cells
+        @test Array(ϕ.Vy) == Vy           # Vy[:, 2] borders the retained row 1
+        @test Array(ϕ.center) == center
+
+        ϕ3 = JR3.RockRatio(backend, 3, 3, 3)
+        for A in (ϕ3.center, ϕ3.Vx, ϕ3.Vy, ϕ3.Vz)
+            A .= 1
+        end
+        JR3.prune_orphan_faces!(ϕ3)
+        @test all(isone, Array(ϕ3.Vx)) && all(isone, Array(ϕ3.Vz))
+    end
+
+    @testset "compute_lithostatic_pressure! with RockRatio" begin
+        nx, ny = 3, 4
+        igg = IGG(init_global_grid(nx, ny, 1; init_MPI = !JustRelax.MPI.Initialized())...)
+        ϕ = JustRelax2D.RockRatio(backend, nx, ny)
+        ϕ.center .= PTArray(backend)(repeat([1.0 1.0 0.5 0.0], nx))
+        P = PTArray(backend)(zeros(nx, ny))
+        compute_lithostatic_pressure!(P, PTArray(backend)(ones(nx, ny)), ϕ, 1.0, igg)
+        # the cut cell holds ρg dz / 2, the cells below add the rock weight above them
+        @test Array(P) ≈ repeat([2.0 1.0 0.5 0.0], nx)
+        finalize_global_grid(; finalize_MPI = false)
+    end
+
     @testset "update_rock_ratio! 2D" begin
         # End-to-end: PhaseRatios → update_rock_ratio! → ϕ.center matches the
         # expected formula `clamp(1 - air_fraction, 0, 1)`.

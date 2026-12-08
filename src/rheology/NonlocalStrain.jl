@@ -5,23 +5,32 @@ Overwrite the cell-centered field `A` with its implicit-gradient average `Ā`, t
 
     Ā - ℓ² ∇⋅(w ∇Ā) = A
 
-with zero flux across the domain boundary. `ℓ` is the regularization length, in the units
-of `grid`; `ℓ = 0` leaves `A` unchanged. Applied to the accumulated plastic strain
-`stokes.EII_pl` before the Stokes solve, it gives strain softening an internal length
-scale: the softened band width no longer shrinks with the cell size, provided `ℓ` spans
-several cells.
+with zero flux across the domain boundary, after Peerlings et al. (1996). Applied to the
+accumulated plastic strain `stokes.EII_pl` before the Stokes solve, it gives strain
+softening an internal length scale: a softened band is about `4ℓ` wide whatever the cell
+size, provided `ℓ` spans at least one cell.
 
-`A` is overwritten. The average is meant for a field reloaded from a local source before
-each call, such as `particle2centroid!` from the particle plastic strain. Calling it twice on
-the same field averages twice and widens the effective length.
-
-With a [`RockRatio`](@ref) `ϕ`, the face weight `w` is the rock fraction of each face, so no
-strain is exchanged across rock–air faces and air cells keep their value. Without it,
-`w = 1`.
+The average is meant for a field reloaded from a local source before each call, such as
+`particle2centroid!` from the particle plastic strain. Calling it twice on the same field
+averages twice and widens the effective length.
 
 The system is solved by a second-order Richardson iteration whose fixed coefficients follow
-from bounds on the spectrum of the operator. An error is thrown when the residual does not
-drop below `rtol * maximum(abs, A)` within `maxiter` iterations.
+from bounds on the spectrum of the operator. See the manual sections "Nonlocal
+regularization" and "Regularizing strain softening".
+
+# Arguments
+- `A`: cell-centered field, `size == grid.ni` (e.g. `stokes.EII_pl`). Overwritten.
+- `ℓ`: regularization length, in the units of `grid`. `ℓ = 0` leaves `A` unchanged.
+- `grid`: [`Geometry`](@ref); uniform or stretched spacing.
+- `igg`: `IGG` of the initialized global grid, used for halo exchange and reductions.
+
+# Keyword Arguments
+- `ϕ`: [`RockRatio`](@ref) whose face fractions are the weights `w`, so rock–air faces carry
+  no flux and air cells keep their value. `nothing` sets `w = 1`. Default: `nothing`.
+- `rtol`: the iteration stops when `maximum(abs, residual) ≤ rtol * maximum(abs, A)`.
+  Default: `1e-6`.
+- `maxiter`: an error is thrown if `rtol` is not reached within this many iterations.
+  Default: `100_000`.
 """
 function regularize_strain!(A::AbstractArray, ℓ, grid, igg; kwargs...)
     return regularize_strain!(backend(A), A, ℓ, grid, igg; kwargs...)

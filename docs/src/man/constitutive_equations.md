@@ -106,6 +106,55 @@ args = (; T = thermal.Tc, P = stokes.P, dt, Pf)
 
 All Stokes solvers (`solve!`, `solve_VariationalStokes!`, `solve_DYREL!`, `solve_VariationalDYREL!`) read it. Momentum and continuity use the total pressure $P$. Without a `Pf` entry, $P_f = 0$.
 
+### Strain softening
+
+Softening laws such as GeoParams' `LinearSoftening` reduce the friction angle or the
+cohesion as a function of the accumulated plastic strain
+
+$\begin{align}
+E = \int_0^t \dot\varepsilon_{II}^{\text{plastic}} \, \mathrm{d}t,
+\end{align}$
+
+stored at cell centers in `stokes.EII_pl`. With $E$ evaluated locally, softening has
+no internal length scale: deformation localizes into the narrowest band the mesh can
+represent, so band width, band pattern and the post-peak response change with the cell
+size. The viscoplastic term $\eta_{\text{reg}}$ adds a length scale proportional to
+the band slip rate, which is often smaller than the cell size at geological strain
+rates.
+
+### Nonlocal regularization
+
+[`regularize_strain!`](@ref JustRelax.JustRelax2D.regularize_strain!) gives softening a length scale $\ell$ by replacing $E$
+with its implicit-gradient average $\bar E$ ([Peerlings et al., 1996](https://doi.org/10.1002/(SICI)1097-0207(19961015)39:19%3C3391::AID-NME7%3E3.0.CO;2-D)), the solution of
+
+$\begin{align}
+\bar E - \ell^2 \nabla \cdot \left( w \nabla \bar E \right) = E,
+\qquad
+w \nabla \bar E \cdot \boldsymbol{n} = 0 \text{ on the domain boundary.}
+\end{align}$
+
+Softening then reads $\bar E$ in place of $E$; the yield function and the return
+mapping are unchanged. In one dimension, with $w = 1$ on an unbounded domain, the
+solution is the convolution of $E$ with $\exp(-|x|/\ell)/(2\ell)$, so a regularized
+band is about $4\ell$ wide whatever the cell size. The zero-flux condition conserves
+$\int E \, \mathrm{d}V$, and a uniform $E$ is left unchanged.
+
+The weight $w$ is 1, or, with a [`RockRatio`](@ref JustRelax.JustRelax2D.RockRatio), the rock fraction of each cell
+face. Faces between rock and air then carry no flux: air cells keep their value and
+rock does not exchange strain with the air.
+
+The operator is discretized in flux form on the cell centers, with the
+center-to-center spacing for face gradients and the cell width for the divergence, so
+stretched grids are supported. The linear system is solved by a second-order Richardson
+iteration,
+$\bar E^{k+1} = \bar E^k + \alpha r^k + \beta \left( \bar E^k - \bar E^{k-1} \right)$,
+with fixed coefficients
+$\alpha = 4 / (\sqrt{\lambda_{\max}} + 1)^2$ and
+$\beta = \left( (\sqrt{\lambda_{\max}} - 1) / (\sqrt{\lambda_{\max}} + 1) \right)^2$.
+The smallest eigenvalue of the operator is at least 1, and $\lambda_{\max}$ is a
+Gershgorin bound. The number of iterations grows with $\ell / \Delta x$, not with the
+number of cells. See [Material physics](@ref "Regularizing strain softening") for usage.
+
 # Selecting the constitutive model in JustRelax.jl
 
 All the local calculations corresponding to the effective rheology are implemented in GeoParams.jl. The composite rheology is implemented using the `CompositeRheology` object. An example of how to set up the a visco-elasto-viscoplastic rheology is shown below:

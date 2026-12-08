@@ -16,5 +16,6 @@ Pages = [
     "types/constructors/weno.jl",
     "advection/weno5.jl",
     "particles/subgrid_diffusion.jl",
+    "particles/plastic_strain.jl",
 ]
 ```

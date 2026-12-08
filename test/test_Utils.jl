@@ -587,3 +587,20 @@ end
     ghosted = [10.0i + j for i in 1:6, j in 1:6]  # (nx+2, ny+2)
     @test getidx((; ghosted), (4, 4), 1, 1).ghosted == ghosted[2, 2]
 end
+
+@testset "fill_ghost_cells!" begin
+    B = [10.0i + j for i in 1:3, j in 1:4]
+    A = PTArray(backend)(zeros(5, 6))
+    fill_ghost_cells!(A, PTArray(backend)(B))
+    Ah = Array(A)
+    @test Ah[2:4, 2:5] == B
+    @test Ah[1, 2:5] == B[1, :] && Ah[end, 2:5] == B[end, :]
+    @test Ah[2:4, 1] == B[:, 1] && Ah[2:4, end] == B[:, end]
+    @test Ah[1, 1] == B[1, 1] && Ah[end, end] == B[end, end]
+    @test_throws DimensionMismatch fill_ghost_cells!(A, PTArray(backend)(zeros(3, 3)))
+    A3 = PTArray(backend)(reshape(collect(1.0:125.0), 5, 5, 5))
+    fill_ghost_cells!(A3)
+    A3h = Array(A3)
+    @test A3h[1, 3, 3] == A3h[2, 3, 3] && A3h[3, 3, end] == A3h[3, 3, end - 1]
+    @test A3h[1, 1, 1] == A3h[2, 2, 2]
+end

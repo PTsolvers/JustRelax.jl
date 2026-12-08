@@ -208,13 +208,6 @@ function Shearheating3D(igg; nx = 16, ny = 16, nz = 16)
         subgrid_characteristic_time!(
             subgrid_arrays, particles, dt₀, phase_ratios, rheology, thermal, stokes
         )
-        # Populate the ghost cells before interpolating to particles.
-        @views dt₀[1, :, :] .= dt₀[2, :, :]
-        @views dt₀[end, :, :] .= dt₀[end - 1, :, :]
-        @views dt₀[:, 1, :] .= dt₀[:, 2, :]
-        @views dt₀[:, end, :] .= dt₀[:, end - 1, :]
-        @views dt₀[:, :, 1] .= dt₀[:, :, 2]
-        @views dt₀[:, :, end] .= dt₀[:, :, end - 1]
         centroid2particle!(subgrid_arrays.dt₀, dt₀, particles)
         subgrid_diffusion_centroid!(
             pT, thermal.T, thermal.ΔT, subgrid_arrays, particles, dt

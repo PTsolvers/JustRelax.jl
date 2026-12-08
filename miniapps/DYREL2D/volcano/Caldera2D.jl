@@ -411,11 +411,6 @@ function main(li, origin, phases_GMG, T_GMG, igg; nx = 16, ny = 16, figdir = "fi
         subgrid_characteristic_time!(
             subgrid_arrays, particles, dt₀, phase_ratios, rheology, thermal, stokes
         )
-        # Populate the ghost cells before interpolating to particles.
-        @views dt₀[1, :] .= dt₀[2, :]
-        @views dt₀[end, :] .= dt₀[end - 1, :]
-        @views dt₀[:, 1] .= dt₀[:, 2]
-        @views dt₀[:, end] .= dt₀[:, end - 1]
         centroid2particle!(subgrid_arrays.dt₀, dt₀, particles)
         subgrid_diffusion_centroid!(
             pT, thermal.T, thermal.ΔT, subgrid_arrays, particles, dt

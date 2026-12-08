@@ -830,6 +830,9 @@ quiet(f) = redirect_stdout(f, devnull)
         args = (; T = @zeros(ni_s .+ 2...), P = stokes.P, dt)
         quiet(() -> solve!(stokes, pt_stokes, grid_nu, flow_bcs, ρg, rheo_ve, args, dt, igg; kwargs = solver_kwargs))
         check_pure_shear(stokes, grid_nu, 2 * ηve(η0, G0, dt) * εbg)
+        τxy = Array(stokes.τ.xy)
+        @test all(iszero, τxy[1, :]) && all(iszero, τxy[end, :]) &&
+            all(iszero, τxy[:, 1]) && all(iszero, τxy[:, end])
     end
 
     @parallel_indices (I...) function fill_phase1!(phases)
@@ -843,9 +846,7 @@ quiet(f) = redirect_stdout(f, devnull)
         return phase_ratios
     end
 
-    # strain-increment mode is exercised on the uniform grid only: it differentiates the
-    # displacement normal components with the cell-center spacing (Stokes2D.jl)
-    @testset "phase-ratio form, visco-elastic, strain_increment = $inc" for (inc, grid) in ((false, grid_nu), (true, grid_u))
+    @testset "phase-ratio form, visco-elastic, strain_increment = $inc" for (inc, grid) in ((false, grid_nu), (true, grid_nu))
         stokes, flow_bcs = pure_shear_state(grid)
         phase_ratios = single_phase_ratios()
         args = (; T = @zeros(ni_s .+ 2...), P = stokes.P, dt)

@@ -182,6 +182,39 @@ end
     end
 end
 
+@testset "heatdiffusion_PT! rejects keywords that it does not read" begin
+    ni = (4, 4)
+    li = (1.0, 1.0)
+    di = li ./ ni
+    dt = 1.0
+    igg = IGG(init_global_grid(ni..., 1; init_MPI = !JustRelax.MPI.Initialized(), quiet = true)...)
+    thermal = ThermalArrays(backend, ni)
+    bc = TemperatureBoundaryConditions(;
+        no_flux = (left = true, right = true, top = true, bot = true),
+    )
+    K, ρCp = @ones(ni...), @ones(ni...)
+    pt = PTThermalCoeffs(backend, K, ρCp, dt, di, li)
+    rheology = SetMaterialParams(;
+        Phase = 1,
+        Density = ConstantDensity(; ρ = 1.0),
+        HeatCapacity = ConstantHeatCapacity(; Cp = 1.0),
+        Conductivity = ConstantConductivity(; k = 1.0),
+    )
+    args = (; P = @zeros(ni...), T = thermal.T)
+    solve(properties, spacing; kwargs...) = heatdiffusion_PT!(
+        thermal, pt, bc, properties..., dt, spacing;
+        kwargs = (; igg, iterMax = 1, verbose = false, kwargs...),
+    )
+    for spacing in (Geometry(ni, li), di)
+        @test_throws "verbos" solve((K, ρCp), spacing; verbos = false)
+        @test_throws "verbos" solve((rheology, args), spacing; verbos = false)
+        # keywords of the material-parameter method
+        @test_throws "stokes" solve((K, ρCp), spacing; stokes = nothing)
+        @test_throws "phase" solve((K, ρCp), spacing; phase = nothing)
+    end
+    finalize_global_grid(; finalize_MPI = false)
+end
+
 @testset "heatdiffusion_PT! runs on a non-uniform grid" begin
     # src/thermal_diffusion/DiffusionPT_solver.jl: update_T!/check_res! must divide the
     # flux divergence by the thermal cell width, `grid._di.vertex` (one entry per cell),

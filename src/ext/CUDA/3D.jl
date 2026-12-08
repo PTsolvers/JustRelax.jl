@@ -620,6 +620,26 @@ function JR3D.rotate_stress!(
     return nothing
 end
 
+# marker surface
+function JR3D.update_phases_given_markersurface!(
+        phase,
+        surf::MarkerSurface{CUDA.CUDABackend},
+        particles::Particles{CUDA.CUDABackend},
+        air_phase,
+    )
+    return update_phases_given_markersurface!(phase, surf, particles, air_phase, ())
+end
+
+function JR3D.update_phases_given_markersurface!(
+        phase,
+        surf::MarkerSurface{CUDA.CUDABackend},
+        particles::Particles{CUDA.CUDABackend},
+        air_phase,
+        args::NTuple{N, Any},
+    ) where {N}
+    return update_phases_given_markersurface!(phase, surf, particles, air_phase, args)
+end
+
 # Phase ratios with arrays
 
 function JR3D.update_phase_ratios_3D!(

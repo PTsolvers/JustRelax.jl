@@ -90,6 +90,31 @@ end
             end
         end
     end
+    @testset "Cone and cap join smoothly across the branch switch" begin
+        for Ψ in (0.0, 10.0)
+            material, _ = cap_material(; Ψ)
+            yield, flow = JRCap.cap_geometry((material,), 1, 0.0)
+            invariants = (s, p) -> JRCap.cap_invariants((material,), 1, (yield, flow), s, p, 0.0, 0.0)
+            a, b = sqrt(1 + sind(30.0)^2), sqrt(1 + sind(Ψ)^2)
+            # Sweep arcs around each center across the switch ray to the junction: both branches
+            # have gradient norm a (yield) or b (flow), so neighboring values may differ by at most
+            # a or b times the step; a jump means the branches do not meet where the selector flips.
+            for (g, i, bound) in ((yield, 1, a), (flow, 2, b), (flow, 3, b)), t in (0.3, 1.0, 2.5)
+                center = i == 1 ? yield.py : flow.pq
+                r = t * hypot(g.τd, g.pd - center)
+                θd = atan(g.τd, g.pd - center)
+                θ = range(θd - 0.01, θd + 0.01; length = 20001)
+                values = [invariants(r * sin(θk), center + r * cos(θk))[i] for θk in θ]
+                Δ = i == 1 ? r * step(θ) : step(θ)
+                @test maximum(abs, diff(values)) <= 1.01 * bound * Δ
+            end
+            # hydrostatic tension returns in closed form; the flow coefficient is Ap = √(1 + sin²Ψ)
+            for P in (-1.0, -0.8)
+                out = JRCap._compute_local_stress((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1.0, P, 1.0, 4.0, 0.0, 1.0, material, 1.0, 0.0)
+                @test out[8] ≈ a * (-0.5 - P) / (0.1 + 4 * a * b)
+            end
+        end
+    end
     @testset "Failure is not an admissible stress" begin
         _, ok = JRCap.cap_return_mapping(rheology, 1, JRCap.cap_geometry(rheology, 1, 0.0), 1.0, -0.8, 0.0, 0.5, 4.0, 0.1; maxiter = 0)
         @test !ok

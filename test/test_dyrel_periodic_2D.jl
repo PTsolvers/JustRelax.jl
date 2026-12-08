@@ -55,6 +55,19 @@ _periodic_flow_bcs() = VelocityBoundaryConditions(;
     periodic = (left = true, right = true, top = false, bot = false),
 )
 
+# Cell widths of an irregular grid spanning `lx`, unequal at the two ends.
+function _periodic_widths(n, lx)
+    w = [1.0 + 0.8 * sinpi(2 * (i - 0.3) / n) + 0.3 * isodd(i) for i in 1:n]
+    return w .* (lx / sum(w))
+end
+
+# Grid periodic in x whose cell widths are `widths` translated by `shift` cells.
+function _shifted_periodic_grid(widths, shift, ny, ly)
+    xv = cumsum([0.0; circshift(widths, shift)])
+    yv = collect(range(0.0, ly; length = ny + 1))
+    return Geometry(PTArray(backend), xv, yv; distributed = false, periodic = (true, false))
+end
+
 _linear_phase(η, phase = 1) = SetMaterialParams(;
     Phase = phase,
     Density = ConstantDensity(; ρ = 0.0),
@@ -88,20 +101,37 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
         @test_throws "do not match the StokesArrays allocation" JustRelax.check_periodic_bcs(
             plain, bcs, igg, ntuple(_ -> 1.0, 2)
         )
+
+        # a stretched grid must place its x ghost nodes across the seam
+        xv = cumsum([0.0; 1.0:nx]) ./ (nx * (nx + 1) / 2)
+        yv = collect(range(0.0, 1.0; length = ny + 1))
+        mirrored = Geometry(Array, xv, yv; distributed = false)
+        wrapped = Geometry(Array, xv, yv; distributed = false, periodic = (true, false))
+        @test_throws "not the wrapped boundary cells" JustRelax.check_periodic_bcs(
+            stokes, bcs, igg, mirrored.di
+        )
+        @test isnothing(JustRelax.check_periodic_bcs(stokes, bcs, igg, wrapped.di))
+        @test wrapped.di.center[1][end] ≈ (xv[2] - xv[1] + xv[end] - xv[end - 1]) / 2
+        @test wrapped.di.velocity[2][1][[1, end]] ≈ fill(wrapped.di.center[1][end], 2)
     end
 
-    @testset "shift invariance across the seam" begin
+    @testset "shift invariance across the seam, $(stretched ? "stretched" : "uniform") grid" for stretched in (false, true)
         # A material field that varies in x, translated by `m` cells, must translate the solution
         # by `m` cells. Any stencil that special-cases the seam instead of wrapping breaks this.
+        # On the stretched grid the cell widths are translated with the material, so the seam
+        # sits between cells of different widths.
         n, m = 32, 7
         ni = n, n
         li = 1.0, 1.0
         εbg, ly = 1.0, li[2]
-        grid = Geometry(ni, li; origin = (0.0, 0.0))
+        widths = _periodic_widths(n, li[1])
+        shifted_grid(shift) = stretched ? _shifted_periodic_grid(widths, shift, n, li[2]) :
+            Geometry(ni, li; origin = (0.0, 0.0))
         dt = Inf
         rheology = (_linear_phase(1.0, 1), _linear_phase(100.0, 2))
 
         function solve_shifted(shift)
+            grid = shifted_grid(shift)
             phase_ratios = PhaseRatios(backend_JP, 2, ni)
             @parallel (@idx size(phase_ratios.center)) _init_x_center_phases_2D!(
                 phase_ratios.center, n, shift
@@ -119,7 +149,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
             # and so keep whatever is written on them
             yVx = grid.xi_vel[1][2]
             stokes.V.Vx .= PTArray(backend)(
-                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in yVx]
+                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in Array(yVx)]
             )
             @views stokes.V.Vx[:, 2:(end - 1)] .= 0.0
             fill!(stokes.V.Vy, 0.0)
@@ -201,7 +231,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
             return ϕ
         end
 
-        function solve_variational(shift; contrast = true, cut = false)
+        function solve_variational(shift; contrast = true, cut = false, geometry = grid)
             rheology = contrast ? (_linear_phase(1.0, 1), _linear_phase(100.0, 2)) :
                 (_linear_phase(1.0, 1), _linear_phase(1.0, 2))
             phase_ratios = PhaseRatios(backend_JP, 2, ni)
@@ -220,9 +250,9 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
             ϕ = RockRatio(backend, ni)
             fill_phi!(ϕ, shift, cut)
 
-            yVx = grid.xi_vel[1][2]
+            yVx = geometry.xi_vel[1][2]
             stokes.V.Vx .= PTArray(backend)(
-                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in yVx]
+                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in Array(yVx)]
             )
             @views stokes.V.Vx[:, 2:(end - 1)] .= 0.0
             fill!(stokes.V.Vy, 0.0)
@@ -231,10 +261,10 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
 
             ρg = @zeros(ni...), @zeros(ni...)
             dyrel = JustRelax2D.DYREL(
-                backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-10
+                backend, stokes, rheology, phase_ratios, ϕ, geometry.di, dt; ϵ = 1.0e-10
             )
             out = solve_VariationalDYREL!(
-                stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
+                stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, geometry, dt, igg;
                 kwargs = (;
                     verbose_PH = false, verbose_DR = false, iterMax = 100.0e3,
                     total_iterMax = 200.0e3, nout = 50, rel_drop = 1.0e-3,
@@ -253,7 +283,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
         uniform = solve_variational(0; contrast = false)
         @test uniform.converged
         yVx = grid.xi_vel[1][2]
-        exact = [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in yVx]
+        exact = [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in Array(yVx)]
         @test maximum(abs, uniform.Vx .- exact) / (εbg * ly) < 1.0e-6
         @test uniform.Vx[1, :] ≈ uniform.Vx[end, :]
 
@@ -276,5 +306,19 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
             @test a.εxy[1, :] ≈ a.εxy[end, :]
             @test a.τxy[1, :] ≈ a.τxy[end, :]
         end
+
+        # cell widths translated with the material on a stretched grid
+        widths = _periodic_widths(n, li[1])
+        a = solve_variational(0; cut = true, geometry = _shifted_periodic_grid(widths, 0, n, li[2]))
+        b = solve_variational(m; cut = true, geometry = _shifted_periodic_grid(widths, m, n, li[2]))
+        @test a.converged && b.converged
+        scale = maximum(abs, a.Vx)
+        @test maximum(
+            abs, circshift(unwrap_vertex(a.Vx), (m, 0)) .- unwrap_vertex(b.Vx)
+        ) / scale < 1.0e-10
+        @test maximum(
+            abs, circshift(unwrap_ghosted(a.Vy), (m, 0)) .- unwrap_ghosted(b.Vy)
+        ) / scale < 1.0e-10
+        @test a.εxy[1, :] ≈ a.εxy[end, :]
     end
 end

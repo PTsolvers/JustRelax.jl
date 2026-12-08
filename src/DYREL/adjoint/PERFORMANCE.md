@@ -3,6 +3,38 @@
 Profiled 2026-10-23 on branch `cs-adjoint2026` (CPU, macOS arm64). Ordered by priority. Status:
 ✅ done · ⬜ open. See also [`TODO.md`](TODO.md), item 11.
 
+## Efficiency baseline (2026-12-08)
+
+Default `adjoint_kwargs` (FGMRES, 300-sweep BiCGStab preconditioner passes, local penalty
+factor 20). Sweep ratio = adjoint sweeps / forward iterations; efficiency = (forward +
+adjoint wall time) / forward wall time (Ghelichkhan et al., 2024). Medians over the measured
+steps, without the first, compiling adjoint step. Decades: orders of magnitude each solve
+reduced its error.
+
+| Case | Backend | Steps | Sweep ratio | Efficiency | Decades fwd / adj | Target (sweep ratio) |
+|---|---|---|---|---|---|---|
+| linear sinking block 64² | CPU, 1 thread | 3 | 0.90 | 3.12 | 6.5 / 7.3 | ≤ 1.0 ✅ |
+| Drucker–Prager shear band 64² | CPU, 1 thread | 3 | 0.54 | 2.56 | 5.9 / 6.5 | < 1.0 ✅ |
+| associated Drucker–Prager 64² | CPU, 1 thread | 3 | 0.33 | 1.93 | 5.7 / 6.8 | < 1.0 ✅ |
+| non-associated plasticity 16² | CPU, 1 thread | 3 ¹ | 0.51 | 2.81 | 15.4 / 8.6 | < 1.0 ✅ |
+| Dora Maira 64×128 | CUDA, TITAN X | 3 | 0.08 | 1.31 | 3.4 / 3.8 | < 1.0 ✅ |
+| Andes 4 km (880×264) | CUDA, TITAN X | 3 | 3.93 | 8.01 | 6.0 / 4.3 | < 1.0 ❌ |
+
+¹ one step from a fixed stress history, repeated on fresh state: a second step does not
+converge in the forward.
+
+- The in-repo cases come from `miniapps/Adjoint2D/benchmark/AdjointEfficiency2D.jl`; Dora
+  Maira and Andes from copies of the `JustRelaxAdjointExamples` scripts that print the same
+  statistics (node04, `/work2/cschuler/adjoint_gpu_validation/eff_2026-12-08`).
+- Andes misses through the convergence rate, not the tolerance: about 17,000 adjoint sweeps
+  per decade against 3,100 forward iterations per decade. Its sweep count doubles from the
+  compiling step (36,668) to the later steps (~75,000) as the model evolves. A sweep costs
+  1.8× a forward iteration there, 2.4× on the CPU cases and about 4× on Dora Maira.
+- With `inner_solver = :dr` in the FGMRES pass, Dora Maira gave sweep ratio 0.09 and
+  efficiency 1.29 (steps 2–4: 2,426 / 2,426 / 5,153 sweeps), about the same as BiCGStab.
+  Random particle initialization makes the forward differ between runs, so solver
+  comparisons need frozen states.
+
 ## Where the time goes
 
 The adjoint's cost is the number of iterations times the cost per iteration.

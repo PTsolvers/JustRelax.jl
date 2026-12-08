@@ -99,9 +99,10 @@ function sinking_block(
     ϕ = RockRatio(backend, ni)
     foreach(A -> fill!(A, 1.0), (ϕ.center, ϕ.vertex, ϕ.Vx, ϕ.Vy))
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-9)
+    result = nothing
     for _ in 1:solves
         set_adjoint_start!(stokes_ad, λ_start)
-        solve_VariationalDYREL!(
+        result = solve_VariationalDYREL!(
             stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid,
             dt, igg; solver_kwargs...,
         )
@@ -116,6 +117,7 @@ function sinking_block(
         η = Array(stokes.viscosity.η),
         dyrel,
         stokes_ad,
+        result,
     )
 end
 
@@ -216,6 +218,16 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
             @suppress sinking_block(igg; observation, η_block).J
         end
         @test adjoint_gradient ≈ (4 * fd(5.0e-4) - fd(1.0e-3)) / 3 rtol = 1.0e-6
+    end
+
+    @testset "solve statistics" begin
+        observation = (; field = :Vy, center = (0.5, 0.75), half_width = (0.1, 0.1))
+        (; result, stokes_ad) = @suppress sinking_block(igg; observation, adjoint = true)
+        stats = result.adjoint
+        @test stats.stokes_ad === stokes_ad
+        @test stats.converged && stats.err < stats.ϵ ≤ stats.err0
+        @test stats.sweeps > 0
+        @test result.time > 0 && stats.time > 0 && stats.time_sensitivities > 0
     end
 
     @testset "adjoint DYREL state" begin

@@ -48,6 +48,7 @@ function _solve_VariationalDYREL!(
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di.center)
 
+    t0 = time_ns()
     dim = Val(N)
     _di = grid._di
     lx = grid.max_li
@@ -162,6 +163,7 @@ function _solve_VariationalDYREL!(
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : similar(stokes.viscosity.η)
 
+    err0 = NaN
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
         # update buoyancy forces
@@ -214,6 +216,7 @@ function _solve_VariationalDYREL!(
         RP_rms = masked_norm_mpi(maskP, stokes.R.RP) / √(nP)
         errPt = RP_rms * lx / Vspan
         err = maximum((errV..., errPt, errη))
+        isone(itPH) && (err0 = err)
 
         if itPH ≤ 2
             errV0 = map(x -> x + eps(), errV)
@@ -362,6 +365,8 @@ function _solve_VariationalDYREL!(
     if !converged && igg.me == 0
         @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax
     end
+    # forward wall time; @parallel launches and the residual norms synchronize, so the device is idle here
+    time = (time_ns() - t0) / 1.0e9
 
     # The adjoint linearizes around the converged state, so it runs before the plastic pressure
     # correction is absorbed into P and before τ_o is overwritten. ϕ and the masks stay frozen.
@@ -424,7 +429,7 @@ function _solve_VariationalDYREL!(
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
     copy_stress_vertices!(stokes, dim)
 
-    out = (; err_evo_it, err_evo_V, err_evo_P, err_evo_tot, err, iter, converged)
+    out = (; err_evo_it, err_evo_V, err_evo_P, err_evo_tot, err, iter, converged, time, err0)
     return adjoint ? (; out..., adjoint = adjoint_out) : out
 
 end

@@ -12,6 +12,11 @@ pressures of eliminated rows and cells are held at zero, like their forward coun
 
 Nonlinear viscosity is differentiated as the converged stress-based constitutive relation
 `η = viscosity_τII(stress(η))`; viscosity relaxation is not differentiated.
+
+Returns `(; stokes_ad, sweeps, time, time_sensitivities, err0, err, ϵ, converged)`: the
+adjoint operator applications (`sweeps`), the wall time of the solve and of the sensitivity
+pass in seconds, the starting and final error, and the tolerance. A solve that does not
+converge throws instead.
 """
 function solve_VariationalDYREL_adjoint!(
         stokes,
@@ -51,6 +56,7 @@ function solve_VariationalDYREL_adjoint!(
         precond_sweeps = 300,
         kwargs...,
     ) where {N}
+    t0 = time_ns()
     outer_solver in (:ph, :fgmres) || throw(ArgumentError("outer_solver must be :ph or :fgmres"))
     outer_solver === :fgmres && !iszero(deflation) &&
         throw(ArgumentError("deflation requires outer_solver = :ph"))
@@ -190,6 +196,8 @@ function solve_VariationalDYREL_adjoint!(
     ## 5. Powell–Hestenes iteration
 
     # The full convergence measure at the current λ; leaves the seeded residual of λ in place.
+    # The first call, at the starting λ, gives the initial error of the solve statistics.
+    err0 = Ref(NaN)
     function outer_error!(itPH, iter)
         residual!(; schur = false)
         norms = momentum_norms()
@@ -205,6 +213,7 @@ function solve_VariationalDYREL_adjoint!(
         end
         isnan(err) && error("NaN detected in outer loop")
         err > 1.0e10 && error("Kaboom! Error > 1e10 in outer loop")
+        isnan(err0[]) && (err0[] = err)
         return err, errV
     end
 
@@ -254,6 +263,9 @@ function solve_VariationalDYREL_adjoint!(
             "(err=$err, ϵ=$ϵ, iterations=$iter, total_iterMax=$total_iterMax)"
     )
 
+    # the last outer check is a host-side norm, so the device is idle here
+    t1 = time_ns()
+
     ## 6. Sensitivities
 
     compute_sensitivities!(
@@ -261,8 +273,13 @@ function solve_VariationalDYREL_adjoint!(
         gradients, args; viscosity_cutoff, free_surface, air_phase, constitutive_scratch,
         observation,
     )
+    # copying one element to the host waits for the device on every backend
+    Array(view(stokes_ad.λP, 1:1))
 
-    return stokes_ad
+    return (;
+        stokes_ad, sweeps = iter, time = (t1 - t0) / 1.0e9,
+        time_sensitivities = (time_ns() - t1) / 1.0e9, err0 = err0[], err, ϵ, converged,
+    )
 end
 
 # The reduced, boundary-trimmed momentum rows of the residual norms, as in the forward solver. A

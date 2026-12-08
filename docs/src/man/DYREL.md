@@ -145,6 +145,28 @@ cell area. `center` scales with the cell size, so on a non-uniform grid it is la
 the cells are largest; plot or compare `per_area` instead.
 The adjoint kernels differentiate pointwise operations with Enzyme on the selected backend.
 
+### Cost of the adjoint solve
+
+`solve_VariationalDYREL!` returns, among its fields, the forward iterations `iter`, the
+forward wall time `time` in seconds, and the forward's starting and final errors `err0` and
+`err`. With `adjoint = true`, its `adjoint` field holds
+
+```julia
+(; stokes_ad, sweeps, time, time_sensitivities, err0, err, ϵ, converged)
+```
+
+`sweeps` counts applications of the adjoint operator, `time` is the wall time of the adjoint
+solve, and `time_sensitivities` that of the sensitivity pass that follows it. Two ratios
+compare the adjoint with the forward:
+
+- the sweep ratio `adjoint.sweeps / iter`;
+- the efficiency `(time + adjoint.time) / time`, as defined by Ghelichkhan et al. (2024). It
+  is 2 when the adjoint costs as much as the forward solve, and the sensitivity pass is not
+  part of it.
+
+`miniapps/Adjoint2D/benchmark/AdjointEfficiency2D.jl` prints both, per time step, for the
+in-repository adjoint benchmarks.
+
 ### Krylov inner solver for the adjoint
 
 The adjoint is a linear system, so its velocity solve does not need dynamic relaxation. By

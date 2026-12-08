@@ -168,6 +168,7 @@ function shear_band2D_adjoint_materials(
         nx = 32,
         ny = nx,
         nt = 15,
+        adjoint_steps = 1,
         figdir = "ShearBand2D_adjoint_materials",
         adjoint = true,
         plot_results = true,
@@ -252,8 +253,9 @@ function shear_band2D_adjoint_materials(
     foreach(A -> fill!(A, 1.0), (ϕ.center, ϕ.vertex, ϕ.Vx, ϕ.Vy))
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = solver_ϵ)
 
+    results = Any[]
     for step in 1:nt
-        run_adjoint = adjoint && step == nt
+        run_adjoint = adjoint && step > nt - adjoint_steps
         step_rheology = step == nt && !isnothing(final_rheology) ? final_rheology : rheology
         step_η_multiplier = step == nt ? η_multiplier : nothing
         solver_kwargs = (;
@@ -272,10 +274,11 @@ function shear_band2D_adjoint_materials(
             observation,
             gradients = run_adjoint ? gradients : (;),
         )
-        solve_VariationalDYREL!(
+        result = solve_VariationalDYREL!(
             stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, step_rheology, args,
             grid, dt, igg; solver_kwargs...,
         )
+        push!(results, result)
         tensor_invariant!(stokes.τ)
         if plot_results && step in (1, nt)
             plot_material_shear_band_state(figdir, step, grid, stokes, phase_ratios)
@@ -310,7 +313,8 @@ function shear_band2D_adjoint_materials(
         yielded_center = Array(stokes.λ .> 0),
         yielded_vertex = Array(stokes.λv .> 0),
         target_parameters,
-    ) : nothing
+        results,
+    ) : results
 end
 
 if !@isdefined(NO_AUTORUN)

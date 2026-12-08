@@ -135,6 +135,7 @@ end
     )
 
     @test result.converged
+    @test result.time > 0
     @test maximum(abs, stokes_variational.V.Vx) < 1.0e-5
     @test maximum(abs, stokes_variational.V.Vy) < 1.0e-5
     @test all(isfinite, stokes_variational.P)

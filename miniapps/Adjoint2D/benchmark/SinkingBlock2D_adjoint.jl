@@ -58,6 +58,7 @@ function sinking_block2D(
         plot_results = true,
         solver_ϵ = 1.0e-6,
         verbose = true,
+        nt = 1,
     )
 
     # Nondimensional domain ------------------------------
@@ -156,8 +157,9 @@ function sinking_block2D(
         half_width = (r_anomaly_x, r_anomaly_y),
     )
 
+    results = Any[]
     it = 0 # iteration counter
-    while it < 1
+    while it < nt
         # Stokes solver ----------------
         args = (; T = @ones(ni .+ 2...), P = stokes.P, dt = dt, ΔT = @zeros(ni .+ 2...))
         solver_kwargs = (;
@@ -177,10 +179,11 @@ function sinking_block2D(
             adjoint = adjoint,
             observation = observation,
         )
-        solve_VariationalDYREL!(
+        result = solve_VariationalDYREL!(
             stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid,
             dt, igg; solver_kwargs...,
         )
+        push!(results, result)
         dt = compute_dt(stokes, di, igg) * 0.8
         # ------------------------------
 
@@ -267,7 +270,8 @@ function sinking_block2D(
             viscosity_vertex = Array(stokes.viscosity.ηv),
             viscosity_direction = Array(stokes.viscosity.η),
             viscosity_direction_vertex = Array(stokes.viscosity.ηv),
-        ) : nothing
+            results,
+        ) : results
 end
 
 # Define `NO_AUTORUN` before including this file to load the functions without running the

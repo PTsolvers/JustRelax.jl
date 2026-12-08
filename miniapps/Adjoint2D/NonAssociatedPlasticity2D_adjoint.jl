@@ -59,8 +59,9 @@ end
 
 Solve one forward step and its adjoint for the sinking block with matrix dilation angle `Ψ` and
 regularization viscosity `η_vp`. The friction angle is 20°. Returns
-`(; converged, message, yielded_fraction, forward_iterations)`, where `converged` reports
-whether the adjoint solve finished and `message` its error otherwise.
+`(; converged, message, yielded_fraction, forward_iterations, result)`, where `converged` reports
+whether the adjoint solve finished, `message` its error otherwise, and `result` the solver
+result (`nothing` if a solve failed).
 """
 function non_associated_plasticity_adjoint(
         igg; nx = 16, ny = 16, Ψ = 0.0, η_vp = 1.0e-2, verbose = true,
@@ -128,21 +129,21 @@ function non_associated_plasticity_adjoint(
     ϕ = RockRatio(backend, ni)
     foreach(A -> fill!(A, 1.0), (ϕ.center, ϕ.vertex, ϕ.Vx, ϕ.Vy))
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-8)
-    converged, message, forward_iterations = true, "", 0
+    converged, message, forward_iterations, result = true, "", 0, nothing
     try
-        out = solve_VariationalDYREL!(
+        result = solve_VariationalDYREL!(
             stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
             free_surface = true, verbose_PH = verbose, verbose_DR = false,
             iterMax = 1.0e5, total_iterMax = 2.0e5, nout = 50, rel_drop = 0.5,
             linear_viscosity = true, adjoint = true, observation, gradients,
         )
-        forward_iterations = out.iter
+        forward_iterations = result.iter
     catch err
         err isa ErrorException || rethrow()
         converged, message = false, err.msg
     end
     yielded_fraction = count(>(0), Array(stokes.λ)) / prod(ni)
-    return (; converged, message, yielded_fraction, forward_iterations)
+    return (; converged, message, yielded_fraction, forward_iterations, result)
 end
 
 function main(igg; nx = 16, ny = 16)

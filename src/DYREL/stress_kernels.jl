@@ -3,11 +3,11 @@ compute_stress_DYREL!(stokes, rheology, phase_ratios, λ_relaxation, dt; Pf = no
 
 compute_stress_viscosity_DYREL!(
     stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-    η_inv = nothing, diagnostics = Val(true),
+    η_inv = nothing, viscosity_update = Val(:strain_rate), diagnostics = Val(true),
 ) =
     compute_stress_viscosity_DYREL!(
     Val(ndims(stokes.P)), stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-    η_inv, diagnostics,
+    η_inv, viscosity_update, diagnostics,
 )
 
 # Reciprocal center viscosity read by the harmonic means at vertices and edges. The solvers keep a
@@ -144,7 +144,7 @@ end
 function compute_stress_viscosity_DYREL!(
         ::Val{2},
         stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-        η_inv = nothing, diagnostics = Val(true),
+        η_inv = nothing, viscosity_update = Val(:strain_rate), diagnostics = Val(true),
     )
     ni = size(phase_ratios.vertex)
     @parallel_async (@idx ni) compute_stress_viscosity_DYREL!(
@@ -167,11 +167,110 @@ function compute_stress_viscosity_DYREL!(
         stokes.ΔPψ,
         θc, stokes.R.RP, γ_eff,                             # small pressure correction θc = γ_eff·RP + ΔPψ
         rheology, phase_ratios.center, phase_ratios.vertex, λ_relaxation, dt,
-        viscosity_relaxation, args, viscosity_cutoff, linear_viscosity,
+        viscosity_relaxation, args, viscosity_cutoff, linear_viscosity, viscosity_update,
         periodic_dims(stokes), diagnostics,
     )
     return nothing
 end
+
+# Local εII-based creep viscosity. The elements of each phase's `CompositeRheology` act in
+# series: they carry the same τII and their strain rates add up to the effective strain rate
+# εII_eff = II(ε + τ_old/(2G·dt)). Elasticity and linear creep laws contribute c·τII with a
+# constant compliance c = 1/(2G·dt) + Σ 1/(2η); the nonlinear creep laws are partitioned by
+# `partition_nonlinear`. The creep viscosity is τII over twice the total creep strain rate;
+# `compute_local_stress` adds the elastic part. A point whose iterations do not converge gets
+# η = NaN, which the solver reports.
+@inline function _update_εII_viscosity(εij, τij_o, dt, ratio, rheology, args_ij, η_old, ν, cutoff)
+    ηi = compute_phase_viscosity(rheology, ratio, (εij, τij_o, dt), partitioned_creep_viscosity, args_ij)
+    ηi = continuation_log(ηi, η_old, ν)
+    return clamp(ηi, cutoff...)
+end
+
+@inline function partitioned_creep_viscosity(composite, (εij, τij_o, dt), args)
+    elements = composite.elements
+    c_el = sum(el -> inv_2Gdt(el, dt), elements)
+    c_lin = sum(linear_compliance, elements)
+    εII = second_invariant((εij .+ c_el .* τij_o)...)
+    nonlinear = nonlinear_creep_laws(elements...)
+    # only linear creep laws: the viscosity does not depend on the strain rate
+    isempty(nonlinear) && return inv(2 * c_lin)
+    # No strain rate and no old stress: the limit of vanishing stress, where each nonlinear law
+    # takes its closed-form viscosity at a tiny strain rate (at which power laws do not yet
+    # underflow) and the laws combine harmonically with the linear ones.
+    if iszero(εII)
+        ε_tiny = sqrt(floatmin(εII))
+        return inv(sum(law -> inv(compute_viscosity_εII(law, ε_tiny, args)), nonlinear) + 2 * c_lin)
+    end
+    # a single creep law takes the whole strain rate
+    if length(nonlinear) == 1 && iszero(c_el + c_lin)
+        return compute_viscosity_εII(only(nonlinear), εII, args)
+    end
+    τII, εII_nonlinear = partition_nonlinear(nonlinear, c_el + c_lin, εII, args)
+    return τII / (2 * (εII_nonlinear + c_lin * τII))
+end
+
+@inline inv_2Gdt(el::ConstantElasticity, dt) = inv(2 * el.G.val * dt)
+@inline inv_2Gdt(el, dt) = zero(dt)
+@inline linear_compliance(el::LinearViscous) = inv(2 * el.η.val)
+@inline linear_compliance(el) = 0.0
+
+nonlinear_creep_laws() = ()
+@inline nonlinear_creep_laws(el, rest...) = (nonlinear_creep_law(el)..., nonlinear_creep_laws(rest...)...)
+@inline nonlinear_creep_law(el::GeoParams.AbstractCreepLaw) = (el,)
+@inline nonlinear_creep_law(::LinearViscous) = ()
+@inline nonlinear_creep_law(el) = ()
+
+# Newton iterations for the N nonlinear creep laws in series with a compliance c. The unknowns
+#     y = (ln εII_1, …, ln εII_N, ln τII)
+# solve the residuals, all O(1) in this form,
+#     R_i     = ln τII - ln τII_i(εII_i),             i = 1…N
+#     R_{N+1} = ln(c·τII + Σ εII_i) - ln εII,
+# where τII_i(εII_i) is the stress of law i at its own strain rate. Returns τII and Σ εII_i, or
+# NaNs if the iterations do not converge.
+@inline function partition_nonlinear(laws::NTuple{N, Any}, c, εII, args) where {N}
+    # Starting point: the harmonic split, with each law at its viscosity for the full strain
+    # rate, ηi = τII_i(εII)/(2εII).
+    ηs = map(law -> compute_τII(law, εII; args...) / (2 * εII), laws)
+    τ0 = 2 * εII / (sum(inv, ηs) + 2 * c)
+    y0 = SVector{N + 1}((map(ηi -> log(τ0 / (2 * ηi)), ηs)..., log(τ0)))
+    return partition_newton(laws, c, εII, args, y0)
+end
+
+@inline function partition_newton(laws::NTuple{N, Any}, c, εII, args, y::SVector{M}) where {N, M}
+    for _ in 1:100
+        Δ = partition_newton_step(laws, c, εII, args, y)
+        # cap the step: a full step from a poor guess can leave the range where the laws are
+        # well scaled
+        y = y - clamp.(Δ, -10, 10)
+        maximum(abs, Δ) < 1.0e-12 && return exp(y[M]), sum(exp, y[SOneTo(N)])
+    end
+    return oftype(εII, NaN), oftype(εII, NaN)
+end
+
+@inline function partition_newton_step(laws::NTuple{N, Any}, c, εII, args, y::SVector{M}) where {N, M}
+    ε = ntuple(i -> exp(y[i]), Val(N))
+    lnτ = y[M]
+    τII = exp(lnτ)
+    τ_laws = map((law, εi) -> compute_τII(law, εi; args...), laws, ε)
+    # d ln τII_i / d ln εII_i
+    slopes = map((law, εi, τi) -> dτII_dεII(law, εi; args...) * εi / τi, laws, ε, τ_laws)
+    S = c * τII + sum(ε)
+    R = SVector{M}((map(τi -> lnτ - log(τi), τ_laws)..., log(S / εII)))
+    J = SMatrix{M, M}(
+        ntuple(Val(M * M)) do k
+            i, j = (k - 1) % M + 1, (k - 1) ÷ M + 1 # column-major
+            if i ≤ N
+                j == i ? -slopes[i] : (j == M ? one(τII) : zero(τII))
+            else
+                j ≤ N ? ε[j] / S : c * τII / S
+            end
+        end
+    )
+    return J \ R
+end
+
+@inline _update_viscosity(::Val{:stress}, τij, εdata, args...) = _update_τII_viscosity(τij..., args...)
+@inline _update_viscosity(::Val{:strain_rate}, τij, εdata, args...) = _update_εII_viscosity(εdata..., args...)
 
 # local τII-based creep viscosity, mirroring compute_viscosity_kernel! (τII path, air_phase = 0)
 @inline function _update_τII_viscosity(τxx, τyy, τxy, ratio, rheology, args_ij, η_old, ν, cutoff)
@@ -210,7 +309,7 @@ end
         ΔPψ,
         θc, RP, γ_eff,
         rheology, phase_ratios_center, phase_ratios_vertex, λ_relaxation, dt,
-        ν, visc_args, cutoff, linear_viscosity,
+        ν, visc_args, cutoff, linear_viscosity, viscosity_update,
         periodic, diagnostics,
     )
 
@@ -241,7 +340,7 @@ end
 
         # fused τII-viscosity update at the vertex (reuses in-register stress)
         if !linear_viscosity
-            ηv[I...] = _update_τII_viscosity(τxx_I, τyy_I, τxy_I, ratio, rheology, local_viscosity_args_vertex(visc_args, I...), ηij, ν, cutoff)
+            ηv[I...] = _update_viscosity(viscosity_update, (τxx_I, τyy_I, τxy_I), (εij, τij_o, dt), ratio, rheology, local_viscosity_args_vertex(visc_args, I...), ηij, ν, cutoff)
         end
 
         ## CENTER CALCULATION
@@ -277,7 +376,7 @@ end
 
             # fused τII-viscosity update at the center (reuses in-register stress)
             if !linear_viscosity
-                η[I...] = _update_τII_viscosity(τxx_I, τyy_I, τxy_I, ratio, rheology, local_viscosity_args(visc_args, I...), ηij, ν, cutoff)
+                η[I...] = _update_viscosity(viscosity_update, (τxx_I, τyy_I, τxy_I), (εij, τij_o, dt), ratio, rheology, local_viscosity_args(visc_args, I...), ηij, ν, cutoff)
             end
         end
     end
@@ -646,6 +745,7 @@ function compute_stress_viscosity_DYREL!(
         viscosity_cutoff,
         linear_viscosity;
         η_inv = nothing,
+        viscosity_update = Val(:strain_rate),
         diagnostics = Val(true),
     )
 
@@ -688,6 +788,7 @@ function compute_stress_viscosity_DYREL!(
         args,
         viscosity_cutoff,
         linear_viscosity,
+        viscosity_update,
         periodic_dims(stokes),
         diagnostics,
     )
@@ -729,6 +830,7 @@ end
         visc_args,
         cutoff,
         linear_viscosity,
+        viscosity_update,
         periodic,
         diagnostics,
     )
@@ -881,8 +983,9 @@ end
 
             # the edges above read η_inv, never η, so the center can overwrite η in place
             if !linear_viscosity
-                η[I...] = _update_τII_viscosity(
-                    τxx_I, τyy_I, τzz_I, τyz_I, τxz_I, τxy_I, ratio, rheology, local_viscosity_args(visc_args, I...), ηij, ν, cutoff
+                η[I...] = _update_viscosity(
+                    viscosity_update, (τxx_I, τyy_I, τzz_I, τyz_I, τxz_I, τxy_I), (ε, τij_o, dt),
+                    ratio, rheology, local_viscosity_args(visc_args, I...), ηij, ν, cutoff
                 )
             end
         end

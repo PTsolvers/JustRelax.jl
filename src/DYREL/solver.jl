@@ -39,6 +39,10 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
 - `verbose_DR`: Print Dynamic Relaxation iteration info. Default: `true`.
 - `linear_viscosity`: Whether to use linear viscosity. Default: `false`.
+- `viscosity_update`: How the nonlinear viscosity is refreshed during the iterations: from the
+  strain rate, partitioned among the creep laws and elasticity in series (`:strain_rate`), or
+  from the stress (`:stress`). `:strain_rate` leaves plastic elements out of the partition and
+  does not support parallel elements. Default: `:strain_rate`.
 - `free_surface`: Include the density-gradient free-surface stabilization term. Default: `false`.
 - `update_material`: Recompute viscosity and buoyancy from `rheology`. Set to `false` when
   those fields are prescribed by the caller. Default: `true`.
@@ -144,12 +148,14 @@ function _solve_DYREL!(
         verbose_PH = true,
         verbose_DR = true,
         linear_viscosity = false,
+        viscosity_update = :strain_rate,
         free_surface = false,
         update_material = true,
         kwargs...,
     ) where {N}
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
+    viscosity_update = check_viscosity_update(viscosity_update, rheology, linear_viscosity)
 
     @copy stokes.P0 stokes.P
 
@@ -221,7 +227,7 @@ function _solve_DYREL!(
 
         # compute deviatoric stress, refresh τII viscosity, and assemble θc = γ_eff·RP + ΔPψ in one pass
         linear_viscosity || foreach(copyto!, η_previous, (stokes.viscosity.η, stokes.viscosity.ηv))
-        compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_PH, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv)
+        compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_PH, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, viscosity_update)
         errη = linear_viscosity ? zero(ϵ) : max(
                 viscosity_residual(stokes.viscosity.η, η_previous[1], viscosity_relaxation),
                 viscosity_residual(stokes.viscosity.ηv, η_previous[2], viscosity_relaxation),
@@ -289,9 +295,9 @@ function _solve_DYREL!(
             # its last iteration; the diagnostics (and η_vep for the free surface) are stored there.
             # Two calls with a literal `Val` keep the keyword call statically dispatched.
             if iszero(iter % nout) || itPT > iterMax_DR || flow_bcs.free_surface
-                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(true))
+                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, viscosity_update, diagnostics = Val(true))
             else
-                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(false))
+                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, viscosity_update, diagnostics = Val(false))
             end
             update_stress_halo!(stokes, dim, linear_viscosity)
             free_surface_stress_bcs!(stokes, flow_bcs, dim)
@@ -607,6 +613,38 @@ end
 # recovered from the relaxed update log η_new = log η + ν log(h(τ) / η). The momentum and continuity
 # residuals use the stress of the previous viscosity, so they alone can be small while η is
 # still far from the viscosity its stress implies.
+# The nonlinear viscosity is refreshed in every DR iteration either from the strain-rate
+# invariant (`:strain_rate`, the default) or from the stress invariant of the current stress
+# (`:stress`). For a law whose stress saturates (a yield stress), τII hardly changes with εII,
+# so the stress-based refresh amplifies small stress changes into large viscosity changes and
+# needs a tiny `viscosity_relaxation`; the strain-rate refresh does not. It partitions the
+# strain rate among creep laws and a `ConstantElasticity` in series (see
+# `partitioned_creep_viscosity`). Plastic elements take no part in the partition: plasticity is
+# applied afterwards by `compute_local_stress`, so at a yielding point the creep viscosity is
+# evaluated at a strain rate that also contains the plastic part. Parallel elements are not
+# supported. With `linear_viscosity = true` the viscosity is never refreshed and any rheology is
+# accepted.
+function check_viscosity_update(viscosity_update, rheology, linear_viscosity)
+    viscosity_update in (:stress, :strain_rate) ||
+        throw(ArgumentError("`viscosity_update` must be `:stress` or `:strain_rate`, got `$(repr(viscosity_update))`"))
+    if viscosity_update === :strain_rate && !linear_viscosity
+        all(series_creep_elasticity, rheology) || throw(
+            ArgumentError(
+                "`viscosity_update = :strain_rate` (the default) requires the `CompositeRheology` of every phase to be creep laws in series, with at most one `ConstantElasticity` and any plastic elements; for parallel elements pass `viscosity_update = :stress`",
+            ),
+        )
+    end
+    return Val(viscosity_update)
+end
+
+function series_creep_elasticity(phase)
+    elements = phase.CompositeRheology[1].elements
+    ncreep = count(el -> el isa GeoParams.AbstractCreepLaw, elements)
+    nelastic = count(el -> el isa ConstantElasticity, elements)
+    nplastic = count(el -> !(el isa GeoParams.Parallel) && GeoParams.isplastic(el), elements)
+    return ncreep ≥ 1 && nelastic ≤ 1 && ncreep + nelastic + nplastic == length(elements)
+end
+
 function viscosity_residual(η_new, η_old, ν)
     sum_sq = sum_mpi((a, b) -> abs2(log(a / b)), η_new, η_old)
     return sqrt(sum_sq / sum_mpi(_ -> 1.0, η_old)) / ν

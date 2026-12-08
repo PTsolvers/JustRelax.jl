@@ -31,12 +31,14 @@ function _solve_VariationalDYREL!(
         verbose_PH = true,
         verbose_DR = true,
         linear_viscosity = false,
+        viscosity_update = :strain_rate,
         free_surface = false,
         surface_pressure = nothing,
         kwargs...,
     ) where {N}
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
+    viscosity_update = check_viscosity_update(viscosity_update, rheology, linear_viscosity)
 
     N == 3 && reject_periodic_bcs(flow_bcs, "`solve_VariationalDYREL!` in 3D")
     dim = Val(N)
@@ -162,7 +164,7 @@ function _solve_VariationalDYREL!(
         errη = zero(ϵ)
         if !linear_viscosity
             copyto!(η_previous, stokes.viscosity.η)
-            update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
+            update_viscosity_VS!(viscosity_update, stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff, dt; relaxation = viscosity_relaxation, air_phase)
             # only the rock viscosity is part of the solution
             errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
         end
@@ -266,7 +268,7 @@ function _solve_VariationalDYREL!(
                 compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(false))
             end
             if !linear_viscosity
-                update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
+                update_viscosity_VS!(viscosity_update, stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff, dt; relaxation = viscosity_relaxation, air_phase)
             end
             # exchange vertex-stress halos (+ vertex viscosity, refreshed above) before the momentum
             # kernel reads them, matching the non-variational solver
@@ -429,3 +431,8 @@ function update_variational_stress_halo!(stokes, ::Val{3}, linear_viscosity)
     linear_viscosity || update_halo_synced!(stokes.viscosity.η)
     return nothing
 end
+
+update_viscosity_VS!(::Val{:stress}, stokes, phase_ratios, ϕ, args, rheology, cutoff, dt; kwargs...) =
+    update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, cutoff; kwargs...)
+update_viscosity_VS!(::Val{:strain_rate}, stokes, phase_ratios, ϕ, args, rheology, cutoff, dt; kwargs...) =
+    update_viscosity_partitioned!(stokes, phase_ratios, ϕ, args, rheology, cutoff, dt; kwargs...)

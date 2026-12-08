@@ -367,7 +367,6 @@ end
     end
     @test all(isfinite, λmaxVx)
     @test all(isfinite, λmaxVy)
-
     stretched = Geometry(Array, [0.0, 0.05, 0.2, 0.6, 1.0], [0.0, 0.1, 0.3, 0.7, 1.0]; distributed = false)
     JustRelax2D.Gershgorin_Stokes2D_SchurComplement!(
         Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, phase_ratios, ϕ, rheology, stretched.di, 1.0

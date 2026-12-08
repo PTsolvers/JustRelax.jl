@@ -12,10 +12,10 @@ end
 
 ## 3D KERNELS
 
-@parallel_indices (I...) function compute_flux!(
+@parallel_indices (i, j, k) function compute_flux!(
         qTx::AbstractArray{_T, 3}, qTy, qTz, qTx2, qTy2, qTz2, T, K, θr_dτ, _di, bc_flux, periodic
     ) where {_T}
-    i, j, k = I
+    I = (i, j, k)
     nx, ny, nz = size(θr_dτ)
 
     if all(I .≤ size(qTx))
@@ -161,7 +161,7 @@ end
     return nothing
 end
 
-@parallel_indices (I...) function update_T!(
+@parallel_indices (i, j, k) function update_T!(
         T::AbstractArray{_T, 3},
         Told,
         qTx,
@@ -175,7 +175,7 @@ end
         _dt,
         _di,
     ) where {_T}
-    i, j, k = I
+    I = (i, j, k)
     _dx, _dy, _dz = @dxi(_di, I...)
 
     I1 = I .+ 1

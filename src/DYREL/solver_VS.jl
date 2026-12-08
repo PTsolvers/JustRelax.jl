@@ -36,7 +36,7 @@ function _solve_VariationalDYREL!(
         kwargs...,
     ) where {N}
 
-    check_periodic_bcs(stokes, flow_bcs, igg, grid.di.center)
+    check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
 
     N == 3 && reject_periodic_bcs(flow_bcs, "`solve_VariationalDYREL!` in 3D")
     dim = Val(N)
@@ -145,6 +145,8 @@ function _solve_VariationalDYREL!(
 
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : similar(stokes.viscosity.η)
+    # viscosity the current Gershgorin bound was computed from
+    η_bound = linear_viscosity ? nothing : copy(stokes.viscosity.η)
 
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
@@ -240,6 +242,7 @@ function _solve_VariationalDYREL!(
         if !iszero(free_surface)
             Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end])
             update_dτV_α_β!(dyrel)
+            linear_viscosity || copyto!(η_bound, stokes.viscosity.η)
         end
         while (err_vel > ϵ_vel && itPT ≤ iterMax_DR)
             itPT += 1
@@ -269,6 +272,11 @@ function _solve_VariationalDYREL!(
             # kernel reads them, matching the non-variational solver
             update_variational_stress_halo!(stokes, dim, linear_viscosity)
             linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
+            if !linear_viscosity && viscosity_outgrew_bound(stokes.viscosity.η, η_bound)
+                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+                update_dτV_α_β!(dyrel)
+                copyto!(η_bound, stokes.viscosity.η)
+            end
             @. θc = dyrel.γ_eff * stokes.R.RP + stokes.ΔPψ
             N == 3 && update_halo_synced!(θc)
 
@@ -322,6 +330,7 @@ function _solve_VariationalDYREL!(
 
                 # Optimal pseudo-time steps - can be replaced by AD
                 Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+                linear_viscosity || copyto!(η_bound, stokes.viscosity.η)
 
                 # Select dτ
                 update_dτV_α_β!(dyrel)

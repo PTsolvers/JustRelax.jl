@@ -1,0 +1,19 @@
+name = "justrelax_verification"
+version = "0.1.0"
+defaultTargets = ["JustRelax"]
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4.git"
+rev = "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"
+
+[[lean_lib]]
+name = "JustRelax"
+
+[[lean_exe]]
+name = "exportOperators"
+root = "ExportOperators"
+
+[[lean_exe]]
+name = "exportAverages"
+root = "ExportAverages"

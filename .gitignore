@@ -76,4 +76,8 @@ _pubbot/.cache
 !/miniapps/
 !/src/
 !/test/
+!/verification/
 /*.jl
+
+# Lean build output
+verification/.lake/

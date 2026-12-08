@@ -276,16 +276,18 @@ function periodic_dims end
 end
 
 """
-    check_periodic_bcs(stokes, bcs, igg, di_center)
+    check_periodic_bcs(stokes, bcs, igg, di)
 
 Throw unless the periodic directions of `bcs` are ones the solver can actually solve.
 
 The momentum row of a periodic seam only exists if `stokes` was allocated for it, which is what
 `StokesArrays(backend, ni, bcs)` does; a `stokes` built without the boundary conditions leaves that
-row out and the seam velocity is then frozen at its initial value. The other two conditions mark
-combinations that are not implemented rather than ones that are wrong in principle.
+row out and the seam velocity is then frozen at its initial value. On a nonuniform grid (`di`
+as in `grid.di`) the velocity ghost nodes of a periodic direction must be the wrapped boundary
+cells, which `Geometry(TA, xvi...; periodic)` provides, or the seam stencils use the wrong
+spacing. Multiple MPI ranks are not implemented rather than wrong in principle.
 """
-function check_periodic_bcs(stokes, bcs::AbstractFlowBoundaryConditions, igg, di_center)
+function check_periodic_bcs(stokes, bcs::AbstractFlowBoundaryConditions, igg, di)
     bc_periodic = periodic_dims(bcs)
     any(bc_periodic) || return nothing
 
@@ -303,14 +305,20 @@ function check_periodic_bcs(stokes, bcs::AbstractFlowBoundaryConditions, igg, di
     )
 
     for (d, isperiodic) in enumerate(bc_periodic)
-        isperiodic && di_center[d] isa AbstractVector && error(
-            "Periodic boundary conditions require uniform grid spacing in the periodic \
-            direction; direction $d has a variable cell-center spacing. The seam face spans the \
-            wrap, so a single spacing value has to describe it."
+        isperiodic && !wrapped_ghosts(di, d) && error(
+            "Periodic direction $d has a nonuniform grid whose velocity ghost nodes are not \
+            the wrapped boundary cells. Build the grid with `Geometry(TA, xvi...; periodic)`, \
+            marking direction $d periodic."
         )
     end
     return nothing
 end
+
+# Whether the ghost spacing across the boundary of direction `d` equals the distance across
+# its periodic seam, read from a velocity component transverse to `d`.
+wrapped_ghosts(di, d) = wrapped_ghosts(di.center[d], di.velocity[d == 1 ? 2 : 1][d])
+wrapped_ghosts(::Number, _) = true
+wrapped_ghosts(dc::AbstractVector, dvel) = Array(dvel)[1] ≈ Array(dc)[end] ≈ Array(dvel)[end]
 
 # The flow boundary conditions sit at a different position in each `solve!` signature, so the
 # guards below pick them out of the argument tuple by type. `nothing` means the call has none,

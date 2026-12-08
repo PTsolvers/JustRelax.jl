@@ -139,6 +139,12 @@ end
         @test all(τ_corr ./ τy .≈ τ_trial ./ τII_trial)
         # plastic strain rate is λ ∂Q/∂τ with ∂Q/∂τij = τij / (2τII)
         @test all(λdQdτ .≈ λ .* τ_trial ./ (2 * τII_trial))
+        # regularized: at λ = F / (η dτ_r + η_reg) the corrected stress exceeds τy by η_reg λ
+        η_reg = 0.5 * η * dτ_r
+        λ_reg = F / (η * dτ_r + η_reg)
+        dτ_pl, λ, _ = JR2.compute_dτ_pl(τ, dτ, τy, τII_trial, η, λ_reg, η_reg, dτ_r, 0.0)
+        @test λ ≈ λ_reg
+        @test τII_ps((τ .+ dτ_pl)...) ≈ τy + η_reg * λ_reg
 
         # effective viscosity τII / (2εII), falling back to η for a rigid cell
         @test JR2.effective_viscosity(3.0, 0.5, 7.0) ≈ 3.0

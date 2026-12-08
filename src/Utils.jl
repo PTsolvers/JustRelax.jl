@@ -830,6 +830,10 @@ function maximum_mpi(A)
     return MPI.Allreduce(max_l, MPI.MAX, MPI.COMM_WORLD)
 end
 
+function maximum_mpi(f::F, A, Bs...) where {F <: Function}
+    return MPI.Allreduce(mapreduce(f, max, A, Bs...), MPI.MAX, MPI.COMM_WORLD)
+end
+
 @inline global_grid_size(::Val{2}) = nx_g(), ny_g()
 @inline global_grid_size(::Val{3}) = nx_g(), ny_g(), nz_g()
 @inline global_grid_size(::Val{N}) where {N} = error("Unsupported dimension $N")

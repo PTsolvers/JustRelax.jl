@@ -96,7 +96,7 @@ end
 
     @testset "no-slip velocity vanishes at the walls of a nonuniform grid" begin
         # The ghost and first interior node straddle the wall at unequal distances unless the
-        # ghost mirrors the node.
+        # ghost mirrors the node (`verification/JustRelax/Ghosts.lean`, `no_slip_needs_mirror`).
         stokes = StokesArrays(backend, grid.ni)
         nx, ny = grid.ni
         stokes.V.Vx .= PTArray(backend)([1.0 + i + 0.3 * j^2 for i in 1:(nx + 1), j in 1:(ny + 2)])

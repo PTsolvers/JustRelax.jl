@@ -1,0 +1,66 @@
+name: FormalVerification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "verification/**"
+      - "test/fixtures/**"
+      - "test/helpers_lean_*.jl"
+      - "src/MiniKernels.jl"
+      - "src/grid/**"
+      - "src/stokes/**"
+      - "src/DYREL/**"
+      - "src/thermal_diffusion/**"
+      - "src/boundaryconditions/**"
+      - ".github/workflows/FormalVerification.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "verification/**"
+      - "test/fixtures/**"
+      - "test/helpers_lean_*.jl"
+      - "src/MiniKernels.jl"
+      - "src/grid/**"
+      - "src/stokes/**"
+      - "src/DYREL/**"
+      - "src/thermal_diffusion/**"
+      - "src/boundaryconditions/**"
+      - ".github/workflows/FormalVerification.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proofs:
+    # Ubuntu 22.04 allows bubblewrap's unprivileged user namespaces.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: verification
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Lean version manager and proof sandbox
+        run: |
+          curl -fsSL https://elan.lean-lang.org/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+      - name: Fetch locked dependencies and proof cache
+        run: lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum
+      - name: Build proofs
+        run: lake build
+      - name: Replay proofs and reject nonstandard axioms
+        # Accepts only propext, Quot.sound and Classical.choice; `sorry` is rejected.
+        run: lake check
+      - name: Regenerate Julia reference cases
+        run: |
+          lake exe exportOperators > ../test/fixtures/lean_operators.tsv
+          lake exe exportAverages > ../test/fixtures/lean_averages.tsv
+          git diff --exit-code -- ../test/fixtures

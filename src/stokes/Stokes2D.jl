@@ -299,6 +299,7 @@ function _solve!(
             args,
         )
         center2vertex!(stokes.τ.xy, stokes.τ.xy_c)
+        @parallel (@idx maximum(size(stokes.τ.xy))) free_slip_shear_stress!(stokes.τ.xy, flow_bcs.free_slip)
         update_halo!(stokes.τ.xy)
         free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
 
@@ -509,7 +510,7 @@ function _solve!(
                 @strain_increment(stokes)...,
                 stokes.∇U,
                 @displacement(stokes)...,
-                _di.center,
+                _di.vertex,
                 _di.velocity[1],
                 _di.velocity[2],
             )

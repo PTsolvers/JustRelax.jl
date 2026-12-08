@@ -109,19 +109,19 @@ end
         return _d_xa(xx, ϕ.center, dx, i, j, k) +
             dy * (weighted3(xy, ϕ.xy, i + 1, j + 1, k) - weighted3(xy, ϕ.xy, i + 1, j, k)) +
             dz * (weighted3(xz, ϕ.xz, i + 1, j, k + 1) - weighted3(xz, ϕ.xz, i + 1, j, k)) -
-            variational_pressure_gradient(P, ϕ, Val(1), dx, i, j, k) - _d_xa(θ, ϕ.center, dx, i, j, k) - _av_xa(ρg[1], ϕ.center, i, j, k)
+            variational_pressure_gradient(P, ϕ, Val(1), dx, i, j, k) - _d_xa(θ, ϕ.center, dx, i, j, k) - _face_body_force(ρg[1], ϕ.center, ϕ.Vx[i + 1, j, k], Val(1), i, j, k)
     elseif d == 2
         dy = @dy(dc, j)
         return _d_ya(yy, ϕ.center, dy, i, j, k) +
             dx * (weighted3(xy, ϕ.xy, i + 1, j + 1, k) - weighted3(xy, ϕ.xy, i, j + 1, k)) +
             dz * (weighted3(yz, ϕ.yz, i, j + 1, k + 1) - weighted3(yz, ϕ.yz, i, j + 1, k)) -
-            variational_pressure_gradient(P, ϕ, Val(2), dy, i, j, k) - _d_ya(θ, ϕ.center, dy, i, j, k) - _av_ya(ρg[2], ϕ.center, i, j, k)
+            variational_pressure_gradient(P, ϕ, Val(2), dy, i, j, k) - _d_ya(θ, ϕ.center, dy, i, j, k) - _face_body_force(ρg[2], ϕ.center, ϕ.Vy[i, j + 1, k], Val(2), i, j, k)
     else
         dz = @dz(dc, k)
         return _d_za(zz, ϕ.center, dz, i, j, k) +
             dx * (weighted3(xz, ϕ.xz, i + 1, j, k + 1) - weighted3(xz, ϕ.xz, i, j, k + 1)) +
             dy * (weighted3(yz, ϕ.yz, i, j + 1, k + 1) - weighted3(yz, ϕ.yz, i, j, k + 1)) -
-            variational_pressure_gradient(P, ϕ, Val(3), dz, i, j, k) - _d_za(θ, ϕ.center, dz, i, j, k) - _av_za(ρg[3], ϕ.center, i, j, k) +
+            variational_pressure_gradient(P, ϕ, Val(3), dz, i, j, k) - _d_za(θ, ϕ.center, dz, i, j, k) - _face_body_force(ρg[3], ϕ.center, ϕ.Vz[i, j, k + 1], Val(3), i, j, k) +
             V[3][i + 1, j + 1, k + 1] * _d_za(ρg[3], ϕ.center, dz, i, j, k) * dt
     end
 end
@@ -163,7 +163,7 @@ function Gershgorin_variational!(::Val{3}, dyrel, stokes, phases, ϕ, rheology, 
     ni = size(stokes.P)
     @parallel (@idx ni) cld.(ni, (32, 4, 1)) (32, 4, 1) _Gershgorin_Stokes3D_SchurComplement!(
         dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz,
-        stokes.viscosity.η, dyrel.γ_eff, di.center, di.vertex,
+        stokes.viscosity.η, dyrel.γ_eff, di.center, di.vertex, di.velocity,
         phases.center, phases.yz, phases.xz, phases.xy, rheology, dt, ϕ, ρg,
     )
     return nothing

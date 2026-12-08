@@ -225,9 +225,9 @@ function _flat_surface_ratios(ni, jcut, frac)
 end
 
 # A column at rest under a flat free surface. `ρ = g = 1` and the cells are unit
-# squares, so the exact pressure of a full cell is its depth below the surface, and
-# the exact `ϕ.center * P` of the cut cell is half its rock thickness — half a cell
-# in the stored, ϕ-divided convention the momentum operator works in.
+# squares, so `ϕ.center * P`, the pressure the momentum operator sees, is the depth of
+# the cell centre below the surface; in a cut cell whose centre lies above the surface
+# it is zero.
 function _hydrostatic_column(igg, frac; ni = (4, 8), jcut = 5, start_at_rest = true)
     grid = Geometry(ni, Float64.(ni))
     rheology = (
@@ -247,8 +247,7 @@ function _hydrostatic_column(igg, frac; ni = (4, 8), jcut = 5, start_at_rest = t
     stokes = StokesArrays(CPUBackend, ni)
     for j in axes(stokes.P, 2), i in axes(stokes.P, 1)
         f = ϕ.center[i, j]
-        ytop = min(h, float(j))
-        stokes.P[i, j] = iszero(f) ? 0.0 : ((h - (j - 1)) + (h - ytop)) / 2 / f
+        stokes.P[i, j] = iszero(f) ? 0.0 : max(h - (j - 0.5), 0.0) / f
     end
     exact = copy(stokes.P)
     start_at_rest || fill!(stokes.P, 0.0)
@@ -280,24 +279,11 @@ end
         # cell above or below its centre.
         @test maximum(abs, stokes.V.Vy) < 1.0e-8
 
-        # `isvalid_c` keeps the cut cell only while all four of its faces carry
-        # liquid. Its top `Vy` control volume straddles the two cell halves either
-        # side of the cell centre, so it runs dry as soon as the surface does.
-        if frac > 0.5
-            @test stokes.P ≈ exact atol = 1.0e-8
-            # ϕ.center * P is the pressure the momentum operator sees; in the cut
-            # cell it is the mean pressure over the rock it holds.
-            @test ϕ.center[2, 6] * stokes.P[2, 6] ≈ frac / 2 atol = 1.0e-8
-        else
-            # Eliminating the cut cell takes its weight out of the column, and every
-            # pressure below is short by the half-thickness of rock it held. This is
-            # the accuracy the null-space rule costs at a free surface.
-            @test stokes.P[2, 6] == 0.0
-            @test all(
-                isapprox(exact[i, j] - stokes.P[i, j], frac / 2; atol = 1.0e-8)
-                    for j in 1:5, i in axes(stokes.P, 1)
-            )
-        end
+        # The body force on each `Vy` face is weighted by the face's own rock
+        # fraction, so the column is exact whether or not the cut cell survives
+        # `isvalid_c`, which drops it once its top `Vy` face runs dry (frac ≤ 0.5).
+        @test stokes.P ≈ exact atol = 1.0e-8
+        frac ≤ 0.5 && @test stokes.P[2, 6] == 0.0
     end
 end
 
@@ -402,16 +388,7 @@ end
     iters = map((0.95, 0.5, 0.05)) do frac
         stokes, ϕ, exact, result = _hydrostatic_column(TEST_IGG, frac; start_at_rest = false)
         @test result.converged
-        # Where the cut cell survives `isvalid_c` the column is exact; where it does
-        # not, the whole column below sits `ρg·dz·ϕ.center/2` low, uniformly.
-        if frac > 0.5
-            @test stokes.P ≈ exact atol = 1.0e-8
-        else
-            @test all(
-                isapprox(exact[i, j] - stokes.P[i, j], frac / 2; atol = 1.0e-8)
-                    for j in 1:5, i in axes(stokes.P, 1)
-            )
-        end
+        @test stokes.P ≈ exact atol = 1.0e-8
         result.iter
     end
     @test maximum(iters) < 2 * minimum(iters)

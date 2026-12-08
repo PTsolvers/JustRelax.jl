@@ -367,7 +367,18 @@ end
     end
     @test all(isfinite, λmaxVx)
     @test all(isfinite, λmaxVy)
-
+    stretched = Geometry(Array, [0.0, 0.05, 0.2, 0.6, 1.0], [0.0, 0.1, 0.3, 0.7, 1.0]; distributed = false)
+    JustRelax2D.Gershgorin_Stokes2D_SchurComplement!(
+        Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, phase_ratios, ϕ, rheology, stretched.di, 1.0
+    )
+    i, j = 2, 2
+    dc, dv, dvel = stretched.di.center, stretched.di.vertex, stretched.di.velocity
+    @test Dx[i, j] ≈ harm(i + 1, j + 1) / (dv[2][j] * dvel[1][2][j + 1]) +
+        harm(i + 1, j) / (dv[2][j] * dvel[1][2][j]) +
+        4 / 3 * (η[i + 1, j] / dv[1][i + 1] + η[i, j] / dv[1][i]) / dc[1][i]
+    @test Dy[i, j] ≈ harm(i + 1, j + 1) / (dv[1][i] * dvel[2][1][i + 1]) +
+        harm(i, j + 1) / (dv[1][i] * dvel[2][1][i]) +
+        4 / 3 * (η[i, j + 1] / dv[2][j + 1] + η[i, j] / dv[2][j]) / dc[2][j]
 end
 
 @testset "Variational DYREL cut-cell convergence rate" begin

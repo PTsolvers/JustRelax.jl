@@ -184,10 +184,8 @@ end
 
 @testset "heatdiffusion_PT! runs on a non-uniform grid" begin
     # src/thermal_diffusion/DiffusionPT_solver.jl: update_T!/check_res! must divide the
-    # flux divergence by the thermal cell width, `grid._di.vertex` (one entry per cell).
-    # `grid._di.center` is one entry shorter (the gaps between interior cell centers)
-    # and throws a BoundsError as soon as the grid spacing is a genuine vector instead
-    # of a repeated scalar.
+    # flux divergence by the thermal cell width, `grid._di.vertex` (one entry per cell),
+    # not by the center-to-center distances in `grid._di.center`.
     xv = [0.0, 0.2, 0.5, 0.6, 1.0, 1.3, 1.45, 1.8] .* 1.0e3
     yv = [0.0, 0.1, 0.35, 0.45, 0.7, 0.8, 1.0] .* 1.0e3
     nx, ny = length(xv) - 1, length(yv) - 1

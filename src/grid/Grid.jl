@@ -144,14 +144,16 @@ end
 # Velocity helper grids for the particle advection
 
 """
-    velocity_grids(xci, xvi, di)
+    velocity_grids(xci, xvi, di; periodic)
 
 Build staggered velocity coordinates from cell-centered and vertex grids.
 
 For each velocity component, the coordinate along that component lives on vertices,
 while the transverse directions are extended with one ghost point on either side.
 Both uniform spacings and nonuniform spacing vectors are supported in 2D and 3D.
-With spacing vectors, a ghost point mirrors the boundary cell center across the boundary.
+With spacing vectors, a ghost point mirrors the boundary cell center across the boundary,
+or, in a direction marked `true` in `periodic` (default: none), is the opposite boundary
+cell center shifted by the domain length.
 
 # Arguments
 - `xci`: Cell-centered coordinates in each direction.
@@ -169,12 +171,19 @@ function velocity_grids(xci, xvi, di::NTuple{2, Number})
 end
 
 # Cell centers `xc` with one ghost center beyond each boundary vertex of `xv`: the boundary cell
-# center mirrored across that vertex.
-ghost_centers(xc, xv) = vcat(2xv[1] - xc[1], xc, 2xv[end] - xc[end])
+# mirrored across that vertex or, across a periodic seam, the opposite boundary cell shifted by
+# the domain length.
+function ghost_centers(xc, xv, periodic::Bool)
+    L = xv[end] - xv[1]
+    lo, hi = periodic ? (xc[end] - L, xc[1] + L) : (2xv[1] - xc[1], 2xv[end] - xc[end])
+    return vcat(lo, xc, hi)
+end
 
-function velocity_grids(xci, xvi, ::NTuple{2, T}) where {T <: AbstractVector}
-    xghost = ghost_centers(xci[1], xvi[1])
-    yghost = ghost_centers(xci[2], xvi[2])
+function velocity_grids(
+        xci, xvi, ::NTuple{2, T}; periodic = (false, false)
+    ) where {T <: AbstractVector}
+    xghost = ghost_centers(xci[1], xvi[1], periodic[1])
+    yghost = ghost_centers(xci[2], xvi[2], periodic[2])
 
     grid_vx = xvi[1], yghost
     grid_vy = xghost, xvi[2]
@@ -200,10 +209,12 @@ function velocity_grids(xci, xvi, di::NTuple{3, Number})
     return grid_vx, grid_vy, grid_vz
 end
 
-function velocity_grids(xci, xvi, ::NTuple{3, T}) where {T <: AbstractVector}
-    xghost = ghost_centers(xci[1], xvi[1])
-    yghost = ghost_centers(xci[2], xvi[2])
-    zghost = ghost_centers(xci[3], xvi[3])
+function velocity_grids(
+        xci, xvi, ::NTuple{3, T}; periodic = (false, false, false)
+    ) where {T <: AbstractVector}
+    xghost = ghost_centers(xci[1], xvi[1], periodic[1])
+    yghost = ghost_centers(xci[2], xvi[2], periodic[2])
+    zghost = ghost_centers(xci[3], xvi[3], periodic[3])
 
     grid_vx = xvi[1], yghost, zghost
     grid_vy = xghost, xvi[2], zghost

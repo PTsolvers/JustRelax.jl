@@ -351,7 +351,7 @@ function adiabatic_MPI(; n_g = 34, dt = 1.0e-2)
     stokes_g = StokesArrays(backend, ni_g)
     fill_stokes!(stokes_g, grid_g)
     thermal_g = ThermalArrays(backend, ni_g)
-    JR2K.adiabatic_heating!(thermal_g, stokes_g, rheology, nothing, inv(dt), grid_g.xci)
+    JR2K.adiabatic_heating!(thermal_g, stokes_g, rheology, nothing, inv(dt), grid_g.di.center, (false, false))
     A_g = Array(thermal_g.adiabatic)
 
     # the test above skips itself on GPU backends without initializing MPI

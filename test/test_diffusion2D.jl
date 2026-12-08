@@ -212,6 +212,21 @@ end
         @test_throws "stokes" solve((K, ρCp), spacing; stokes = nothing)
         @test_throws "phase" solve((K, ρCp), spacing; phase = nothing)
     end
+    # adiabatic heating wraps across a horizontal periodic seam; the pressure is not periodic vertically
+    solve_periodic(periodic, no_flux) = heatdiffusion_PT!(
+        thermal, pt, TemperatureBoundaryConditions(; no_flux, periodic), rheology, args, dt, Geometry(ni, li);
+        kwargs = (; igg, stokes = StokesArrays(backend, ni), iterMax = 1, verbose = false),
+    )
+    @test @suppress(
+        solve_periodic(
+            (left = true, right = true, top = false, bot = false),
+            (left = false, right = false, top = true, bot = true),
+        )
+    ) isa NamedTuple
+    @test_throws "vertical" solve_periodic(
+        (left = false, right = false, top = true, bot = true),
+        (left = true, right = true, top = false, bot = false),
+    )
     finalize_global_grid(; finalize_MPI = false)
 end
 

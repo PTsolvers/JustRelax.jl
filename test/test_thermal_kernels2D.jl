@@ -480,17 +480,43 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
             thermal = ThermalArrays(backend, ni)
             # steady rise: with P0 = P, only the advective part remains
             copyto!(stokes.P0, Pl)
-            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.xci)
+            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false))
             @test Array(thermal.adiabatic) ≈ α_mix .* u∇P
             P0h = Pl .- [0.1 * cos(i * j) for i in 1:nx, j in 1:ny]
             copyto!(stokes.P0, P0h)
-            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.xci)
+            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false))
             @test Array(thermal.adiabatic) ≈ α_mix .* ((Pl .- P0h) ./ dt .+ u∇P)
+            # P is quadratic: the three-point difference is exact away from the boundary
+            Pq = [xc[i]^2 - 2 * yc[j]^2 for i in 1:nx, j in 1:ny]
+            copyto!(stokes.P, Pq)
+            copyto!(stokes.P0, Pq)
+            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false))
+            u∇Pq = 2 .* xc .* ux .- 4 .* yc' .* uy
+            inner = (2:(nx - 1), 2:(ny - 1))
+            @test Array(thermal.adiabatic)[inner...] ≈ (α_mix .* u∇Pq)[inner...]
+        end
+        # periodic in x: a seam cell's missing neighbor is the opposite boundary cell, shifted
+        # by one period, so a quadratic in the unwrapped coordinate is differentiated exactly
+        g = Geometry(PTArray(backend), xv_nu, yv_nu)
+        xc, L = Array(g.xci[1]), xv_nu[end] - xv_nu[1]
+        f(x) = x^2 - 3x
+        stokes = StokesArrays(backend, ni)
+        copyto!(stokes.V.Vx, Vxh)
+        copyto!(stokes.V.Vy, Vyh)
+        thermal = ThermalArrays(backend, ni)
+        for (iseam, ishift, shift) in ((1, nx, -L), (nx, 1, L))
+            xs = copy(xc)
+            xs[ishift] += shift
+            Pq = [f(xs[i]) for i in 1:nx, _ in 1:ny]
+            copyto!(stokes.P, Pq)
+            copyto!(stokes.P0, Pq)
+            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (true, false))
+            @test Array(thermal.adiabatic)[iseam, :] ≈ α_mix[iseam, :] .* (2 * xc[iseam] - 3) .* ux[iseam, :]
         end
         # without Stokes arrays there is no pressure change to heat from
         thermal = ThermalArrays(backend, ni)
         copyto!(thermal.adiabatic, Ah)
-        JR2K.adiabatic_heating!(thermal, nothing, rheology, phase_ratios.center, inv(dt), grid.xci)
+        JR2K.adiabatic_heating!(thermal, nothing, rheology, phase_ratios.center, inv(dt), grid.di.center, (false, false))
         @test Array(thermal.adiabatic) == Ah
     end
 

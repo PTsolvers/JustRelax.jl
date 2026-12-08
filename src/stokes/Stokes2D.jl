@@ -67,6 +67,7 @@ function _solve!(
     (; ϵ_rel, ϵ_abs, r, θ_dτ) = pt_stokes
     (; η) = stokes.viscosity
     ni = size(stokes.P)
+    @copy stokes.P0 stokes.P
 
     # ~preconditioner
     ητ = deepcopy(η)
@@ -219,6 +220,7 @@ function _solve!(
     (; ϵ_rel, ϵ_abs, r, θ_dτ) = pt_stokes
     (; η, η_vep) = stokes.viscosity
     ni = size(stokes.P)
+    @copy stokes.P0 stokes.P
 
     # ~preconditioner
     ητ = deepcopy(η)

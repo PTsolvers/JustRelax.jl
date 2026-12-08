@@ -36,6 +36,14 @@ else
     JustPIC.CPU
 end
 
+const JR3K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax3D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax3D
+else
+    JustRelax.JustRelax3D
+end
+
 # HELPER FUNCTIONS ---------------------------------------------------------------
 @parallel_indices (i, j, k) function init_T!(T, z)
     T[i, j, k + 1] = z[k] * (1900.0 - 1600.0) / minimum(z) + 1600.0
@@ -147,6 +155,65 @@ function diffusion_3D(;
     finalize_global_grid(; finalize_MPI = finalize_MPI)
 
     return thermal
+end
+
+@testset "Prescribed flux enters the residual in 3D" begin
+    ni = (3, 3, 3)
+    grid = Geometry(ni, (1.0, 1.0, 1.0))
+    thermal = ThermalArrays(backend, ni)
+    thermal.qTx2 .= NaN
+    thermal.qTy2 .= NaN
+    thermal.qTz2 .= NaN
+    K, θ, ρCp = @ones(ni...), @zeros(ni...), @ones(ni...)
+    flux = (left = 1.0, right = -2.0, front = 3.0, back = -4.0, bot = 5.0, top = -6.0)
+    @parallel (@idx (ni .+ 1)) JR3K.compute_flux!(
+        thermal.qTx, thermal.qTy, thermal.qTz,
+        thermal.qTx2, thermal.qTy2, thermal.qTz2,
+        thermal.T, K, θ, grid._di, flux, (left = false, right = false, front = false, back = false, top = false, bot = false),
+    )
+    qx, qy, qz = Array(thermal.qTx2), Array(thermal.qTy2), Array(thermal.qTz2)
+    @test all(==(flux.left), qx[1, :, :]) && all(==(flux.right), qx[end, :, :])
+    @test all(==(flux.front), qy[:, 1, :]) && all(==(flux.back), qy[:, end, :])
+    @test all(==(flux.bot), qz[:, :, 1]) && all(==(flux.top), qz[:, :, end])
+    dirichlet = (; mask = nothing)
+    @parallel (@idx ni) JR3K.check_res!(
+        thermal.ResT, thermal.T, thermal.Told,
+        thermal.qTx2, thermal.qTy2, thermal.qTz2,
+        thermal.H, thermal.shear_heating, ρCp, dirichlet, 1.0, grid._di.vertex,
+    )
+    @test Array(thermal.ResT)[1, 1, 1] ≈ flux.left * ni[1] + flux.front * ni[2] + flux.bot * ni[3]
+end
+
+@testset "Periodic seam flux on a stretched grid in 3D" begin
+    ni = (5, 3, 4)
+    # boundary cells of unequal width on every axis; seam distances 0.3, 0.3 and 0.25
+    xv = [0.0, 0.1, 0.3, 0.6, 1.0, 1.5]
+    yv = [0.0, 0.2, 0.5, 0.9]
+    zv = [0.0, 0.4, 0.5, 0.6, 0.7]
+    grid = Geometry(typeof(@zeros(1)), xv, yv, zv; distributed = false)
+    thermal = ThermalArrays(backend, ni)
+    T = zeros((ni .+ 2)...)
+    T[2:(end - 1), 2:(end - 1), 2:(end - 1)] .= [Float64(i^2 + 3j - 2k^2) for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
+    thermal.T .= PTArray(backend)(T)
+    periodic = (left = true, right = true, front = true, back = true, top = true, bot = true)
+    n = maximum(size(thermal.T))
+    @parallel (@idx (n, n)) JR3K.periodic_boundary!(thermal.T, periodic)
+    K = [1.0 + i + 2j + 3k for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
+    @parallel (@idx (ni .+ 1)) JR3K.compute_flux!(
+        thermal.qTx, thermal.qTy, thermal.qTz, thermal.qTx2, thermal.qTy2, thermal.qTz2,
+        thermal.T, PTArray(backend)(K), @zeros(ni...), grid._di,
+        (left = false, right = false, front = false, back = false, top = false, bot = false), periodic,
+    )
+    T = Array(thermal.T)[2:(end - 1), 2:(end - 1), 2:(end - 1)]
+    # Both copies of each seam face carry the flux between the two boundary cells.
+    qx = -(K[1, :, :] + K[end, :, :]) / 2 .* (T[1, :, :] - T[end, :, :]) / 0.3
+    qy = -(K[:, 1, :] + K[:, end, :]) / 2 .* (T[:, 1, :] - T[:, end, :]) / 0.3
+    qz = -(K[:, :, 1] + K[:, :, end]) / 2 .* (T[:, :, 1] - T[:, :, end]) / 0.25
+    for (q, seam, d) in ((thermal.qTx2, qx, 1), (thermal.qTy2, qy, 2), (thermal.qTz2, qz, 3))
+        q = Array(q)
+        @test selectdim(q, d, 1) ≈ seam
+        @test selectdim(q, d, size(q, d)) ≈ seam
+    end
 end
 
 @testset "heatdiffusion_PT! runs on a non-uniform grid" begin

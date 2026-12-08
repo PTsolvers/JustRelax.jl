@@ -129,7 +129,7 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         K = to_device(fill(k0, ni))
         θ = to_device(fill(0.6, ni))
         @parallel (@idx ni .+ 1) JR2K.compute_flux!(
-            @qT(thermal)..., @qT2(thermal)..., thermal.T, K, θ, _di, no_flux_bc
+            @qT(thermal)..., @qT2(thermal)..., thermal.T, K, θ, _di, no_flux_bc, (left = false, right = false, top = false, bot = false)
         )
         @test all(Array(thermal.qTx2) .≈ -k0 * b)
         @test all(Array(thermal.qTy2) .≈ -k0 * c)
@@ -157,7 +157,7 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
             copyto!(thermal.qTx, qx0)
             copyto!(thermal.qTy, qy0)
             @parallel (@idx ni .+ 1) JR2K.compute_flux!(
-                @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(Kh), to_device(θh), _di, bc
+                @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(Kh), to_device(θh), _di, bc, (left = false, right = false, top = false, bot = false)
             )
             qx, qy, qx2, qy2 = reference_flux(Th, Kh, θh, qx0, qy0, dx, dy, bc)
             @test Array(thermal.qTx) ≈ qx
@@ -309,7 +309,7 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
             copyto!(thermal.qTy, qy0)
             @parallel (@idx ni .+ 1) JR2K.compute_flux!(
                 @qT(thermal)..., @qT2(thermal)..., thermal.T, rheology, phase, phase,
-                to_device(θh), _di, args, bc,
+                to_device(θh), _di, args, bc, (left = false, right = false, top = false, bot = false),
             )
             qx, qy, _, _ = reference_flux(Th, Kref, θh, qx0, qy0, dx, dy, bc)
             @test Array(thermal.qTx) ≈ qx
@@ -339,7 +339,7 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         copyto!(thermal.T, Th)
         @parallel (@idx ni .+ 1) JR2K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, rheology, phase_ratios.Vx, phase_ratios.Vy,
-            to_device(θh), _di, args, no_flux_bc,
+            to_device(θh), _di, args, no_flux_bc, (left = false, right = false, top = false, bot = false),
         )
         @test Array(thermal.qTx2) ≈ qx_ref
         @test Array(thermal.qTy2) ≈ qy_ref
@@ -354,7 +354,7 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         copyto!(thermal.T, Th)
         @parallel (@idx ni .+ 1) JR2K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, rheology[1], nothing, nothing,
-            to_device(θh), _di, args, no_flux_bc,
+            to_device(θh), _di, args, no_flux_bc, (left = false, right = false, top = false, bot = false),
         )
         _, _, qx2, qy2 = reference_flux(Th, fill(k[1], ni), θh, qx0, qy0, dx, dy, no_flux_bc)
         @test Array(thermal.qTx2) ≈ qx2
@@ -460,7 +460,7 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         args_v = (; T = thermal.T, P = to_device(Pv))
         @parallel (@idx ni .+ 1) JR2K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, rheo_k, nothing, nothing,
-            to_device(θh), _di, args_v, no_flux_bc,
+            to_device(θh), _di, args_v, no_flux_bc, (left = false, right = false, top = false, bot = false),
         )
         _, _, qx2, qy2 = reference_flux(Th, Kc, θh, qx0, qy0, dx, dy, no_flux_bc)
         @test Array(thermal.qTx2) ≈ qx2
@@ -820,7 +820,7 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         copyto!(thermal.T, [1.0 + b * x + c * y for x in xgn, y in ygn])
         @parallel (@idx ni .+ 1) JR2K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(fill(k0, ni)),
-            to_device(fill(0.5, ni)), grid_nu._di, no_flux_bc,
+            to_device(fill(0.5, ni)), grid_nu._di, no_flux_bc, (left = false, right = false, top = false, bot = false),
         )
         # Boundary ghost temperatures are reflected about the physical boundary, as in
         # thermal_bcs!, so their distance to the adjacent center is the boundary cell width.

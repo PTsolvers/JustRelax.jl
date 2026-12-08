@@ -363,6 +363,14 @@ function accumulate_vol!(::AMDGPUBackendTrait, EVol_pl, ε_vol_pl, dt)
     return _accumulate_vol!(EVol_pl, ε_vol_pl, dt)
 end
 
+function JR2D.regularize_strain!(::AMDGPUBackendTrait, A, ℓ, grid, igg; kwargs...)
+    return _regularize_strain!(A, ℓ, grid, igg; kwargs...)
+end
+
+function regularize_strain!(::AMDGPUBackendTrait, A, ℓ, grid, igg; kwargs...)
+    return _regularize_strain!(A, ℓ, grid, igg; kwargs...)
+end
+
 ## Buoyancy forces
 function JR2D.compute_ρg!(ρg::Union{ROCArray, NTuple{N, ROCArray}}, rheology, args) where {N}
     return compute_ρg!(ρg, rheology, args)

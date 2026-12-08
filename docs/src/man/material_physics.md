@@ -84,6 +84,22 @@ after the physical timestep. An unsuccessful local solve propagates nonfinite
 stresses to the solver's residual checks; it is not accepted as an elastic state.
 See [Constitutive equations](@ref) for the material laws.
 
+### Regularizing strain softening
+
+Local strain softening has no length scale: shear bands narrow to one or two cells and
+the result depends on the resolution. [`regularize_strain!`](@ref) gives softening a
+length `ℓ` by replacing the accumulated plastic strain with its implicit-gradient average
+`Ē - ℓ²∇²Ē = E` before the Stokes solve:
+
+```julia
+particle2centroid!(stokes.EII_pl, pEII, particles)
+regularize_strain!(stokes.EII_pl, ℓ, grid, igg; ϕ)   # ϕ: optional RockRatio
+```
+
+The particles keep the local strain history; only the grid field that softening reads
+is averaged. Choose `ℓ` as a physical length that spans several cells, and keep it fixed
+when changing resolution.
+
 ## Multiple phases per cell
 
 With particles, a cell rarely holds a single phase. `PhaseRatios` stores the

@@ -16,5 +16,6 @@ Pages = [
     "phases/topography_correction.jl",
     "rheology/StressUpdate.jl",
     "rheology/CapReturnMapping.jl",
+    "rheology/NonlocalStrain.jl",
 ]
 ```

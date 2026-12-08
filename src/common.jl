@@ -98,6 +98,9 @@ export compute_yieldfunction_phase, compute_plastic_gradients_phase
 include("stokes/StressKernels.jl")
 export tensor_invariant!, accumulate_tensor!, accumulate_vol!
 
+include("rheology/NonlocalStrain.jl")
+export regularize_strain!
+
 include("stokes/PrincipalStresses.jl")
 export compute_principal_stresses, compute_principal_stresses!, PrincipalStress
 

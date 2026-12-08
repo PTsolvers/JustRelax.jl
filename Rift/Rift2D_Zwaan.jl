@@ -179,7 +179,7 @@ end
 function main(
         xvi_km, igg; v_plate = 5.0, t_rift = 5.0,
         t_reverse_Myr = Inf, figdir = "figs2D", do_vtk = false, nout = 10,
-        thermal_diagnostics = true, restart_from = nothing,
+        thermal_diagnostics = true, restart_from = nothing, ℓ_softening_km = 4.0,
     )
 
     t_reverse_Myr ≥ 0 || throw(ArgumentError("t_reverse_Myr must be nonnegative"))
@@ -189,6 +189,7 @@ function main(
         length = thickness, viscosity = η0, temperature = (ZWAAN_GEOMETRY.T_bottom + 273.0) * K
     )
     # Physical domain ------------------------------------
+    ℓ_softening = nondimensionalize(ℓ_softening_km * km, CharDim)   # nonlocal softening length
     xvi_nd = ntuple(i -> nondimensionalize(collect(xvi_km[i]) .* km, CharDim), Val(2))
     grid = Geometry(PTArray(backend), xvi_nd...)
     (; xci, xvi, ni) = grid   # nodes at the center and vertices of the cells
@@ -247,6 +248,7 @@ function main(
     # Allocate arrays needed for every Stokes problem
     stokes = StokesArrays(backend, ni)
     particle2centroid!(stokes.EII_pl, pEII, particles; ghost_1 = false, ghost_2 = false)
+    regularize_strain!(stokes.EII_pl, ℓ_softening, grid, igg; ϕ)
     EII_old = similar(stokes.EII_pl)          # plastic strain before the Stokes solve
     EII_ghosted = @zeros(ni .+ 2...)         # plastic strain with ghost cells, for injection
     # ----------------------------------------------------
@@ -491,6 +493,7 @@ function main(
         thermal_bcs!(thermal, thermal_bc)
         # the friction softening reads the plastic strain carried by the particles
         particle2centroid!(stokes.EII_pl, pEII, particles; ghost_1 = false, ghost_2 = false)
+        regularize_strain!(stokes.EII_pl, ℓ_softening, grid, igg; ϕ)
 
         # interpolate stress back to the grid
         stress2grid!(stokes, pτ, particles)

@@ -360,6 +360,14 @@ function accumulate_vol!(::CUDABackendTrait, EVol_pl, ε_vol_pl, dt)
     return _accumulate_vol!(EVol_pl, ε_vol_pl, dt)
 end
 
+function JR2D.regularize_strain!(::CUDABackendTrait, A, ℓ, grid, igg; kwargs...)
+    return _regularize_strain!(A, ℓ, grid, igg; kwargs...)
+end
+
+function regularize_strain!(::CUDABackendTrait, A, ℓ, grid, igg; kwargs...)
+    return _regularize_strain!(A, ℓ, grid, igg; kwargs...)
+end
+
 ## Buoyancy forces
 function JR2D.compute_ρg!(ρg::Union{CuArray, NTuple{N, CuArray}}, rheology, args) where {N}
     return compute_ρg!(ρg, rheology, args)

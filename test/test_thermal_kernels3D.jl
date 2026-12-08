@@ -138,7 +138,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         thermal = thermal_with(; T = Tlin, Told = Tlin)
         @parallel (@idx ni .+ 1) JR3K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(fill(k0, ni)),
-            to_device(fill(0.6, ni)), _di, no_flux_bc,
+            to_device(fill(0.6, ni)), _di, no_flux_bc, (left = false, right = false, front = false, back = false, top = false, bot = false),
         )
         for d in 1:3
             @test all(Array(@qT2(thermal)[d]) .≈ -k0 * g[d])
@@ -159,7 +159,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
             )
             thermal = thermal_with()
             @parallel (@idx ni .+ 1) JR3K.compute_flux!(
-                @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(Kh), to_device(θh), _di, bc
+                @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(Kh), to_device(θh), _di, bc, (left = false, right = false, front = false, back = false, top = false, bot = false)
             )
             q, _ = reference_flux(Th, Kh, θh, q0, di, bc)
             for d in 1:3
@@ -245,7 +245,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
             pc = phase_ratios.center
             @parallel (@idx ni .+ 1) JR3K.compute_flux!(
                 @qT(thermal)..., @qT2(thermal)..., thermal.T, rheology, pc, pc, pc,
-                to_device(θh), _di, args, bc,
+                to_device(θh), _di, args, bc, (left = false, right = false, front = false, back = false, top = false, bot = false),
             )
             q, _ = reference_flux(Th, Kmix, θh, q0, di, bc)
             for d in 1:3
@@ -278,7 +278,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         thermal = thermal_with()
         @parallel (@idx ni .+ 1) JR3K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, rheology, phase_ratios.Vx, phase_ratios.Vy, phase_ratios.Vz,
-            to_device(θh), _di, args, no_flux_bc,
+            to_device(θh), _di, args, no_flux_bc, (left = false, right = false, front = false, back = false, top = false, bot = false),
         )
         @test Array(thermal.qTx2) ≈ qx_ref
         @test Array(thermal.qTy2) ≈ qy_ref
@@ -416,7 +416,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         thermal = thermal_with(; T = [1.0 + g[1] * x + g[2] * y + g[3] * z for x in xgn[1], y in xgn[2], z in xgn[3]])
         @parallel (@idx ni .+ 1) JR3K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(fill(k0, ni)),
-            to_device(fill(0.5, ni)), grid_nu._di, no_flux_bc,
+            to_device(fill(0.5, ni)), grid_nu._di, no_flux_bc, (left = false, right = false, front = false, back = false, top = false, bot = false),
         )
         # Boundary ghost temperatures are reflected about the physical boundary, as in
         # thermal_bcs!, so their distance to the adjacent center is the boundary cell width.

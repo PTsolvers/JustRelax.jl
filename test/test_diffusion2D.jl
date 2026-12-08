@@ -32,6 +32,14 @@ else
     JustPIC.CPU
 end
 
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
 # HELPER FUNCTIONS ---------------------------------------------------------------
 @parallel_indices (i, j) function init_T!(T, z)
     T[i, j + 1] = z[j] * (1900.0 - 1600.0) / minimum(z) + 1600.0
@@ -176,10 +184,8 @@ end
 
 @testset "heatdiffusion_PT! runs on a non-uniform grid" begin
     # src/thermal_diffusion/DiffusionPT_solver.jl: update_T!/check_res! must divide the
-    # flux divergence by the thermal cell width, `grid._di.vertex` (one entry per cell).
-    # `grid._di.center` is one entry shorter (the gaps between interior cell centers)
-    # and throws a BoundsError as soon as the grid spacing is a genuine vector instead
-    # of a repeated scalar.
+    # flux divergence by the thermal cell width, `grid._di.vertex` (one entry per cell),
+    # not by the center-to-center distances in `grid._di.center`.
     xv = [0.0, 0.2, 0.5, 0.6, 1.0, 1.3, 1.45, 1.8] .* 1.0e3
     yv = [0.0, 0.1, 0.35, 0.45, 0.7, 0.8, 1.0] .* 1.0e3
     nx, ny = length(xv) - 1, length(yv) - 1
@@ -215,6 +221,53 @@ end
     finally
         finalize_global_grid(; finalize_MPI = false)
     end
+end
+
+@testset "Prescribed flux enters the residual in 2D" begin
+    ni = (4, 3)
+    grid = Geometry(ni, (1.0, 1.0))
+    thermal = ThermalArrays(backend, ni)
+    thermal.qTx2 .= NaN
+    thermal.qTy2 .= NaN
+    K, θ, ρCp = @ones(ni...), @zeros(ni...), @ones(ni...)
+    flux = (left = 1.25, right = -0.5, bot = 2.0, top = -3.0)
+    @parallel (@idx (ni .+ 1)) JR2K.compute_flux!(
+        thermal.qTx, thermal.qTy, thermal.qTx2, thermal.qTy2,
+        thermal.T, K, θ, grid._di, flux, (left = false, right = false, top = false, bot = false),
+    )
+    qx, qy = Array(thermal.qTx2), Array(thermal.qTy2)
+    @test all(==(flux.left), qx[1, :]) && all(==(flux.right), qx[end, :])
+    @test all(==(flux.bot), qy[:, 1]) && all(==(flux.top), qy[:, end])
+    dirichlet = (; mask = nothing)
+    @parallel (@idx ni) JR2K.check_res!(
+        thermal.ResT, thermal.T, thermal.Told, thermal.qTx2, thermal.qTy2,
+        thermal.H, thermal.shear_heating, ρCp, dirichlet, 1.0, grid._di.vertex,
+    )
+    @test Array(thermal.ResT)[1, 1] ≈ flux.left * ni[1] + flux.bot * ni[2]
+end
+
+@testset "Periodic seam flux on a stretched grid in 2D" begin
+    ni = (5, 3)
+    xv = [0.0, 0.1, 0.3, 0.6, 1.0, 1.5]  # h1 = 0.1 ≠ hn = 0.5
+    grid = Geometry(typeof(@zeros(1)), xv, collect(range(0.0, 1.0; length = ni[2] + 1)); distributed = false)
+    thermal = ThermalArrays(backend, ni)
+    T = zeros((ni .+ 2)...)
+    T[2:(end - 1), 2:(end - 1)] .= [Float64(i^2 + 3j) for i in 1:ni[1], j in 1:ni[2]]
+    thermal.T .= PTArray(backend)(T)
+    periodic = (left = true, right = true, top = false, bot = false)
+    @parallel (@idx maximum(size(thermal.T))) JR2K.periodic_boundary!(thermal.T, periodic)
+    Kh = [1.0 + i for i in 1:ni[1], j in 1:ni[2]]
+    @parallel (@idx (ni .+ 1)) JR2K.compute_flux!(
+        thermal.qTx, thermal.qTy, thermal.qTx2, thermal.qTy2, thermal.T,
+        PTArray(backend)(Kh), @zeros(ni...), grid._di,
+        (left = false, right = false, top = false, bot = false), periodic,
+    )
+    qx = Array(thermal.qTx2)
+    T = Array(thermal.T)
+    # Both copies of the seam face carry the flux between the two boundary cells.
+    q_seam = -(Kh[1, :] + Kh[end, :]) / 2 .* (T[2, 2:(end - 1)] - T[end - 1, 2:(end - 1)]) / 0.3
+    @test qx[1, :] ≈ q_seam
+    @test qx[end, :] ≈ q_seam
 end
 
 @testset "Precomputed diffusion uses nonuniform cell widths" begin

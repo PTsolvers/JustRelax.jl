@@ -4,7 +4,7 @@ using JLD2
 function copy_zwaan_state!(dst, src)
     if dst isa JustPIC.CellArray
         size(dst) == size(src) || throw(DimensionMismatch("Checkpoint particle storage differs"))
-        copyto!(dst.data, PTArray(backend)(src).data)
+        copyto!(dst.data, src.data)
     elseif dst isa AbstractArray
         size(dst) == size(src) || throw(DimensionMismatch("Checkpoint field size differs"))
         copyto!(dst, src)

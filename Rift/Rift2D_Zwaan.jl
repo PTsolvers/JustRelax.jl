@@ -515,42 +515,103 @@ function main(
             chain_x = dim(chain.cell_vertices, km)
             chain_y = dim(chain.h_vertices, km)
 
-            ar = DataAspect()
-            fig2 = Figure(size = (1200, 900))
-            ax1 = Axis(fig2[1, 1], aspect = ar, title = "τxx [MPa]")
-            ax2 = Axis(fig2[2, 1], aspect = ar, title = "T [C]")
-            ax3 = Axis(fig2[1, 3], aspect = ar, title = "τII [MPa]")
-            ax4 = Axis(fig2[2, 3], aspect = ar, title = "log10(η)")
-            ax5 = Axis(fig2[3, 1], aspect = ar, title = "EII_pl")
-            ax6 = Axis(fig2[3, 3], aspect = ar, title = "ΔP from P_lith [MPa]")
-            Label(fig2[0, :], "t = $(round(ustrip(dimensionalize(t, yr, CharDim)) / 1.0e6; digits = 3)) Myr", fontsize = 30)
-            h1 = heatmap!(ax1, xci_dim..., mask_air(dim(stokes.τ.xx, MPa)), colormap = :batlow)
-            T_dim = dim(thermal.T[2:(end - 1), 2:(end - 1)], C)
-            h2 = heatmap!(ax2, xci_dim..., T_dim, colormap = :romaO, colorrange = (0, ustrip(dimensionalize(Tbot, C, CharDim))))
-            h3 = heatmap!(ax3, xci_dim..., mask_air(dim(stokes.τ.II, MPa)), colormap = :batlow)
-            h4 = heatmap!(ax4, xci_dim..., mask_air(log10.(dim(η_vep, Pa * s))), colormap = :lipari, colorrange = (19, 24))
-            h5 = heatmap!(ax5, xci_dim..., mask_air(Array(stokes.EII_pl)), colormap = :batlow)
-            h6 = heatmap!(ax6, xci_dim..., mask_air(dim(stokes.P .- P_lith, MPa)), colormap = :roma)
-            for ax in (ax1, ax2, ax3, ax4, ax5, ax6)
-                lines!(ax, chain_x, chain_y, color = :red, linewidth = 1.5)
+            with_theme(
+                Theme(
+                    fontsize = 8,
+                    figure_padding = (4, 8, 4, 4),
+                    Axis = (
+                        xtickalign = 1, ytickalign = 1, xminortickalign = 1, yminortickalign = 1,
+                        xticksize = 3, yticksize = 3, xminorticksize = 1.5, yminorticksize = 1.5,
+                        xminorticksvisible = true, yminorticksvisible = true,
+                        xgridvisible = false, ygridvisible = false,
+                        spinewidth = 0.6, xtickwidth = 0.6, ytickwidth = 0.6,
+                        titlesize = 8, titlefont = :regular,
+                    ),
+                    Colorbar = (ticksize = 2.5, tickalign = 1, spinewidth = 0.6, tickwidth = 0.6, width = 6),
+                ),
+            ) do
+                fig2 = Figure(size = (510, 510))
+                xlims = (-225.0, 225.0)
+                ylims = (-200.0, 15.0)
+
+                ax1 = Axis(
+                    fig2[1, 1]; ylabel = "Depth (km)", limits = (xlims, ylims), yticks = -200:50:0,
+                    ytickformat = vs -> [string(round(Int, -v)) for v in vs]
+                )
+                ax2 = Axis(
+                    fig2[1, 3]; limits = (xlims, ylims), yticks = -200:50:0,
+                    ytickformat = vs -> [string(round(Int, -v)) for v in vs]
+                )
+                ax3 = Axis(
+                    fig2[2, 1]; ylabel = "Depth (km)", limits = (xlims, ylims), yticks = -200:50:0,
+                    ytickformat = vs -> [string(round(Int, -v)) for v in vs]
+                )
+                ax4 = Axis(
+                    fig2[2, 3]; limits = (xlims, ylims), yticks = -200:50:0,
+                    ytickformat = vs -> [string(round(Int, -v)) for v in vs]
+                )
+                ax5 = Axis(
+                    fig2[3, 1]; xlabel = "Distance (km)", ylabel = "Depth (km)",
+                    limits = (xlims, ylims), yticks = -200:50:0,
+                    ytickformat = vs -> [string(round(Int, -v)) for v in vs]
+                )
+                ax6 = Axis(
+                    fig2[3, 3]; xlabel = "Distance (km)", limits = (xlims, ylims),
+                    yticks = -200:50:0, ytickformat = vs -> [string(round(Int, -v)) for v in vs]
+                )
+
+                h1 = heatmap!(ax1, xci_dim..., mask_air(dim(stokes.τ.xx, MPa)); colormap = :batlow)
+                T_dim = dim(thermal.T[2:(end - 1), 2:(end - 1)], C)
+                h2 = heatmap!(
+                    ax2, xci_dim..., T_dim; colormap = :romaO,
+                    colorrange = (0, ustrip(dimensionalize(Tbot, C, CharDim)))
+                )
+                contour!(
+                    ax2, xci_dim..., T_dim; levels = [400.0, 800.0, 1200.0],
+                    color = :white, linewidth = 0.6
+                )
+                h3 = heatmap!(ax3, xci_dim..., mask_air(dim(stokes.τ.II, MPa)); colormap = :batlow)
+                h4 = heatmap!(
+                    ax4, xci_dim..., mask_air(log10.(dim(η_vep, Pa * s)));
+                    colormap = :lipari, colorrange = (19, 24)
+                )
+                h5 = heatmap!(ax5, xci_dim..., mask_air(Array(stokes.EII_pl)); colormap = :batlow)
+                h6 = heatmap!(ax6, xci_dim..., mask_air(dim(stokes.P .- P_lith, MPa)); colormap = :roma)
+
+                for (ax, label) in zip((ax1, ax2, ax3, ax4, ax5, ax6), ('a':'f'))
+                    lines!(ax, chain_x, chain_y; color = :black, linewidth = 0.9, overdraw = true)
+                    text!(
+                        ax, 0.012, 0.96; text = string(label), space = :relative,
+                        align = (:left, :top), font = :bold, fontsize = 9
+                    )
+                end
+
+                hidexdecorations!(ax1; ticks = false, minorticks = false)
+                hidexdecorations!(ax2; ticks = false, minorticks = false)
+                hidexdecorations!(ax3; ticks = false, minorticks = false)
+                hidexdecorations!(ax4; ticks = false, minorticks = false)
+                hideydecorations!(ax2; ticks = false, ticklabels = false, minorticks = false)
+                hideydecorations!(ax4; ticks = false, ticklabels = false, minorticks = false)
+                hideydecorations!(ax6; ticks = false, ticklabels = false, minorticks = false)
+
+                Colorbar(fig2[1, 2], h1; label = "τₓₓ (MPa)")
+                Colorbar(fig2[1, 4], h2; label = "Temperature (°C)")
+                Colorbar(fig2[2, 2], h3; label = "τᴵᴵ (MPa)")
+                Colorbar(fig2[2, 4], h4; label = "log₁₀ η (Pa s)")
+                Colorbar(fig2[3, 2], h5; label = "Accumulated plastic strain")
+                Colorbar(fig2[3, 4], h6; label = "ΔP − Pₗᵢₜₕ (MPa)")
+
+                t_Myr = ustrip(dimensionalize(t, yr, CharDim)) / 1.0e6
+                Label(fig2[0, :], "t = $(round(t_Myr; digits = 3)) Myr")
+                linkxaxes!(ax1, ax2, ax3, ax4, ax5, ax6)
+                rowgap!(fig2.layout, 5)
+                colgap!(fig2.layout, 5)
+                resize_to_layout!(fig2)
+
+                base = joinpath(fig_dir, "sol_" * lpad("$it", 6, "0"))
+                save(base * ".png", fig2; px_per_unit = 300 / 72)
+                save(base * ".pdf", fig2; pt_per_unit = 1)
             end
-
-            hidexdecorations!(ax1)
-            hidexdecorations!(ax2)
-            hidexdecorations!(ax3)
-            hidexdecorations!(ax4)
-            hideydecorations!(ax3)
-            hideydecorations!(ax4)
-            hideydecorations!(ax6)
-
-            Colorbar(fig2[1, 2], h1)
-            Colorbar(fig2[2, 2], h2)
-            Colorbar(fig2[1, 4], h3)
-            Colorbar(fig2[2, 4], h4)
-            Colorbar(fig2[3, 2], h5)
-            Colorbar(fig2[3, 4], h6)
-            linkaxes!(ax1, ax2, ax3, ax4, ax5, ax6)
-            save(joinpath(fig_dir, "sol_" * lpad("$it", 6, "0") * ".png"), fig2)
         end
         # ------------------------------
 

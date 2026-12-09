@@ -64,6 +64,7 @@ function _solve!(
     )
 
     _di = grid._di
+    reject_free_surface_bcs(flow_bcs, "solve!")
     (; ϵ_rel, ϵ_abs, r, θ_dτ) = pt_stokes
     (; η) = stokes.viscosity
     ni = size(stokes.P)
@@ -303,7 +304,7 @@ function _solve!(
         center2vertex!(stokes.τ.xy, stokes.τ.xy_c)
         @parallel (@idx maximum(size(stokes.τ.xy))) free_slip_shear_stress!(stokes.τ.xy, flow_bcs.free_slip)
         update_halo!(stokes.τ.xy)
-        free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
+        free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt * free_surface, Val(2))
 
         @hide_communication b_width begin
             @parallel compute_V!(
@@ -319,7 +320,7 @@ function _solve!(
             )
             velocity2displacement!(stokes, dt)
             flow_bcs!(stokes, flow_bcs)
-            free_surface_bcs!(stokes, flow_bcs, η_vep, di.velocity..., Val(2))
+            free_surface_bcs!(stokes, flow_bcs, di, Val(2))
             update_halo!(@velocity(stokes)...)
         end
 
@@ -584,7 +585,7 @@ function _solve!(
             )
         end
         update_halo!(stokes.τ.xy)
-        free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
+        free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt * free_surface, Val(2))
 
         update_viscosity_τII!(
             stokes,
@@ -609,7 +610,7 @@ function _solve!(
             )
             velocity2displacement!(stokes, dt)
             flow_bcs!(stokes, flow_bcs)
-            free_surface_bcs!(stokes, flow_bcs, η_vep, di.velocity..., Val(2))
+            free_surface_bcs!(stokes, flow_bcs, di, Val(2))
             update_halo!(@velocity(stokes)...)
         end
 

@@ -37,6 +37,7 @@ function _solve_VariationalDYREL!(
     ) where {N}
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
+    reject_free_surface_bcs(flow_bcs, "solve_VariationalDYREL!")
     check_velocity_dirichlet(flow_bcs, @velocity(stokes))
     # imposed before `project_reduced_state!` below, so eliminated rows stay eliminated; the
     # `flow_bcs!` that follows it copies prescribed seam values to their periodic partners
@@ -48,7 +49,7 @@ function _solve_VariationalDYREL!(
     _di = grid._di
     lx = grid.max_li
     ni = size(stokes.P)
-    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
+    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ)
     periodic = periodic_dims(stokes)
     nthreads = N == 3 ? (32, 4, 1) : (32, 8, 1)
     nblocks = (cld(ni[1], nthreads[1]), cld(ni[2], nthreads[2]), N == 3 ? ni[3] : 1)
@@ -139,7 +140,7 @@ function _solve_VariationalDYREL!(
     stress_buffers = N == 3 ? stress_pass_buffers(stokes, phase_ratios) : nothing
     anderson = iszero(anderson_PH) ? nothing : anderson_history(stokes.P, anderson_PH, maskP)
     itAA, err_PH_prev = 0, Inf
-    volumetric_mode = volumetric_mode_closed(ϕ, flow_bcs)
+    volumetric_mode = volumetric_mode_closed(ϕ)
 
     # recompute all the DYREL variables
     compute_viscosity!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; air_phase)

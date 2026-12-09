@@ -90,6 +90,7 @@ function _solve!(
     (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve!`")
     _di = grid._di.center
+    reject_free_surface_bcs(flow_bcs, "solve!")
     ni = size(stokes.P)
     (; η) = stokes.viscosity
     @copy stokes.P0 stokes.P
@@ -255,6 +256,7 @@ function _solve!(
     (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve!`")
     _di = grid._di.center
+    reject_free_surface_bcs(flow_bcs, "solve!")
     ni = size(stokes.P)
     (; η, η_vep) = stokes.viscosity
 
@@ -467,6 +469,7 @@ function _solve!(
     (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve!`")
     _di = grid._di.center
+    reject_free_surface_bcs(flow_bcs, "solve!")
     ni = size(stokes.P)
     (; η, η_vep) = stokes.viscosity
 

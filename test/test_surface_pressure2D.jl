@@ -207,20 +207,17 @@ end
 
         P = @zeros(8, 8)
         ϕ = load_mask((8, 8))
-        bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
-        @test JR.prepare_surface_pressure(P, nothing, ϕ, bcs) === P
-        @test_throws "cell-centered" JR.prepare_surface_pressure(P, @zeros(8, 9), ϕ, bcs)
-        @test_throws "real scalar" JR.prepare_surface_pressure(P, :bad, ϕ, bcs)
-        @test_throws "finite" JR.prepare_surface_pressure(P, Inf, ϕ, bcs)
-        top_bcs = VelocityBoundaryConditions(; free_slip = bcs.free_slip, free_surface = true)
-        @test_throws "box-top" JR.prepare_surface_pressure(P, 1.0, ϕ, top_bcs)
+        @test JR.prepare_surface_pressure(P, nothing, ϕ) === P
+        @test_throws "cell-centered" JR.prepare_surface_pressure(P, @zeros(8, 9), ϕ)
+        @test_throws "real scalar" JR.prepare_surface_pressure(P, :bad, ϕ)
+        @test_throws "finite" JR.prepare_surface_pressure(P, Inf, ϕ)
         prescribed = fill!(similar(P), 3.0)
-        prepared = JR.prepare_surface_pressure(P, prescribed, ϕ, bcs)
+        prepared = JR.prepare_surface_pressure(P, prescribed, ϕ)
         fill!(prescribed, 4.0)
         @test all(==(3.0), Array(prepared.load))
-        @test all(==(4.0), Array(JR.prepare_surface_pressure(P, view(prescribed, :, :), ϕ, bcs).load))
+        @test all(==(4.0), Array(JR.prepare_surface_pressure(P, view(prescribed, :, :), ϕ).load))
         if backend != CPUBackend
-            @test_throws "same backend" JR.prepare_surface_pressure(P, Array(prescribed), ϕ, bcs)
+            @test_throws "same backend" JR.prepare_surface_pressure(P, Array(prescribed), ϕ)
         end
     finally
         finalize_global_grid(; finalize_MPI = false)

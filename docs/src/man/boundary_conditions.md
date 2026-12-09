@@ -60,10 +60,36 @@ bcs = VelocityBoundaryConditions(;
 ```
 
 A face can carry at most one of `no_slip`, `free_slip`, and `periodic`;
-the constructor throws otherwise. A periodic top face is also incompatible with
-`free_surface=true`. Faces where all three are `false` are left untouched by
-`flow_bcs!`, which is how a prescribed velocity or displacement is imposed: the
-caller writes those boundary and ghost values itself.
+the constructor throws otherwise. `free_surface=true` requires a free-slip top
+face, which also rules out a periodic one. Faces where all three are `false` are
+left untouched by `flow_bcs!`, which is how a prescribed velocity or
+displacement is imposed: the caller writes those boundary and ghost values
+itself.
+
+### Free surface at the top boundary
+
+`free_surface=true` makes the top boundary a free surface in `solve_DYREL!`
+(2D and 3D) and in the 2D viscous `solve!`; the other solvers reject the flag,
+and the variational ones carry free surfaces through `RockRatio` instead. The
+top unknowns are eliminated: the surface vertical velocity makes each top cell
+divergence-free, the tangential ghost velocities make the surface free of shear
+stress, and the top-cell pressure is the normal deviatoric stress plus the
+weight of the half cell above its center, `P = τn + ρg (Δz/2 + dt Vn)`, where
+`dt` enters only with the solver's free-surface stabilization. The closure
+therefore treats the top cells as incompressible: it ignores their
+compressibility, thermal expansion, and volume sources, which suits a top layer
+of sticky air. The velocity operator stays symmetric, and DYREL's Gershgorin
+estimates bound it when the penalty in the top cells is at least `8η/3`, which
+the default global penalty meets when the top layer is weak.
+
+With a closed top, the solvers do not fix the absolute pressure: the
+Powell–Hestenes passes keep the volume-weighted mean of the initial pressure, so
+the pressure level is whatever the initial guess sets. This matters for
+pressure-dependent rheology with sticky air, where an initial lithostatic
+pressure measured from the top of the air rather than from the rock surface
+shifts the yield stress everywhere. Either set `free_surface=true`, which pins
+the level at the top of the air, or initialize the pressure from the rock
+surface.
 
 ### Periodic boundaries in the Stokes solvers
 

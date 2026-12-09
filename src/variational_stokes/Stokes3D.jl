@@ -82,7 +82,8 @@ function _solve_VS!(
     require_uniform_spacing(grid, "`solve_VariationalStokes!`")
     _di = grid._di.center
     ni = size(stokes.P)
-    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
+    reject_free_surface_bcs(flow_bcs, "solve_VariationalStokes!")
+    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ)
     (; η, η_vep) = stokes.viscosity
 
     # the residual norms count each overlap entry on its owner only
@@ -187,7 +188,6 @@ function _solve_VS!(
             update_halo!(stokes.τ.yz)
             update_halo!(stokes.τ.xz)
             update_halo!(stokes.τ.xy)
-            free_surface_stress_bcs!(stokes, flow_bcs, Val(3))
 
             @parallel (@idx ni .+ 1) nblocks_V nthreads_V compute_V!(
                 @velocity(stokes)...,
@@ -203,7 +203,6 @@ function _solve_VS!(
             )
             velocity2displacement!(stokes, dt)
             flow_bcs!(stokes, flow_bcs)
-            free_surface_bcs!(stokes, flow_bcs, η_vep, grid.di.velocity..., Val(3))
             update_halo!(@velocity(stokes)...)
         end
 

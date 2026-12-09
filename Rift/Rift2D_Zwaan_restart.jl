@@ -46,7 +46,14 @@ function reload_zwaan_checkpoint!(figdir, stokes, thermal, particles, particle_a
     copy_zwaan_state!(stokes, ck["stokes"])
     copy_zwaan_state!(thermal, ck["thermal"])
     copy_zwaan_state!(particles, pk["particles"])
-    copy_zwaan_state!(particle_args, pk["particle_args"])
+    saved_particle_args = pk["particle_args"]
+    if length(particle_args) == length(saved_particle_args) + 1
+        copy_zwaan_state!(Base.front(particle_args), saved_particle_args)
+        copy_zwaan_state!(last(particle_args), particle_args[3])
+        @warn "Checkpoint predates noninitial-strain tracking; Fatbox strain restarts from zero."
+    else
+        copy_zwaan_state!(particle_args, saved_particle_args)
+    end
     copy_zwaan_state!(phase_ratios, pk["phase_ratios"])
     copy_zwaan_state!(chain, pk["chain"])
     # Older checkpoints omitted the FLIP reference, which equals the last τ_o.

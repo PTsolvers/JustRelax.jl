@@ -7,6 +7,7 @@
 # Differences from the paper:
 #   - no surface processes (FastScape); the free surface is a marker chain with cut cells,
 #   - no viscous strain weakening; plastic strain softens the friction angle only,
+#   - the upper-crust creep law uses Maryland strong diabase rather than quartzite,
 #   - Drucker-Prager with a tensile cap, and elasticity, in place of rigid-plastic
 #     Drucker-Prager,
 #   - the bottom boundary has a prescribed inflow balancing the lateral flux instead of a

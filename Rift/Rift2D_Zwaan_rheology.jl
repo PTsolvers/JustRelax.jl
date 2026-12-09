@@ -4,7 +4,9 @@
 #
 # The flow-law prefactors in Table A1 follow ASPECT's convention, ε̇II = A τII^n d^-m
 # exp(-(E + PV) / RT) with second invariants, which is GeoParams' `Invariant` apparatus.
-# Thermal conductivities are k = κ ρ0 Cp from the tabulated diffusivities.
+# Upper-crust viscous creep instead uses GeoParams' Maryland strong diabase law
+# (Mackwell et al., 1998). Conductivity remains k = κ ρ0 Cp from the tabulated
+# diffusivities.
 
 # Density at T0 = 273 K and conductivity k = κ ρ0 Cp, from Table A1
 const ZWAAN_ρ0 = (upper_crust = 2700.0, lower_crust = 2850.0, lith_mantle = 3280.0, asthenosphere = 3300.0)
@@ -16,20 +18,22 @@ const ZWAAN_k = (
 )
 const ZWAAN_H = (upper_crust = 1.0e-6, lower_crust = 0.1e-6, lith_mantle = 0.0, asthenosphere = 0.0)
 
-function init_rheologies(CharDim; η_vp = 1.0e20 * Pa * s, pT_factor = 0.5, tension_cap = true)
+function init_rheologies(CharDim; η_vp = 1.0e19 * Pa * s, pT_factor = 0.5, tension_cap = true)
 
     R = 8.3145J / mol / K
     d = 1.0e-3m # grain size
 
-    # Dislocation and diffusion creep
-    disl_quartzite = DislocationCreep(;
-        A = 8.57e-28Pa^(-4) / s, n = 4.0NoUnits, E = 223.0e3J / mol, V = 0.0m^3 / mol,
-        r = 0.0NoUnits, R = R, Apparatus = Invariant,
-    )
-    diff_quartzite = DiffusionCreep(;
-        A = 5.79e-19Pa^(-1) / s * m^2, n = 1.0NoUnits, E = 223.0e3J / mol, V = 0.0m^3 / mol,
-        d = d, p = -2.0NoUnits, r = 0.0NoUnits, R = R, Apparatus = Invariant,
-    )
+     # Dislocation and diffusion creep
+    # disl_quartzite = DislocationCreep(;
+    #     A = 8.57e-28Pa^(-4) / s, n = 4.0NoUnits, E = 223.0e3J / mol, V = 0.0m^3 / mol,
+    #     r = 0.0NoUnits, R = R, Apparatus = Invariant,
+    # )
+    # diff_quartzite = DiffusionCreep(;
+    #     A = 5.79e-19Pa^(-1) / s * m^2, n = 1.0NoUnits, E = 223.0e3J / mol, V = 0.0m^3 / mol,
+    #     d = d, p = -2.0NoUnits, r = 0.0NoUnits, R = R, Apparatus = Invariant,
+    # )
+
+    disl_diabase = SetDislocationCreep(GeoParams.Dislocation.strong_diabase_Mackwell_1998)
     disl_anorthite = DislocationCreep(;
         A = 7.13e-18Pa^(-3) / s, n = 3.0NoUnits, E = 345.0e3J / mol, V = 38.0e-6m^3 / mol,
         r = 0.0NoUnits, R = R, Apparatus = Invariant,
@@ -78,9 +82,9 @@ function init_rheologies(CharDim; η_vp = 1.0e20 * Pa * s, pT_factor = 0.5, tens
     # end
 
     pl = DruckerPragerCap(;
-            C = cohesion, ϕ = friction, Ψ = 10.0NoUnits, η_vp = η_vp, pT = -pT_factor * cohesion,
-            softening_ϕ = soft_ϕ,
-        )
+        C = cohesion, ϕ = friction, Ψ = 10.0NoUnits, η_vp = η_vp, pT = -pT_factor * cohesion,
+        softening_ϕ = soft_ϕ,
+    )
     # pl = DruckerPrager_regularised(;
     #     C = cohesion, ϕ = friction, Ψ = 0.0NoUnits, η_vp = η_vp, softening_ϕ = soft_ϕ,
     # )
@@ -96,7 +100,7 @@ function init_rheologies(CharDim; η_vp = 1.0e20 * Pa * s, pT_factor = 0.5, tens
             HeatCapacity = Cp,
             Conductivity = ConstantConductivity(; k = ZWAAN_k.upper_crust * Watt / m / K),
             RadioactiveHeat = ConstantRadioactiveHeat(ZWAAN_H.upper_crust * Watt / m^3),
-            CompositeRheology = CompositeRheology((disl_quartzite, diff_quartzite, el_crust, pl)),
+            CompositeRheology = CompositeRheology((disl_diabase, el_crust, pl)),
             Elasticity = el_crust,
             Gravity = g,
             CharDim = CharDim,

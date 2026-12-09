@@ -7,6 +7,7 @@
 # Differences from the paper:
 #   - no surface processes (FastScape); the free surface is a marker chain with cut cells,
 #   - no viscous strain weakening; plastic strain softens the friction angle only,
+#   - the upper-crust creep law uses Maryland strong diabase rather than quartzite,
 #   - Drucker-Prager with a tensile cap, and elasticity, in place of rigid-plastic
 #     Drucker-Prager,
 #   - the bottom boundary has a prescribed inflow balancing the lateral flux instead of a
@@ -122,12 +123,83 @@ function grid_solver_options(nc::Integer)
     return (; tol, maxiter)
 end
 
+function resample_fatbox_y(A, y_source, y_target)
+    B = Matrix{eltype(A)}(undef, size(A, 1), length(y_target))
+    for j in eachindex(y_target)
+        y = y_target[j]
+        hi = searchsortedfirst(y_source, y)
+        if hi <= 1
+            B[:, j] .= A[:, 1]
+        elseif hi > length(y_source)
+            B[:, j] .= A[:, end]
+        else
+            lo = hi - 1
+            w = (y - y_source[lo]) / (y_source[hi] - y_source[lo])
+            @views B[:, j] .= (1 - w) .* A[:, lo] .+ w .* A[:, hi]
+        end
+    end
+    return B
+end
+
+function write_fatbox_column(path, A_xy, name)
+    raster = permutedims(reverse(A_xy; dims = 2))
+    # Undo the extraction tutorial's row and x flips when serializing its flat CSV input.
+    values = reverse(vec(permutedims(reverse(raster; dims = 2))))
+    open(path, "w") do io
+        println(io, name)
+        for value in values
+            println(io, value)
+        end
+    end
+    return nothing
+end
+
+function prepare_fatbox_export!(dir, x_centers, y_centers, dx, dy, x_edges, y_edges)
+    take(dir)
+    open(joinpath(dir, "grid.csv"), "w") do io
+        println(io, "nx,ny,dx_km,dy_km,x_min_km,x_max_km,y_min_km,y_max_km,strain_units,rock_mask_threshold,orientation")
+        println(
+            io,
+            "$(length(x_centers)),$(length(y_centers)),$dx,$dy,$(first(x_edges)),$(last(x_edges)),$(first(y_edges)),$(last(y_edges)),dimensionless,0.5,rows_y_descending_cols_x_ascending",
+        )
+    end
+    open(joinpath(dir, "x_centers_km.csv"), "w") do io
+        println(io, "x_center_km")
+        for x in x_centers
+            println(io, x)
+        end
+    end
+    open(joinpath(dir, "y_centers_km.csv"), "w") do io
+        println(io, "y_center_km")
+        for y in y_centers
+            println(io, y)
+        end
+    end
+    open(joinpath(dir, "times.csv"), "w") do io
+        println(io, "step,time_years")
+    end
+    return nothing
+end
+
+function write_fatbox_snapshot!(dir, step, time_years, strain, rock_fraction)
+    write_fatbox_column(joinpath(dir, "data_$step.csv"), strain, "noninitial_plastic_strain")
+    write_fatbox_column(
+        joinpath(dir, "rock_mask_$step.csv"),
+        Float64.(rock_fraction .≥ 0.5),
+        "rock_mask",
+    )
+    open(joinpath(dir, "times.csv"), "a") do io
+        println(io, "$step,$time_years")
+    end
+    return nothing
+end
+
 
 ## BEGIN OF MAIN SCRIPT --------------------------------------------------------------
 function main(
         xvi_km, igg; v_plate = 5.0, t_rift = 5.0,
-        t_reverse_Myr = Inf, figdir = "figs2D", do_vtk = false, nout = 10,
-        thermal_diagnostics = true, restart_from = nothing, ℓ_softening_km = 4.0,
+        t_reverse_Myr = Inf, figdir = "figs2D", do_vtk = false, do_fatbox = false, nout = 10,
+        thermal_diagnostics = true, restart_from = nothing, ℓ_softening_km = 2.0,
     )
 
     t_reverse_Myr ≥ 0 || throw(ArgumentError("t_reverse_Myr must be nonnegative"))
@@ -161,13 +233,14 @@ function main(
     particles = init_particles(backend_JP, nxcell, max_xcell, min_xcell, grid.xi_vel...)
     subgrid_arrays = SubgridDiffusionCellArrays(particles; loc = :center)
     # material phase, temperature and accumulated plastic strain; `pΔEII` holds the
-    # plastic strain increment of one time step and is not advected
-    pPhases, pT, pEII, pΔEII = init_cell_arrays(particles, Val(4))
+    # plastic strain increment of one time step and is not advected. `pEII_initial`
+    # tracks the seeded baseline along particles for noninitial-strain output.
+    pPhases, pT, pEII, pΔEII, pEII_initial = init_cell_arrays(particles, Val(5))
 
     # particle fields for the stress rotation
     pτ = StressParticles(particles)
-    particle_args = (pT, pPhases, pEII, unwrap(pτ)...)
-    particle_args_reduced = (pT, pEII, unwrap(pτ)...)
+    particle_args = (pT, pPhases, pEII, unwrap(pτ)..., pEII_initial)
+    particle_args_reduced = (pT, pEII, unwrap(pτ)..., pEII_initial)
 
     # Assign particles phases and the initial plastic strain noise
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
@@ -187,6 +260,7 @@ function main(
     update_phase_ratios!(phase_ratios, particles, pPhases)
     patch_unsupported_air_ratios!(phase_ratios, air_phase)
     pEII.data[pPhases.data .== air_phase] .= 0.0
+    copyto!(pEII_initial.data, pEII.data)
     ϕ = RockRatio(backend, ni)
     compute_rock_fraction!(ϕ, chain, xvi, dxi)
     # ----------------------------------------------------
@@ -197,6 +271,7 @@ function main(
     particle2centroid!(stokes.EII_pl, pEII, particles; ghost_1 = false, ghost_2 = false)
     regularize_strain!(stokes.EII_pl, ℓ_softening, grid, igg; ϕ)
     EII_old = similar(stokes.EII_pl)          # plastic strain before the Stokes solve
+    EII_noninitial = similar(stokes.EII_pl)
     EII_ghosted = @zeros(ni .+ 2...)         # plastic strain with ghost cells, for injection
     # ----------------------------------------------------
 
@@ -250,7 +325,11 @@ function main(
     vtk_dir = joinpath(figdir, "vtk")
     fig_dir = joinpath(figdir, "fig")
     checkpoint = joinpath(figdir, "checkpoint")
-    do_vtk && take(vtk_dir)
+    fatbox_dir = joinpath(figdir, "fatbox")
+    (do_vtk || do_fatbox) && take(vtk_dir)
+    if do_fatbox && igg.nprocs != 1
+        @warn "Fatbox CSV rasters require one rank; the VTK series will contain the Fatbox fields for later conversion."
+    end
     take(fig_dir)
     take(checkpoint)
     # ----------------------------------------------------
@@ -268,6 +347,22 @@ function main(
     # dimensional coordinates for output
     xvi_dim = ntuple(i -> dim(xvi[i], km), Val(2))
     xci_dim = ntuple(i -> dim(xci[i], km), Val(2))
+    dx_fatbox = xvi_dim[1][2] - xvi_dim[1][1]
+    ny_fatbox = floor(Int, (last(xvi_dim[2]) - first(xvi_dim[2])) / dx_fatbox)
+    y_fatbox = [
+        last(xvi_dim[2]) - (ny_fatbox - j + 0.5) * dx_fatbox for j in 1:ny_fatbox
+    ]
+    if do_fatbox && igg.nprocs == 1
+        prepare_fatbox_export!(
+            fatbox_dir,
+            xci_dim[1],
+            reverse(y_fatbox),
+            dx_fatbox,
+            dx_fatbox,
+            xvi_dim[1],
+            (first(y_fatbox) - dx_fatbox / 2, last(y_fatbox) + dx_fatbox / 2),
+        )
+    end
     # nondimensional length per km, to write the marker chain in km
     chain_conversion = nondimensionalize(1.0km, CharDim)
 
@@ -333,6 +428,7 @@ function main(
                     total_iterMax = 150.0e3,
                     nout = 50,
                     rel_drop = 1.0e-1,
+                    anderson_PH = 3,
                     λ_relaxation_PH = 1,
                     λ_relaxation_DR = 1,
                     viscosity_relaxation = 1.0e-1,
@@ -355,7 +451,6 @@ function main(
 
         println("Stokes solver time             ")
         println("   Total time:      $t_stokes s")
-        break
         println("           Δt:      $(ustrip(dimensionalize(dt, yr, CharDim)) / 1.0e3) kyrs")
         # ------------------------------
 
@@ -409,7 +504,7 @@ function main(
             particles,
             pPhases,
             particle_args_reduced,
-            (thermal.T, EII_ghosted, stress_fields(stokes, pτ)...),
+            (thermal.T, EII_ghosted, stress_fields(stokes, pτ)..., EII_ghosted),
         )
         update_phases_given_markerchain!(pPhases, chain, particles, origin_nd, dxi, air_phase)
 
@@ -421,6 +516,7 @@ function main(
         # interpolate fields from particles to centroids
         pT.data[pPhases.data .== air_phase] .= Ttop
         pEII.data[pPhases.data .== air_phase] .= 0.0
+        pEII_initial.data[pPhases.data .== air_phase] .= 0.0
         particle2centroid!(thermal.T, pT, particles)
         thermal_bcs!(thermal, thermal_bc)
         # the friction softening reads the plastic strain carried by the particles
@@ -449,7 +545,19 @@ function main(
             # )
 
             (; η_vep, η) = stokes.viscosity
-            if do_vtk
+            pΔEII.data .= ifelse.(
+                isfinite.(pEII.data) .& isfinite.(pEII_initial.data),
+                max.(pEII.data .- pEII_initial.data, zero(eltype(pΔEII.data))),
+                zero(eltype(pΔEII.data)),
+            )
+            particle2centroid!(
+                EII_noninitial, pΔEII, particles; ghost_1 = false, ghost_2 = false
+            )
+            rock = Array(ϕ.center)
+            rock_mask = ifelse.(rock .≥ 0.5, 1.0, 0.0)
+            time_years = ustrip(dimensionalize(t, yr, CharDim))
+
+            if do_vtk || do_fatbox
                 # All rock phases share `pl`; shear flow contributes λ sin(Ψ).
                 pl = only(filter(p -> p isa GeoParams.AbstractPlasticity, rheology[1].CompositeRheology[1].elements))
                 sinΨ = pl.sinΨ.val
@@ -472,6 +580,9 @@ function main(
                     εII = dim(stokes.ε.II, s^-1),
                     εII_pl = dim(stokes.ε_pl.II, s^-1),
                     EII_pl = Array(stokes.EII_pl),
+                    noninitial_plastic_strain = Array(EII_noninitial),
+                    rock_fraction = rock,
+                    rock_mask = rock_mask,
                     # Instantaneous failure: 0 = none, 1 = shear, 2 = tensile cap.
                     # Cap flow exceeds shear dilation, including when Ψ > 0.
                     failure_mode = ifelse.(
@@ -489,7 +600,7 @@ function main(
                     data_v,
                     data_c,
                     velocity_v;
-                    t = ustrip(dimensionalize(t, yr, CharDim)),
+                    t = time_years,
                     pvd = joinpath(vtk_dir, "Rift2D_Zwaan"),
                 )
                 save_particles(
@@ -504,13 +615,25 @@ function main(
                     joinpath(vtk_dir, "topo_" * lpad("$it", 6, "0")),
                     chain;
                     conversion = chain_conversion,
-                    t = ustrip(dimensionalize(t, yr, CharDim)),
+                    t = time_years,
                     pvd = joinpath(vtk_dir, "Rift2D_Zwaan_topo"),
                 )
             end
 
+            if do_fatbox && igg.nprocs == 1
+                strain = resample_fatbox_y(Array(EII_noninitial), xci_dim[2], y_fatbox)
+                rock_fraction = resample_fatbox_y(rock, xci_dim[2], y_fatbox)
+                strain .= ifelse.(rock_fraction .≥ 0.5, strain, NaN)
+                write_fatbox_snapshot!(
+                    fatbox_dir,
+                    "$it",
+                    time_years,
+                    strain,
+                    rock_fraction,
+                )
+            end
+
             # blank cells that are mostly air
-            rock = Array(ϕ.center)
             mask_air(A) = ifelse.(rock .≥ 0.5, A, NaN)
             chain_x = dim(chain.cell_vertices, km)
             chain_y = dim(chain.h_vertices, km)
@@ -532,32 +655,33 @@ function main(
             ) do
                 fig2 = Figure(size = (510, 510))
                 xlims = (-225.0, 225.0)
-                ylims = (-200.0, 15.0)
+                ylims = (-120.0, 15.0)
+                depth_ticks = -120:20:0
 
                 ax1 = Axis(
-                    fig2[1, 1]; ylabel = "Depth (km)", limits = (xlims, ylims), yticks = -200:50:0,
+                    fig2[1, 1]; ylabel = "Depth (km)", limits = (xlims, ylims), yticks = depth_ticks,
                     ytickformat = vs -> [string(round(Int, -v)) for v in vs]
                 )
                 ax2 = Axis(
-                    fig2[1, 3]; limits = (xlims, ylims), yticks = -200:50:0,
+                    fig2[1, 3]; limits = (xlims, ylims), yticks = depth_ticks,
                     ytickformat = vs -> [string(round(Int, -v)) for v in vs]
                 )
                 ax3 = Axis(
-                    fig2[2, 1]; ylabel = "Depth (km)", limits = (xlims, ylims), yticks = -200:50:0,
+                    fig2[2, 1]; ylabel = "Depth (km)", limits = (xlims, ylims), yticks = depth_ticks,
                     ytickformat = vs -> [string(round(Int, -v)) for v in vs]
                 )
                 ax4 = Axis(
-                    fig2[2, 3]; limits = (xlims, ylims), yticks = -200:50:0,
+                    fig2[2, 3]; limits = (xlims, ylims), yticks = depth_ticks,
                     ytickformat = vs -> [string(round(Int, -v)) for v in vs]
                 )
                 ax5 = Axis(
                     fig2[3, 1]; xlabel = "Distance (km)", ylabel = "Depth (km)",
-                    limits = (xlims, ylims), yticks = -200:50:0,
+                    limits = (xlims, ylims), yticks = depth_ticks,
                     ytickformat = vs -> [string(round(Int, -v)) for v in vs]
                 )
                 ax6 = Axis(
                     fig2[3, 3]; xlabel = "Distance (km)", limits = (xlims, ylims),
-                    yticks = -200:50:0, ytickformat = vs -> [string(round(Int, -v)) for v in vs]
+                    yticks = depth_ticks, ytickformat = vs -> [string(round(Int, -v)) for v in vs]
                 )
 
                 h1 = heatmap!(ax1, xci_dim..., mask_air(dim(stokes.τ.xx, MPa)); colormap = :batlow)
@@ -621,9 +745,10 @@ function main(
 end
 ## END OF MAIN SCRIPT ----------------------------------------------------------------
 do_vtk = true # set to true to generate VTK files for ParaView
+do_fatbox = true # save noninitial plastic strain and rock-mask rasters for Fatbox
 
 nx, ny = (450, 256) #.* 2
-nx, ny = (224, 128) .÷ 2
+# nx, ny = (224, 128) .÷ 1
 
 h_air = 15.0 # sticky air above the initial surface [km]
 
@@ -655,4 +780,4 @@ ENV["RIFT_RESTART"] = "false"
 restart_from = ENV["RIFT_RESTART"] == "true" ? figdir : nothing
 
 # series A: 5 Myr of rifting at 5 mm/yr on each side
-main((x_km, y_km), igg; v_plate = 5.0, t_rift = 15.0, t_reverse_Myr = 1.0, figdir = figdir, do_vtk = do_vtk, nout = 5, restart_from = restart_from)
+main((x_km, y_km), igg; v_plate = 5.0, t_rift = 15.0, t_reverse_Myr = 3.0, figdir = figdir, do_vtk = do_vtk, do_fatbox = do_fatbox, nout = 5, restart_from = restart_from)

@@ -12,10 +12,10 @@ end
 
 ## 3D KERNELS
 
-@parallel_indices (I...) function compute_flux!(
+@parallel_indices (i, j, k) function compute_flux!(
         qTx::AbstractArray{_T, 3}, qTy, qTz, qTx2, qTy2, qTz2, T, K, θr_dτ, _di, bc_flux, periodic
     ) where {_T}
-    i, j, k = I
+    I = (i, j, k)
     nx, ny, nz = size(θr_dτ)
 
     if all(I .≤ size(qTx))
@@ -161,7 +161,7 @@ end
     return nothing
 end
 
-@parallel_indices (I...) function update_T!(
+@parallel_indices (i, j, k) function update_T!(
         T::AbstractArray{_T, 3},
         Told,
         qTx,
@@ -175,7 +175,7 @@ end
         _dt,
         _di,
     ) where {_T}
-    i, j, k = I
+    I = (i, j, k)
     _dx, _dy, _dz = @dxi(_di, I...)
 
     I1 = I .+ 1
@@ -709,34 +709,69 @@ function update_T(
     )
 end
 
-@parallel_indices (I...) function adiabatic_heating(
-        A, P, P0, rheology, phases, _dt
-    )
-    @inbounds begin
-        α = compute_α(rheology, getindex_phase(phases, I...))
-        # Adiabtic heating term
-        A[I...] = (P[I...] - P0[I...]) * α * _dt
+# u ∂P/∂x along dimension `d` at a cell center: the mean of the two face velocities times the
+# three-point derivative of P, which is exact for a quadratic P on a nonuniform grid. `dc` holds
+# the center-to-center spacings; its last entry is the spacing across a periodic seam. At the
+# boundary of the local array the derivative wraps across the seam if `periodic`, and is
+# one-sided, exact only for a linear P, otherwise.
+@inline function advected_pressure(
+        d::Int, V, P, dc, periodic::Bool, I::NTuple{N, Integer}
+    ) where {N}
+    e = ntuple(n -> Int(n == d), Val(N))
+    # velocities have ghost layers in the transverse directions only
+    Iv = I .+ 1 .- e
+    u = (V[Iv...] + V[(Iv .+ e)...]) * 0.5
+    i, n = I[d], size(P, d)
+    Pc = P[I...]
+    if !periodic
+        i == 1 && return u * (P[(I .+ e)...] - Pc) / JustRelax.getindex_dxi(dc, 1)
+        i == n && return u * (Pc - P[(I .- e)...]) / JustRelax.getindex_dxi(dc, n - 1)
     end
+    iL, iR = i == 1 ? n : i - 1, i == n ? 1 : i + 1
+    hL, hR = JustRelax.getindex_dxi(dc, iL), JustRelax.getindex_dxi(dc, i)
+    ΔPL, ΔPR = Pc - P[Base.setindex(I, iL, d)...], P[Base.setindex(I, iR, d)...] - Pc
+    return u * (hL^2 * ΔPR + hR^2 * ΔPL) / (hL * hR * (hL + hR))
+end
+
+@parallel_indices (I...) function adiabatic_heating(
+        A, V::NTuple{N}, P, P0, rheology, phases, _dt, dci, periodic
+    ) where {N}
+    α = compute_α(rheology, getindex_phase(phases, I...))
+    u∇P = sum(ntuple(d -> advected_pressure(d, V[d], P, dci[d], periodic[d], I), Val(N)))
+    A[I...] = ((P[I...] - P0[I...]) * _dt + u∇P) * α
     return nothing
 end
 
 """
-    adiabatic_heating!(thermal, stokes, rheology, phases, _dt)
+    adiabatic_heating!(thermal, stokes, rheology, phases, _dt, dci, periodic)
 
-Fill `thermal.adiabatic` with the adiabatic heating term inferred from the
-pressure change between `stokes.P0` and `stokes.P`.
+Fill `thermal.adiabatic` with `α DP/Dt = α ((P - P0) / Δt + u·∇P)` at the cell centers.
 
-The kernels average the local thermal expansivity over the temperature nodes and
-scale the pressure increment by `inv(dt)`, passed here as `_dt`. When `stokes`
-is `nothing`, the no-op overloads leave the field unchanged.
+The heat equation multiplies this field by `T`, giving the adiabatic heating `α T DP/Dt`.
+`P0` must be the pressure of the previous time step in the same cell, as the Stokes solvers
+leave it in `stokes.P0`; the advective part `u·∇P` is computed here, so a script must not
+also advect `stokes.P`. `P` must be initialized, for example to the lithostatic pressure,
+because a pressure that jumps from zero in the first step heats strongly.
+
+# Arguments
+- `thermal`: `ThermalArrays`; `thermal.adiabatic` is written, of size `ni`.
+- `stokes`: `StokesArrays` with the pressures `P`, `P0` at the cell centers and the
+  velocity on the staggered faces. With `nothing`, `thermal.adiabatic` is left unchanged.
+- `rheology`: material parameters, from which the thermal expansivity `α` is computed.
+- `phases`: phase ratios at the cell centers, or `nothing` for a single phase.
+- `_dt`: inverse time step `1 / Δt`.
+- `dci`: center-to-center spacings, one per dimension (`grid.di.center`); the last entry of a
+  vector is the spacing across a periodic seam. The pressure gradient uses three-point
+  differences, which are exact for a quadratic pressure.
+- `periodic`: one `Bool` per dimension. At the boundary of the local array the gradient
+  wraps across the seam in periodic directions, and is one-sided, exact only for a linear
+  pressure, in the others.
 """
-function adiabatic_heating!(thermal, stokes, rheology, phases, _dt)
+function adiabatic_heating!(thermal, stokes, rheology, phases, _dt, dci, periodic)
     idx = @idx size(stokes.P)
     return @parallel idx adiabatic_heating(
-        thermal.adiabatic, stokes.P, stokes.P0, rheology, phases, _dt
+        thermal.adiabatic, @velocity(stokes), stokes.P, stokes.P0, rheology, phases, _dt, dci, periodic
     )
 end
 
-
-@inline adiabatic_heating!(thermal, ::Nothing, rheology, phases, _dt) = nothing
 @inline adiabatic_heating!(thermal, ::Nothing, ::Vararg{Any, N}) where {N} = nothing

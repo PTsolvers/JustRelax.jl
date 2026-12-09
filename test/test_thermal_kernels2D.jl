@@ -458,16 +458,65 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         @test Array(pt1.θr_dτ) ≈ L ./ (Vpdτ .* Re2.(ρCp_1, k[1]))
     end
 
-    @testset "adiabatic heating term α (P - P0) / Δt" begin
-        thermal = ThermalArrays(backend, ni)
-        P0h = Ph .- [0.1 * cos(i * j) for i in 1:nx, j in 1:ny]
-        stokes_P = (; P = to_device(Ph), P0 = to_device(P0h))
-        JR2K.adiabatic_heating!(thermal, stokes_P, rheology, phase_ratios.center, inv(dt))
+    @testset "adiabatic heating term α ((P - P0) / Δt + u·∇P)" begin
         α_mix = φ1 .* α[1] .+ (1 .- φ1) .* α[2]
-        @test Array(thermal.adiabatic) ≈ (Ph .- P0h) .* α_mix ./ dt
+        # P is linear, so its centered and one-sided differences are exact on any grid
+        a = (0.7, -1.3)
+        xv_nu = [0.0, 0.2, 0.5, 0.6, 1.0, 1.3, 1.45, 1.8]
+        yv_nu = [0.0, 0.1, 0.35, 0.45, 0.7, 0.8, 1.0]
+        Vxh = [0.4 + 0.1 * sin(i + 2j) for i in 1:(nx + 1), j in 1:(ny + 2)]
+        Vyh = [-0.9 + 0.2 * cos(2i - j) for i in 1:(nx + 2), j in 1:(ny + 1)]
+        # cell-center velocity: mean of the two faces; Vx and Vy carry transverse ghost layers
+        ux = [0.5 * (Vxh[i, j + 1] + Vxh[i + 1, j + 1]) for i in 1:nx, j in 1:ny]
+        uy = [0.5 * (Vyh[i + 1, j] + Vyh[i + 1, j + 1]) for i in 1:nx, j in 1:ny]
+        for g in (grid, Geometry(PTArray(backend), xv_nu, yv_nu))
+            xc, yc = Array.(g.xci)
+            Pl = [a[1] * xc[i] + a[2] * yc[j] for i in 1:nx, j in 1:ny]
+            u∇P = a[1] .* ux .+ a[2] .* uy
+            stokes = StokesArrays(backend, ni)
+            copyto!(stokes.P, Pl)
+            copyto!(stokes.V.Vx, Vxh)
+            copyto!(stokes.V.Vy, Vyh)
+            thermal = ThermalArrays(backend, ni)
+            # steady rise: with P0 = P, only the advective part remains
+            copyto!(stokes.P0, Pl)
+            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false))
+            @test Array(thermal.adiabatic) ≈ α_mix .* u∇P
+            P0h = Pl .- [0.1 * cos(i * j) for i in 1:nx, j in 1:ny]
+            copyto!(stokes.P0, P0h)
+            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false))
+            @test Array(thermal.adiabatic) ≈ α_mix .* ((Pl .- P0h) ./ dt .+ u∇P)
+            # P is quadratic: the three-point difference is exact away from the boundary
+            Pq = [xc[i]^2 - 2 * yc[j]^2 for i in 1:nx, j in 1:ny]
+            copyto!(stokes.P, Pq)
+            copyto!(stokes.P0, Pq)
+            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false))
+            u∇Pq = 2 .* xc .* ux .- 4 .* yc' .* uy
+            inner = (2:(nx - 1), 2:(ny - 1))
+            @test Array(thermal.adiabatic)[inner...] ≈ (α_mix .* u∇Pq)[inner...]
+        end
+        # periodic in x: a seam cell's missing neighbor is the opposite boundary cell, shifted
+        # by one period, so a quadratic in the unwrapped coordinate is differentiated exactly
+        g = Geometry(PTArray(backend), xv_nu, yv_nu)
+        xc, L = Array(g.xci[1]), xv_nu[end] - xv_nu[1]
+        f(x) = x^2 - 3x
+        stokes = StokesArrays(backend, ni)
+        copyto!(stokes.V.Vx, Vxh)
+        copyto!(stokes.V.Vy, Vyh)
+        thermal = ThermalArrays(backend, ni)
+        for (iseam, ishift, shift) in ((1, nx, -L), (nx, 1, L))
+            xs = copy(xc)
+            xs[ishift] += shift
+            Pq = [f(xs[i]) for i in 1:nx, _ in 1:ny]
+            copyto!(stokes.P, Pq)
+            copyto!(stokes.P0, Pq)
+            JR2K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (true, false))
+            @test Array(thermal.adiabatic)[iseam, :] ≈ α_mix[iseam, :] .* (2 * xc[iseam] - 3) .* ux[iseam, :]
+        end
         # without Stokes arrays there is no pressure change to heat from
+        thermal = ThermalArrays(backend, ni)
         copyto!(thermal.adiabatic, Ah)
-        JR2K.adiabatic_heating!(thermal, nothing, rheology, phase_ratios.center, inv(dt))
+        JR2K.adiabatic_heating!(thermal, nothing, rheology, phase_ratios.center, inv(dt), grid.di.center, (false, false))
         @test Array(thermal.adiabatic) == Ah
     end
 

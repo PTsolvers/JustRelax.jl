@@ -14,3 +14,4 @@ public import JustRelax.Rotation
 public import JustRelax.Stokes
 public import JustRelax.Continuation
 public import JustRelax.Dyrel
+public import JustRelax.Adiabatic

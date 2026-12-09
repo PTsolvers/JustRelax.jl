@@ -117,11 +117,11 @@ function VanKeken2D(ny = 32, nx = 32)
     # STOKES ---------------------------------------------
     # Allocate arrays needed for every Stokes problem
     stokes = StokesArrays(backend, ni)
-    pt_stokes = PTStokesCoeffs(li, di; r = 1.0e0, ϵ = 1.0e-8, CFL = 1 / √2.1)
+    pt_stokes = PTStokesCoeffs(li, di; r = 1.0e0, ϵ_rel = 1.0e-8, CFL = 1 / √2.1)
 
     # Buoyancy forces
     ρg = @zeros(ni...), @zeros(ni...)
-    args = (; T = @zeros(ni...), P = stokes.P, dt = dt)
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = dt)
     compute_ρg!(ρg[2], phase_ratios, rheology, args)
 
     # Rheology

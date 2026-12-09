@@ -149,10 +149,10 @@ function rigid(igg, n, U, ω)
     vx0, vy0 = zeros(size(Vx)), zeros(size(Vy))
     mx, my = falses(size(Vx)), falses(size(Vy))
     for j in axes(ϕVx, 2), i in axes(ϕVx, 1)
-        JustRelax2D.variational_active(ϕVx[i, j]) && (vx0[i, j + 1] = U - ω * (yc[j] - YC0); mx[i, j + 1] = true)
+        ϕVx[i, j] > 0 && (vx0[i, j + 1] = U - ω * (yc[j] - YC0); mx[i, j + 1] = true)
     end
     for j in axes(ϕVy, 2), i in axes(ϕVy, 1)
-        JustRelax2D.variational_active(ϕVy[i, j]) && (vy0[i + 1, j] = ω * (xc[i] - XC0); my[i + 1, j] = true)
+        ϕVy[i, j] > 0 && (vy0[i + 1, j] = ω * (xc[i] - XC0); my[i + 1, j] = true)
     end
     copyto!(Vx, PTArray(backend)(vx0)); copyto!(Vy, PTArray(backend)(vy0))
     solve!(m, igg; iterMax = 5.0e3)

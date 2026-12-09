@@ -338,9 +338,7 @@ end
 
 @testset "Variational Stokes 2D active-volume policy" begin
     @test JustRelax.JustRelax2D.variational_active(0.0) == false
-    # below 1 % rock a face or cell is eliminated like air
-    @test JustRelax.JustRelax2D.variational_active(0.01) == false
-    @test JustRelax.JustRelax2D.variational_active(nextfloat(0.01)) == true
+    @test JustRelax.JustRelax2D.variational_active(nextfloat(0.0)) == true
     @test JustRelax.JustRelax2D.variational_active(1.0) == true
 
     ϕ = JustRelax.JustRelax2D.RockRatio(backend, (3, 3))

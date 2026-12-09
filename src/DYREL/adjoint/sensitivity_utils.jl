@@ -66,7 +66,7 @@ function finish_density_sensitivities!(
         stokes, stokes_ad, phase_ratios, rheology, args, dt, gradients, _di, ϕ
     )
 
-    gravity = compute_gravity(first(rheology))
+    gravity = compute_gravity(gravity_of(rheology))
     gx, gy = gravity isa Number ? (zero(gravity), gravity) : (gravity[1], gravity[3])
     # The residual depends on density through the buoyancy forces ρgx = ρ*gx and
     # ρgy = ρ*gy. The chain rule therefore gives dJ/dρ = gx*dJ/dρgx + gy*dJ/dρgy.

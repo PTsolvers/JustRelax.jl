@@ -198,13 +198,13 @@ end
     # The solve gets a copy of the rheology without derivatives: an Active rheology passed to
     # the inactive call is mis-addressed on CUDA (error 717, invalid address space).
     x0, converged, J⁻¹, r0 = cap_newton_solve(
-        detach(rheology), phase, s, p, F, EII, η, Kdt, ηvp, Pf, maxiter
+        detach(rheology), phase, detach(geometry), s, p, F, EII, η, Kdt, ηvp, Pf, maxiter
     )
     converged || return x0, false
     # Implicit-function step. `r` repeats the residual `r0` at the solution, so the value stays
     # `x0`, while Enzyme differentiates only this step: dx = -J⁻¹ ∂R/∂(inputs), the derivative
     # of the converged state without the Newton iterations.
-    r = cap_residual(x0, rheology, phase, EII, SVector(s, p), η, Kdt, ηvp, Pf)
+    r = cap_residual(x0, rheology, phase, geometry, EII, SVector(s, p), η, Kdt, ηvp, Pf)
     return x0 - J⁻¹ * (r - r0), true
 end
 
@@ -212,10 +212,10 @@ end
 # Jacobian and residual at the state. Enzyme treats it as inactive (see the rule below): the
 # reverse of its iterations, line search and ForwardDiff Jacobian is not needed for the
 # implicit derivative, and does not compile for GPUs.
-function cap_newton_solve(rheology, phase, s::T, p::T, F, EII, η, Kdt, ηvp, Pf, maxiter) where {T}
-    x, converged = _cap_newton_iterations(rheology, phase, s, p, F, EII, η, Kdt, ηvp, Pf, maxiter)
+function cap_newton_solve(rheology, phase, geometry, s::T, p::T, F, EII, η, Kdt, ηvp, Pf, maxiter) where {T}
+    x, converged = _cap_newton_iterations(rheology, phase, geometry, s, p, F, EII, η, Kdt, ηvp, Pf, maxiter)
     trial = SVector(s, p)
-    unscaled = y -> cap_residual(y, rheology, phase, EII, trial, η, Kdt, ηvp, Pf)
+    unscaled = y -> cap_residual(y, rheology, phase, geometry, EII, trial, η, Kdt, ηvp, Pf)
     J⁻¹ = inv(ForwardDiff.jacobian(unscaled, x))
     # A singular Jacobian has no implicit derivative; report it as a failed return map.
     converged &= all(isfinite, J⁻¹)
@@ -237,7 +237,7 @@ EnzymeRules.inactive(::typeof(cap_newton_solve), args...) = nothing
     end
 end
 
-@inline function _cap_newton_iterations(rheology, phase, s::T, p::T, F, EII, η, Kdt, ηvp, Pf, maxiter) where {T}
+@inline function _cap_newton_iterations(rheology, phase, geometry, s::T, p::T, F, EII, η, Kdt, ηvp, Pf, maxiter) where {T}
     x = SVector(s, p, zero(T))
     scale = max(abs(s), abs(p), abs(F), eps(T))
     tolerance = 100 * eps(T)

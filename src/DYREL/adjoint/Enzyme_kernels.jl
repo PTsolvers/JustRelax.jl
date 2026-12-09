@@ -130,7 +130,7 @@ function enzyme_compute_PH_residual_V!(
 end
 
 """
-    enzyme_compute_stress_DRYEL!(
+    enzyme_compute_stress_DYREL!(
         stokes, adjoint, rheology, phase_ratios, ϕ::RockRatio, λ_relaxation, dt, args,
     )
 
@@ -143,17 +143,17 @@ uses `harm_clamped(η)` of four surrounding centers. Reversing the stress kernel
 both center- and vertex-stress seeds into the center field `adjoint.viscosity.η`; there is no
 independent vertex-viscosity adjoint.
 
-For nonlinear viscosity, `enzyme_compute_variational_stress_DRYEL!` first forms the implicit
+For nonlinear viscosity, `enzyme_compute_variational_stress_DYREL!` first forms the implicit
 center-viscosity seed η̄ = (∂τ/∂η)ᵀ τ̄ / (1 − F), including the transpose of `harm_clamped`,
 and adds (∂η/∂τ)ᵀ η̄ to the stress seeds, from local derivatives computed once per adjoint
 solve (`implicit_viscosity_scratch`). It then reverses the stress kernel with the corrected
 stress seeds.
 """
-function enzyme_compute_stress_DRYEL!(
+function enzyme_compute_stress_DYREL!(
         stokes, adjoint, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt,
         args = (;),
     )
-    enzyme_reverse_stress_DRYEL!(
+    enzyme_reverse_stress_DYREL!(
         stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
         τ_bar = (adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c),
         τv_bar = (adjoint.τ.xx_v, adjoint.τ.yy_v, adjoint.τ.xy),
@@ -168,17 +168,17 @@ end
 
 # Select the same linear or implicit nonlinear constitutive pullback as the forward solve.
 # Nonlinear solves allocate `constitutive_scratch`; linear solves pass `nothing`.
-function enzyme_compute_stress_DRYEL!(
+function enzyme_compute_stress_DYREL!(
         stokes, adjoint, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt,
         args, viscosity_cutoff, constitutive_scratch; air_phase::Integer = 0,
     )
     fill!(adjoint.viscosity.η, 0)
     if isnothing(constitutive_scratch)
-        enzyme_compute_stress_DRYEL!(
+        enzyme_compute_stress_DYREL!(
             stokes, adjoint, rheology, phase_ratios, ϕ, λ_relaxation, dt, args,
         )
     else
-        enzyme_compute_variational_stress_DRYEL!(
+        enzyme_compute_variational_stress_DYREL!(
             constitutive_scratch, stokes, adjoint, rheology, phase_ratios, ϕ,
             λ_relaxation, dt, args, viscosity_cutoff; air_phase,
         )
@@ -186,13 +186,13 @@ function enzyme_compute_stress_DRYEL!(
     return nothing
 end
 
-function enzyme_reverse_stress_DRYEL!(
+function enzyme_reverse_stress_DYREL!(
         stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt, args;
         τ_bar = nothing, τv_bar = nothing, τII_bar = nothing, ε_bar = nothing,
         P_bar = nothing, η_bar = nothing, θ_bar = nothing,
     )
     enzyme_reverse_pointwise!(
-        compute_stress_DRYEL_point!,
+        compute_stress_DYREL_point!,
         size(phase_ratios.vertex),
         (
             (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c) => τ_bar,
@@ -209,6 +209,7 @@ function enzyme_reverse_stress_DRYEL!(
             stokes.λ => nothing,
             stokes.λv => nothing,
             stokes.viscosity.η => η_bar,
+            nothing => nothing, # η_inv: the vertex viscosity is formed from η
             stokes.viscosity.η_vep => nothing,
             stokes.ΔPψ => θ_bar,
             ϕ => nothing,
@@ -218,6 +219,7 @@ function enzyme_reverse_stress_DRYEL!(
             λ_relaxation => nothing,
             dt => nothing,
             periodic_dims(stokes) => nothing,
+            Val(true) => nothing, # diagnostics: the adjoint reads every output
         );
         periodic = periodic_dims(stokes),
     )
@@ -274,7 +276,7 @@ end
     return nothing
 end
 
-function enzyme_compute_variational_stress_DRYEL!(
+function enzyme_compute_variational_stress_DYREL!(
         scratch, stokes, adjoint, rheology, phase_ratios,
         ϕ::JustRelax.RockRatio, λ_relaxation, dt, args, cutoff;
         air_phase::Integer = 0,
@@ -283,7 +285,7 @@ function enzyme_compute_variational_stress_DRYEL!(
         scratch, stokes, adjoint, rheology, phase_ratios, ϕ,
         λ_relaxation, dt, args, cutoff; air_phase,
     )
-    enzyme_compute_stress_DRYEL!(
+    enzyme_compute_stress_DYREL!(
         stokes, adjoint, rheology, phase_ratios, ϕ, λ_relaxation, dt, args,
     )
     return nothing
@@ -297,7 +299,7 @@ function compute_constitutive_tangent!(
     # center and vertex derivatives follow by division
     copyto!(scratch.η, stokes.viscosity.η)
     enzyme_forward_pointwise!(
-        compute_stress_DRYEL_point!,
+        compute_stress_DYREL_point!,
         size(phase_ratios.vertex),
         (
             (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c) => scratch.s[1:3],
@@ -314,6 +316,7 @@ function compute_constitutive_tangent!(
             stokes.λ => nothing,
             stokes.λv => nothing,
             stokes.viscosity.η => scratch.η,
+            nothing => nothing, # η_inv: the vertex viscosity is formed from η
             stokes.viscosity.η_vep => nothing,
             stokes.ΔPψ => scratch.s[5],
             ϕ => nothing,
@@ -323,6 +326,7 @@ function compute_constitutive_tangent!(
             λ_relaxation => nothing,
             dt => nothing,
             periodic_dims(stokes) => nothing,
+            Val(true) => nothing, # diagnostics: the adjoint reads every output
         ),
     )
     @parallel (@idx size(scratch.H)) vertex_viscosity!(

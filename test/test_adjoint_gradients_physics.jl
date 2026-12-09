@@ -345,8 +345,10 @@ end
         solution = @suppress variational_shear(igg, variational_parameters, names; plastic, adjoint = true)
         @test iszero(solution.clamped)
         plastic && @test solution.yielded > 0
-        # the nonlinear solves converge to ~1e-10, so a smaller step is dominated by noise
-        check_gradients(variational_parameters, solution.gradient, names; h = 1.0e-4) do p
+        # The nonlinear solves converge to ~1e-10, so a much smaller step is dominated by noise.
+        # With plasticity a cell sits near its yield point, and J is curved enough in β that the
+        # central difference needs the smaller step (its error falls as h²).
+        check_gradients(variational_parameters, solution.gradient, names; h = plastic ? 1.0e-5 : 1.0e-4) do p
             @suppress variational_shear(igg, p, names; plastic).J
         end
     end

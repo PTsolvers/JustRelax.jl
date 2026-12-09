@@ -57,4 +57,16 @@ end
     end
 end
 
+@testset "Rock mean viscosity is decomposition independent" begin
+    n = 4
+    offset = ntuple(d -> igg.coords[d] * (n - 2), 2)
+    f(i, j) = Float64(i + 10 * j)
+    air(j) = j == ny_g()  # top row of the global grid is air
+    η = [f(offset[1] + i, offset[2] + j) for i in 1:n, j in 1:n]
+    ϕ = RockRatio(CPUBackend, (n, n))
+    ϕ.center .= [air(offset[2] + j) ? 0.0 : 1.0 for _ in 1:n, j in 1:n]
+    rock = [f(i, j) for i in 1:nx_g(), j in 1:ny_g() if !air(j)]
+    @test JustRelax2D.rock_mean_viscosity(η, ϕ) ≈ sum(rock) / length(rock)
+end
+
 finalize_global_grid(; finalize_MPI = false)

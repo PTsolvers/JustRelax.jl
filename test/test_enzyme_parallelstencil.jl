@@ -150,7 +150,7 @@ end
 end
 
 function _elastic_residual_objective!(stokes, adjoint, rheology, phases, ϕ, ρg, grid, dt)
-    JustRelax2D.compute_stress_DRYEL!(stokes, rheology, phases, ϕ, 1.0, dt)
+    JustRelax2D.compute_stress_DYREL!(stokes, rheology, phases, ϕ, 1.0, dt)
     _momentum_residual!(stokes, ρg, ϕ, grid)
     return -sum(stokes.R.Rx .* @view(adjoint.λV.Vx[2:(end - 1), 2:(end - 1)])) -
         sum(stokes.R.Ry .* @view(adjoint.λV.Vy[2:(end - 1), 2:(end - 1)]))
@@ -224,7 +224,7 @@ function _linear_viscosity_residual_objective!(
         stokes, adjoint, rheology, phases, ϕ, args, ρg, grid, dt
     )
     compute_viscosity!(stokes, phases, ϕ, args, rheology, (-Inf, Inf))
-    JustRelax2D.compute_stress_DRYEL!(stokes, rheology, phases, ϕ, 1.0, dt)
+    JustRelax2D.compute_stress_DYREL!(stokes, rheology, phases, ϕ, 1.0, dt)
     _momentum_residual!(stokes, ρg, ϕ, grid)
     return -sum(stokes.R.Rx .* @view(adjoint.λV.Vx[2:(end - 1), 2:(end - 1)])) -
         sum(stokes.R.Ry .* @view(adjoint.λV.Vy[2:(end - 1), 2:(end - 1)]))
@@ -257,12 +257,12 @@ end
     function converged_objective(test_rheology = rheology)
         stokes.viscosity.η .= 2.0
         for _ in 1:200
-            JustRelax2D.compute_stress_DRYEL!(stokes, test_rheology, phases, ϕ, 1.0, 1.0)
+            JustRelax2D.compute_stress_DYREL!(stokes, test_rheology, phases, ϕ, 1.0, 1.0)
             JustRelax2D.update_viscosity_τII!(
                 stokes, phases, ϕ, args, test_rheology, (-Inf, Inf); relaxation = 0.5,
             )
         end
-        JustRelax2D.compute_stress_DRYEL!(stokes, test_rheology, phases, ϕ, 1.0, 1.0)
+        JustRelax2D.compute_stress_DYREL!(stokes, test_rheology, phases, ϕ, 1.0, 1.0)
         return sum(center_weights .* stokes.τ.xx) + sum(vertex_weights .* stokes.τ.xy)
     end
 
@@ -270,7 +270,7 @@ end
     adjoint.τ.xx .= center_weights
     adjoint.τ.xy .= vertex_weights
     scratch = JustRelax2D.implicit_viscosity_scratch(stokes, ϕ)
-    JustRelax2D.enzyme_compute_variational_stress_DRYEL!(
+    JustRelax2D.enzyme_compute_variational_stress_DYREL!(
         scratch, stokes, adjoint, rheology, phases, ϕ, 1.0, 1.0, args, (-Inf, Inf),
     )
     dεxx = adjoint.ε.xx[2, 2]
@@ -851,13 +851,13 @@ end
     stokes.ε.xx .= 0.2
     stokes.ε.yy .= -0.1
     stokes.ε.xy .= 0.3
-    JustRelax2D.compute_stress_DRYEL!(stokes, rheology, phase_ratios, 1.0, 1.0)
+    JustRelax2D.compute_stress_DYREL!(stokes, rheology, phase_ratios, 1.0, 1.0)
     τxx_default = copy(stokes.τ.xx)
     τxy_default = copy(stokes.τ.xy)
 
     θc = @zeros(ni...)
     γ_eff = @ones(ni...)
-    JustRelax2D.compute_stress_viscosity_DRYEL!(
+    JustRelax2D.compute_stress_viscosity_DYREL!(
         stokes,
         θc,
         γ_eff,
@@ -873,12 +873,12 @@ end
     @test stokes.τ.xx ≈ τxx_default
     @test stokes.τ.xy ≈ τxy_default
 
-    JustRelax2D.compute_stress_DRYEL!(stokes, rheology, phase_ratios, ϕ, 1.0, 1.0)
+    JustRelax2D.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, 1.0)
     adjoint.τ.xx .= 1.0
     adjoint.τ.xy .= 1.0
     adjoint.ε.xx .= 0.0
     adjoint.ε.xy .= 0.0
-    JustRelax2D.enzyme_compute_stress_DRYEL!(
+    JustRelax2D.enzyme_compute_stress_DYREL!(
         stokes, adjoint, rheology, phase_ratios, ϕ, 1.0, 1.0, (;)
     )
     @test any(!iszero, adjoint.ε.xx)
@@ -901,7 +901,7 @@ end
     stokes.viscosity.ηv .= 2.0
     # Converge the separated stress and viscosity updates before differentiating the final state.
     for _ in 1:100
-        JustRelax2D.compute_stress_DRYEL!(
+        JustRelax2D.compute_stress_DYREL!(
             stokes, nonlinear_rheology, phase_ratios, ϕ, 1.0, 1.0
         )
         JustRelax2D.update_viscosity_τII!(
@@ -925,7 +925,7 @@ end
     adjoint.ε.xy .= 0.0
     adjoint.viscosity.η .= 123.0
     adjoint.viscosity.ηv .= 123.0
-    JustRelax2D.enzyme_compute_stress_DRYEL!(
+    JustRelax2D.enzyme_compute_stress_DYREL!(
         stokes, adjoint, nonlinear_rheology, phase_ratios, ϕ, 1.0, 1.0,
         nonlinear_args, (-Inf, Inf), nonlinear_scratch,
     )
@@ -946,7 +946,7 @@ end
     adjoint.ε.xy .= 0.0
     adjoint.viscosity.η .= -456.0
     adjoint.viscosity.ηv .= -456.0
-    JustRelax2D.enzyme_compute_stress_DRYEL!(
+    JustRelax2D.enzyme_compute_stress_DYREL!(
         stokes, adjoint, nonlinear_rheology, phase_ratios, ϕ, 1.0, 1.0,
         nonlinear_args, (-Inf, Inf), nonlinear_scratch,
     )

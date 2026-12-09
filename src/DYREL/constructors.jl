@@ -317,10 +317,11 @@ end
 # are left out: they are not part of the solve, and their weak viscosity would shrink the
 # penalty of the whole domain.
 function rock_mean_viscosity(η, ϕ::JustRelax.RockRatio)
-    in_rock(ηᵢ, ϕᵢ) = ϕᵢ > 0 && isfinite(ηᵢ)
-    total = sum_mpi((ηᵢ, ϕᵢ) -> in_rock(ηᵢ, ϕᵢ) ? ηᵢ : zero(ηᵢ), η, ϕ.center)
-    count = sum_mpi((ηᵢ, ϕᵢ) -> in_rock(ηᵢ, ϕᵢ) ? one(ηᵢ) : zero(ηᵢ), η, ϕ.center)
-    return iszero(count) ? one(total) : total / count
+    # count every global cell once, so the mean does not depend on the domain decomposition
+    weight = owned_cells(η) .& isfinite.(η) .& (ϕ.center .> 0)
+    count = sum_mpi(weight)
+    iszero(count) && return one(eltype(η))
+    return sum_mpi((ηᵢ, w) -> w ? ηᵢ : zero(ηᵢ), η, weight) / count
 end
 
 # `ηb` holds the same material quantity as the full-volume solver: the rock fraction

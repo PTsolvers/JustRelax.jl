@@ -127,7 +127,7 @@ end
         Enzyme = JRCap.Enzyme
         inputs = (1.0, -0.8, 0.5, 4.0, 0.1) # τII trial, P trial, η, K·dt, η_vp: yields on the cap
         state(rheology, s, p, η, Kdt, ηvp) =
-            JRCap.cap_return_mapping(rheology, 1, s, p, 0.0, η, Kdt, ηvp)[1]
+            JRCap.cap_return_mapping(rheology, 1, JRCap.cap_geometry(rheology, 1, 0.0), s, p, 0.0, η, Kdt, ηvp)[1]
         @test state(rheology, inputs...)[3] > 0
         h = 1.0e-6
         central(f, plus, minus) = (f(plus) - f(minus)) / (2h)

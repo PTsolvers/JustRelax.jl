@@ -72,9 +72,7 @@ end
 # policy in one place: all staggered-grid null-space checks below use it, so a
 # positive sub-cell fraction is not silently treated as an inactive DOF by one
 # operator and active by another.
-# Faces and cells below 1 % rock are eliminated like air: their stiffness is ~ϕ, so DR barely
-# moves them while their residual still counts fully (it stalled Andes runs at ϕ ~ 1e-4).
-@inline variational_active(x) = x > oftype(x, 0.01)
+@inline variational_active(x) = x > zero(x)
 
 # Bounded approximation of the inverse liquid face mass.  The positive floor
 # keeps partially filled velocity rows finite; fully filled rows remain exact.
@@ -275,7 +273,7 @@ end
 
 Check whether the x-velocity degree of freedom at `inds` is not a nullspace.
 
-The face is retained when its own control volume is more than 1 % liquid, `ϕ.Vx > 0.01`. A
+The face is retained when its own control volume carries liquid, `ϕ.Vx > 0`. A
 `Vx`/`Vy` control volume straddles two cell halves, so it runs dry before the
 cells it separates do; the face is then a rigid lid on the cut cell behind it.
 That is what pairs with [`isvalid_c`](@ref): a face with no liquid contributes
@@ -298,7 +296,7 @@ end
     isvalid_vy(ϕ::JustRelax.RockRatio, inds...)
 
 Check whether the y-velocity degree of freedom at `inds` is not a nullspace.
-Retained when `ϕ.Vy > 0.01`; see [`isvalid_vx`](@ref).
+Retained when `ϕ.Vy > 0`; see [`isvalid_vx`](@ref).
 
 # Arguments
 - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.
@@ -425,7 +423,7 @@ end
     isvalid_vz(ϕ::JustRelax.RockRatio, inds...)
 
 Check whether the z-velocity degree of freedom at `inds` is not a nullspace.
-Retained when `ϕ.Vz > 0.01`; see [`isvalid_vx`](@ref).
+Retained when `ϕ.Vz > 0`; see [`isvalid_vx`](@ref).
 
 # Arguments
 - `ϕ::JustRelax.RockRatio`: The `RockRatio` object to check against.

@@ -259,13 +259,13 @@ end
         air_phase = 2
         cutoff = (-Inf, Inf)
         center_stress = (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c)
-        JR2K.compute_stress_DRYEL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt)
+        JR2K.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt)
         seeds = (
             adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c, adjoint.τ.xx_v, adjoint.τ.yy_v,
             adjoint.τ.xy, adjoint.τ.II, adjoint.θ,
         )
         initial = map((A, k) -> TA(pseudo_random(size(A), 200 + k)), seeds, Tuple(eachindex(seeds)))
-        reverse_stress!(τ̄; η̄) = JR2K.enzyme_reverse_stress_DRYEL!(
+        reverse_stress!(τ̄; η̄) = JR2K.enzyme_reverse_stress_DYREL!(
             stokes, rheology, phase_ratios, ϕ, 1.0, dt, args;
             τ_bar = τ̄[1:3], τv_bar = τ̄[4:6], τII_bar = τ̄[7], θ_bar = τ̄[8], η_bar = η̄,
         )
@@ -355,7 +355,7 @@ end
             JR2K.compute_∇V_strain_rate_RP!(
                 stokes, dyrel, rheology, phase_ratios, ϕ, grid._di, ni, dt, true; args...
             )
-            JR2K.compute_stress_DRYEL!(
+            JR2K.compute_stress_DYREL!(
                 stokes, rheology, phase_ratios, ϕ, 1.0, dt; Pf = JR2K.fluid_pressure(args, stokes.P)
             )
             @parallel (@idx ni) JR2K.compute_PH_residual_V!(

@@ -301,7 +301,7 @@ function variational_adjoint_residual!(
         stokes, stokes_ad, ρg, ϕ, _di, ni, rheology, phase_ratios, args;
         free_surface_dt = dt * free_surface, air_phase, ρg_tangent,
     )
-    enzyme_compute_stress_DRYEL!(
+    enzyme_compute_stress_DYREL!(
         stokes, stokes_ad, rheology, phase_ratios, ϕ, λ_relaxation, dt, args,
         viscosity_cutoff, constitutive_scratch; air_phase,
     )

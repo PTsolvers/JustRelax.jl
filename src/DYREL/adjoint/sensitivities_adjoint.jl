@@ -132,6 +132,7 @@ function compute_stress_sensitivities!(
         stokes.λ => nothing,
         stokes.λv => nothing,
         stokes.viscosity.η => adjoint.viscosity.η,
+        nothing => nothing, # η_inv: the vertex viscosity is formed from η
         stokes.viscosity.η_vep => nothing,
         stokes.ΔPψ => adjoint.θ,
         ϕ => nothing,
@@ -141,13 +142,14 @@ function compute_stress_sensitivities!(
         λ_relaxation => nothing,
         dt => nothing,
         periodic => nothing,
+        Val(true) => nothing, # diagnostics: the adjoint reads every output
     )
     differentiate_pointwise_material_kernel!(
-        compute_stress_DRYEL_vertex!, size(phases.vertex),
+        compute_stress_DYREL_vertex!, size(phases.vertex),
         map(entry -> entry.vertex, gradients), parameters, stress_args; periodic,
     )
     differentiate_pointwise_material_kernel!(
-        compute_stress_DRYEL_center!, size(phases.center),
+        compute_stress_DYREL_center!, size(phases.center),
         map(entry -> entry.center, gradients), parameters, stress_args,
     )
     return nothing

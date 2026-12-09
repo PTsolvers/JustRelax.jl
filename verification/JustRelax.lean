@@ -15,3 +15,4 @@ public import JustRelax.Stokes
 public import JustRelax.Continuation
 public import JustRelax.Dyrel
 public import JustRelax.Adjoint
+public import JustRelax.AdjointKernels

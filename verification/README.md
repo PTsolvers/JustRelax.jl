@@ -260,6 +260,22 @@ one update differentiated with the old `λ` held fixed gives `ω G'`; hence the 
 differentiates with `λ_relaxation = 1`. `test_adjoint_dot_product.jl` and
 `test_adjoint_gradients*.jl` check the production pullbacks and gradients numerically.
 
+## Adjoint parallel reverse
+
+`AdjointKernels.lean` checks that the one-launch reverses of `src/DYREL/adjoint/` cannot race.
+`color_groups` of `reverse_colored!` puts every point in exactly one color (`color_partition`).
+Two points of one color touch different cells: their clamped stencils `{k - 1, k}`
+(`race_free_clamped`, `_clamped_index`) and, for any offset, their stencils wrapped onto `m`
+periodic cells (`race_free_periodic`), for every `n ≤ m + 1` points (`periodic_prefix_fits`);
+the 2D colors are products (`product_disjoint`). `old_coloring_races` is the coloring before
+the periodic adjustment, which put vertices 1 and 3 of 3 periodic cells in one color.
+The boundary reverse of `enzyme_flow_bcs!` launches every boundary point at once. Assignments
+`V[d] ← a V[s]` commute when neither writes what the other touches (`assign_comm`), which holds
+when each array keys its entries by one coordinate equal to the point index (`keyed_comm`):
+free slip, no slip and periodic boundaries in one direction. Periodic boundaries in both x and
+y key `Vx` both ways, and two corner assignments of one launch do not commute
+(`doubly_periodic_races`). The model covers index sets, not the Enzyme code itself.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

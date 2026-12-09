@@ -184,9 +184,13 @@ viscosity depends on P only, in both solvers; without the fix the gradient was o
 12. ⬜ Remove the `ReadOnlyShadow` workaround (`Duplicated` instead of `DuplicatedNoNeed`) once
     the Enzyme bug is fixed upstream (issue drafted; reproducer
     `test/mwe_enzyme_reverse_duplicatednoneed.jl`).
-13. ⬜ Vertex→center gradient fold (`combine_center_vertex_gradient_kernel!`) maps boundary vertex 1
-    to cells 1 and 2, while the forward `clamped_indices` reads cell 1 only. Sum preserved,
-    attribution at the boundary differs. Align or fix the docstring.
+13. ✅ Vertex→center gradient fold (`combine_center_vertex_gradient_kernel!`) maps boundary vertex 1
+    to cells 1 and 2, while the forward `clamped_indices` reads cell 1 only. Not a bug: the fold
+    is the transpose of `center2vertex!` (boundary vertices copy the interior neighbor), checked
+    exactly in `test_material_parameters.jl`; a periodic direction wraps like `clamped_indices`.
+    The per-phase totals are the same for any sum-preserving fold; only the attribution of the
+    sensitivity map to boundary cells is a convention. The periodic part of that test builds its
+    forward from the kernel's own index formula, so it checks only the gather.
 14. ✅ **Forward stopped with an inconsistent viscosity.** The forward convergence test only
     checked the momentum and continuity residuals, which use the stress of the previous viscosity,
     so a solve could stop with η far from h(τ(η)) (a factor 2.6 seen from a homogeneous start,

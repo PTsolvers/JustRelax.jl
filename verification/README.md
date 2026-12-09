@@ -11,7 +11,7 @@ transitive dependencies.
 Install [elan](https://lean-lang.org/install/manual/), then from this directory:
 
 ```sh
-lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases
+lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases Mathlib.Analysis.Calculus.FDeriv.Add Mathlib.Analysis.Calculus.FDeriv.Prod
 lake build
 lake check
 lake exe exportOperators > ../test/fixtures/lean_operators.tsv
@@ -244,6 +244,21 @@ condition for every `0 < λ ≤ λmax` when `CFL < 1` (`cfl_condition`), and `λ
 operator, while the solver uses per-node values. `test_dyrel_kernels` builds the step from the
 production `update_dτV_α_β!` and `damped_update_V` and checks the spectral radius on both sides
 of `λ dτ² = 4`.
+
+## Adjoint
+
+`Adjoint.lean` covers the three identities the DYREL adjoint (`src/DYREL/adjoint/`) relies on.
+`gradient`: if `A u = f`, `Aᵀ ψ = g` and the perturbed state solves `(A + δA) u' = f + δf`,
+then `g·(u' - u) = ψ·(δf - δA u')` exactly; to first order this is the material gradient
+`ψᵀ(∂f/∂p - ∂A/∂p u)` of `sensitivities_adjoint.jl`. `implicit_step`: if `x(θ)` is a root of
+`r(x, θ) = 0` with invertible `∂ₓr`, the step `x₀ - (∂ₓr)⁻¹(r(x₀, θ) - r₀)` of
+`cap_return_mapping`, with `x₀`, `(∂ₓr)⁻¹` and `r₀` from the inactive Newton solve held fixed,
+has the derivative of the root, `-(∂ₓr)⁻¹ ∂θr`. The theorem assumes an exact root; the solver's
+Newton tolerance is not covered. `relaxed_fixed_point` and `frozen_relaxed_step`: the relaxed
+multiplier update `λ ← (1 - ω) λ + ω G(θ)` converges to `λ = G(θ)` with derivative `G'`, while
+one update differentiated with the old `λ` held fixed gives `ω G'`; hence the adjoint
+differentiates with `λ_relaxation = 1`. `test_adjoint_dot_product.jl` and
+`test_adjoint_gradients*.jl` check the production pullbacks and gradients numerically.
 
 ## Trust boundary
 

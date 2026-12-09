@@ -183,7 +183,7 @@ function _solve!(
             push!(norm_∇V, masked_rms_mpi(weightRP, stokes.R.RP, nRP))
 
             # this solver does not update τII during its iterations
-            tensor_invariant!(stokes.τ)
+            _tensor_invariant!(stokes.τ)
             scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel)
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales)

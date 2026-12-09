@@ -150,7 +150,7 @@ function _solve!(
             push!(norm_Ry, errs[2])
             push!(norm_∇V, errs[3])
             # this solver does not update τII during its iterations
-            tensor_invariant!(stokes.τ)
+            _tensor_invariant!(stokes.τ)
             scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error(errs, lx, scales)

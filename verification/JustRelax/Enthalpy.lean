@@ -174,8 +174,8 @@ theorem contracts_iff {idt c m : K} (hidt : 0 < idt) (hm : 0 < m) (hc : 0 < c) :
 every pseudo-time step, whatever the secant and the previous capacity. -/
 theorem capacity_contracts {idt sec tan prev : K} (hidt : 0 < idt) (htan : 0 < tan) :
     ∀ dτ, 0 < dτ → |gain dτ idt (capacity sec tan prev) tan| < 1 := by
-  have hge : tan ≤ capacity sec tan prev := (le_max_right sec tan).trans (le_max_left _ prev)
-  exact (contracts_iff hidt htan (htan.trans_le hge)).mpr (by linarith)
+  have hle : tan ≤ capacity sec tan prev := (le_max_right sec tan).trans (le_max_left _ prev)
+  exact (contracts_iff hidt htan (htan.trans_le hle)).mpr (by linarith)
 
 /-- A converged step balances energy: on an axis of `n` cells whose residuals
 `-ΔE / Δt - div q + S` all vanish, `Σ width · ΔE / Δt = Σ width · S - (q n - q 0)`. -/

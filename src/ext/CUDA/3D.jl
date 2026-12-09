@@ -39,6 +39,8 @@ import JustRelax:
     periodic_dims,
     flow_bcs_of,
     check_periodic_bcs,
+    check_velocity_dirichlet,
+    velocity_dirichlet,
     reject_periodic_bcs
 
 import JustRelax: normal_stress, shear_stress, shear_vorticity, grid_stress, unwrap
@@ -606,6 +608,26 @@ function JR3D.rotate_stress!(
     )
     rotate_stress!(τ_particles, stokes, particles, dt)
     return nothing
+end
+
+# marker surface
+function JR3D.update_phases_given_markersurface!(
+        phase,
+        surf::MarkerSurface{CUDA.CUDABackend},
+        particles::Particles{CUDA.CUDABackend},
+        air_phase,
+    )
+    return update_phases_given_markersurface!(phase, surf, particles, air_phase, ())
+end
+
+function JR3D.update_phases_given_markersurface!(
+        phase,
+        surf::MarkerSurface{CUDA.CUDABackend},
+        particles::Particles{CUDA.CUDABackend},
+        air_phase,
+        args::NTuple{N, Any},
+    ) where {N}
+    return update_phases_given_markersurface!(phase, surf, particles, air_phase, args)
 end
 
 # Phase ratios with arrays

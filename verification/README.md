@@ -245,6 +245,22 @@ operator, while the solver uses per-node values. `test_dyrel_kernels` builds the
 production `update_dτV_α_β!` and `damped_update_V` and checks the spectral radius on both sides
 of `λ dτ² = 4`.
 
+## Adiabatic heating
+
+`Adiabatic.lean` models `adiabatic_heating!` (`src/thermal_diffusion/DiffusionPT_kernels.jl`)
+along one axis: `α ((P - P0) / Δt + u ∂P/∂x)`, with `u` the mean of the cell's two face
+velocities and `∂P/∂x` from `advected_pressure`, whose spacings are `pdist`. The three-point
+difference is exact for a quadratic at the middle point for any two positive spacings
+(`d3_quadratic`). On the grid this makes the gradient exact for a pressure quadratic in the cell
+centers in every interior cell (`grad_interior`) and, on a periodic axis, in both seam cells when
+the wrapped neighbor is translated by the domain length (`grad_seam_first`, `grad_seam_last`).
+At a non-periodic boundary the one-sided difference is exact for an affine pressure
+(`grad_wall`). The face mean is exact for an affine velocity (`faceMean_affine`). Where the
+gradient is exact, the heating term equals `α DP/Dt` at the new time for a pressure affine in
+time (`heating_exact`). In 2D and 3D each axis is this model with the transverse indices fixed.
+`test_thermal_kernels2D` checks the production kernel on uniform and nonuniform grids, including
+the periodic seam.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

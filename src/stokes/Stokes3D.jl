@@ -92,6 +92,7 @@ function _solve!(
     _di = grid._di.center
     ni = size(stokes.P)
     (; η) = stokes.viscosity
+    @copy stokes.P0 stokes.P
 
     # ~preconditioner
     ητ = deepcopy(η)

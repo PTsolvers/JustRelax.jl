@@ -377,11 +377,18 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         @test Array(thermal.ResT) ≈ R
         copyto!(thermal.ΔE, ΔE)
         copyto!(thermal.capacity, c)
-        JR3K.update_T(
-            nothing, nothing, thermal, rheo, phase, (; dτ_ρ = to_device(dτh)),
-            JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, ni, args, Val(true),
-        )
-        @test interior(Array(thermal.T)) ≈ expected
+        Dv = zeros(ni .+ 2)
+        Dv[3, 2, 3] = 4.0
+        for dirichlet in (JustRelax.DirichletBoundaryCondition(), JustRelax.DirichletBoundaryCondition(to_device(Dv)))
+            copyto!(thermal.T, Th)
+            JR3K.update_T(
+                nothing, nothing, thermal, rheo, phase, (; dτ_ρ = to_device(dτh)),
+                dirichlet, inv(dt), _di_v, ni, args, Val(true),
+            )
+            expected_d = copy(expected)
+            isnothing(dirichlet.mask) || (expected_d[2, 1, 2] = 4.0)
+            @test interior(Array(thermal.T)) ≈ expected_d
+        end
     end
 
     @testset "adiabatic heating term α ((P - P0) / Δt + u·∇P)" begin
@@ -409,17 +416,26 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
             thermal = ThermalArrays(backend, ni)
             # steady rise: with P0 = P, only the advective part remains
             copyto!(stokes.P0, Pl)
-            JR3K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.xci)
+            JR3K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false, false))
             @test Array(thermal.adiabatic) ≈ α_mix .* u∇P
             P0h = Pl .- [0.1 * cos(i * j - k) for i in 1:nx, j in 1:ny, k in 1:nz]
             copyto!(stokes.P0, P0h)
-            JR3K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.xci)
+            JR3K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false, false))
             @test Array(thermal.adiabatic) ≈ α_mix .* ((Pl .- P0h) ./ dt .+ u∇P)
+            # P is quadratic: the three-point difference is exact away from the boundary
+            c = (1.0, -2.0, 0.5)
+            Pq = [sum(c[d] * xc[d][I[d]]^2 for d in 1:3) for I in CartesianIndices(ni)]
+            copyto!(stokes.P, Pq)
+            copyto!(stokes.P0, Pq)
+            JR3K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false, false))
+            u∇Pq = [sum(2 * c[d] * xc[d][I[d]] * uc[d][I] for d in 1:3) for I in CartesianIndices(ni)]
+            inner = CartesianIndices(map(n -> 2:(n - 1), ni))
+            @test Array(thermal.adiabatic)[inner] ≈ (α_mix .* u∇Pq)[inner]
         end
         # without Stokes arrays there is no pressure change to heat from
         thermal = ThermalArrays(backend, ni)
         copyto!(thermal.adiabatic, Ah)
-        JR3K.adiabatic_heating!(thermal, nothing, rheology, phase_ratios.center, inv(dt), grid.xci)
+        JR3K.adiabatic_heating!(thermal, nothing, rheology, phase_ratios.center, inv(dt), grid.di.center, (false, false, false))
         @test Array(thermal.adiabatic) == Ah
     end
 

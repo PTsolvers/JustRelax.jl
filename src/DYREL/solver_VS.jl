@@ -37,6 +37,11 @@ function _solve_VariationalDYREL!(
     ) where {N}
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
+    check_velocity_dirichlet(flow_bcs, @velocity(stokes))
+    # imposed before `project_reduced_state!` below, so eliminated rows stay eliminated; the
+    # `flow_bcs!` that follows it copies prescribed seam values to their periodic partners
+    dirichlet = velocity_dirichlet(flow_bcs)
+    foreach(JustRelax.apply_interior_dirichlet!, @velocity(stokes), @residuals(stokes.R), dirichlet)
 
     N == 3 && reject_periodic_bcs(flow_bcs, "`solve_VariationalDYREL!` in 3D")
     dim = Val(N)
@@ -182,6 +187,7 @@ function _solve_VariationalDYREL!(
             _di.center,
             _di.vertex,
             dt * free_surface,
+            dirichlet,
         )
 
         # Residual check, normalized as in the non-variational solver, but with the spans taken
@@ -299,6 +305,7 @@ function _solve_VariationalDYREL!(
                 _di.center,
                 _di.vertex,
                 dt * free_surface,
+                dirichlet,
             )
             _flow_bcs!(flow_bcs, @velocity(stokes), true)
             update_halo_synced!(@velocity(stokes)...)

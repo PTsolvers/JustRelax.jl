@@ -15,3 +15,6 @@ public import JustRelax.Stokes
 public import JustRelax.Continuation
 public import JustRelax.Dyrel
 public import JustRelax.Adiabatic
+public import JustRelax.FreeSurface
+public import JustRelax.Stokes3D
+public import JustRelax.FreeSurface3D

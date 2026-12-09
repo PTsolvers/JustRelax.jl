@@ -86,7 +86,7 @@ include("advection/weno5.jl")
 export WENO_advection!
 
 include("phases/topography_correction.jl")
-export update_phases_given_markerchain!
+export update_phases_given_markerchain!, update_phases_given_markersurface!
 
 # Stokes
 
@@ -114,6 +114,8 @@ export RockRatio, update_rock_ratio!
 include("variational_stokes/PressureKernels.jl")
 
 include("variational_stokes/MiniKernels.jl")
+
+include("variational_stokes/SurfacePressure.jl")
 
 include("variational_stokes/StressKernels.jl")
 

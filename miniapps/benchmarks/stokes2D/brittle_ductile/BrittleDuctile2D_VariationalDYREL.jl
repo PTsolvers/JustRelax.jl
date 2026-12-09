@@ -159,7 +159,10 @@ function run_case(
     nxcell, max_xcell, min_xcell = 24, 36, 12
     particles = init_particles(backend_JP, nxcell, max_xcell, min_xcell, grid.xi_vel...)
     pPhases, = init_cell_arrays(particles, Val(1))
-    particle_args = (pPhases,)
+    # particle fields for the stress rotation
+    pτ = StressParticles(particles)
+    particle_args = (pPhases, unwrap(pτ)...)
+    particle_args_reduced = unwrap(pτ)
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
     init_phases!(pPhases, particles, air_top)
     update_phase_ratios!(phase_ratios, particles, pPhases)
@@ -224,6 +227,7 @@ function run_case(
         result = solve_VariationalDYREL!(
             stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
             kwargs = (;
+                anderson_PH = 3,
                 air_phase = air_phase,
                 iterMax = 50.0e3,
                 total_iterMax = 50.0e3,
@@ -241,6 +245,9 @@ function run_case(
         tensor_invariant!(stokes.τ)
         tensor_invariant!(stokes.ε_pl)
 
+        # rotate stresses
+        rotate_stress!(pτ, stokes, particles, dt)
+
         # advect the material, then the free surface, then rebuild the cut cells
         advection!(particles, RungeKutta2(), @velocity(stokes), dt)
         move_particles!(particles, particle_args)
@@ -248,8 +255,16 @@ function run_case(
             chain, RungeKutta2(), @velocity(stokes), grid_vxi, xvi, dt
         )
         update_phases_given_markerchain!(pPhases, chain, particles, origin, di, air_phase)
-        inject_particles_phase!(particles, pPhases, (), ())
+        inject_particles_phase!(
+            particles,
+            pPhases,
+            particle_args_reduced,
+            stress_fields(stokes, pτ),
+        )
         update_phase_ratios!(phase_ratios, particles, pPhases)
+
+        # interpolate stress back to the grid
+        stress2grid!(stokes, pτ, particles)
         compute_rock_fraction!(ϕ, chain, xvi, di)
 
         t += dt

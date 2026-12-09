@@ -22,6 +22,14 @@ else
     JustRelax.CPUBackend
 end
 
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
 using JustPIC
 const backend_JP = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     AMDGPU.ROCBackend
@@ -143,6 +151,66 @@ end
         end
     end
 
+    @testset "3D validity predicates" begin
+        if backend == CPUBackend
+            ϕ = JR3.RockRatio(backend, 3, 3, 3)
+            for field in (ϕ.center, ϕ.vertex, ϕ.Vx, ϕ.Vy, ϕ.Vz, ϕ.yz, ϕ.xz, ϕ.xy)
+                field .= 1.0
+            end
+
+            @test JR3.isvalid_c(ϕ, 2, 2, 2)
+            @test JR3.isvalid_v(ϕ, 2, 2, 2)
+            @test JR3.isvalid_vx(ϕ, 2, 2, 2)
+            @test JR3.isvalid_vy(ϕ, 2, 2, 2)
+            @test JR3.isvalid_vz(ϕ, 2, 2, 2)
+            @test JR3.isvalid_velocity(ϕ, 2, 2, 2)
+            @test JR3.isvalid_xy(ϕ, 2, 2, 2)
+            @test JR3.isvalid_xz(ϕ, 2, 2, 2)
+            @test JR3.isvalid_yz(ϕ, 2, 2, 2)
+
+            # A pressure row needs its center and all six faces active.
+            for (field, I) in (
+                    (ϕ.center, (2, 2, 2)),
+                    (ϕ.Vx, (2, 2, 2)), (ϕ.Vx, (3, 2, 2)),
+                    (ϕ.Vy, (2, 2, 2)), (ϕ.Vy, (2, 3, 2)),
+                    (ϕ.Vz, (2, 2, 2)), (ϕ.Vz, (2, 2, 3)),
+                )
+                field[I...] = 0.0
+                @test !JR3.isvalid_c(ϕ, 2, 2, 2)
+                field[I...] = 1.0
+                @test JR3.isvalid_c(ϕ, 2, 2, 2)
+            end
+            # A face outside the six neighbors leaves the row active.
+            ϕ.Vx[1, 2, 2] = 0.0
+            @test JR3.isvalid_c(ϕ, 2, 2, 2)
+            ϕ.Vx[1, 2, 2] = 1.0
+
+            for (field, pred) in (
+                    (ϕ.vertex, JR3.isvalid_v), (ϕ.Vx, JR3.isvalid_vx),
+                    (ϕ.Vy, JR3.isvalid_vy), (ϕ.Vz, JR3.isvalid_vz),
+                )
+                field .= 0.0
+                @test !pred(ϕ, 2, 2, 2)
+                field .= 1.0
+            end
+
+            # A shear edge at (2, 2, 2) is active only when its two end vertices
+            # and the four velocity faces around it are active.
+            for (pred, deps) in (
+                    (JR3.isvalid_xy, ((ϕ.vertex, (2, 2, 2)), (ϕ.vertex, (2, 2, 3)), (ϕ.Vx, (2, 1, 2)), (ϕ.Vx, (2, 2, 2)), (ϕ.Vy, (1, 2, 2)), (ϕ.Vy, (2, 2, 2)))),
+                    (JR3.isvalid_xz, ((ϕ.vertex, (2, 2, 2)), (ϕ.vertex, (2, 3, 2)), (ϕ.Vx, (2, 2, 1)), (ϕ.Vx, (2, 2, 2)), (ϕ.Vz, (1, 2, 2)), (ϕ.Vz, (2, 2, 2)))),
+                    (JR3.isvalid_yz, ((ϕ.vertex, (2, 2, 2)), (ϕ.vertex, (3, 2, 2)), (ϕ.Vy, (2, 2, 1)), (ϕ.Vy, (2, 2, 2)), (ϕ.Vz, (2, 1, 2)), (ϕ.Vz, (2, 2, 2)))),
+                )
+                @test pred(ϕ, 2, 2, 2)
+                for (field, I) in deps
+                    field[I...] = 0.0
+                    @test !pred(ϕ, 2, 2, 2)
+                    field[I...] = 1.0
+                end
+            end
+        end
+    end
+
     @testset "Variational MiniKernels (masked)" begin
         # src/variational_stokes/MiniKernels.jl — masked versions of the MiniKernels
         # accessors and finite-difference / averaging helpers. Each masked variant
@@ -209,9 +277,15 @@ end
         @test JustRelax2D.top(A3, ϕ3, 2, 2, 2) ≈ A3[2, 2, 3] * ϕ3[2, 2, 3]
         @test JustRelax2D.bot(A3, ϕ3, 2, 2, 2) ≈ A3[2, 2, 1] * ϕ3[2, 2, 1]
 
-        # 3D finite differences in z
+        # 3D finite difference in z
         @test JustRelax2D._d_za(A3, ϕ3, 1.0, 2, 2, 2) ≈
             -JustRelax2D.center(A3, ϕ3, 2, 2, 2) + JustRelax2D.top(A3, ϕ3, 2, 2, 2)
+        # `_d_zi` steps along z at the diagonally-opposite corner (i+1, j+1); compare
+        # against the unmasked 3D method (uniform ϕ3 = 0.5 factors out) and raw indices
+        @test JustRelax2D._d_zi(A3, ϕ3, 1.0, 2, 2, 2) ≈
+            0.5 * JustRelax2D._d_zi(A3, 1.0, 2, 2, 2)
+        @test JustRelax2D._d_zi(A3, ϕ3, 1.0, 2, 2, 2) ≈
+            -A3[3, 3, 2] * ϕ3[3, 3, 2] + A3[3, 3, 3] * ϕ3[3, 3, 3]
 
         # 3D average along z
         @test JustRelax2D._av_za(A3, ϕ3, 2, 2, 2) ≈
@@ -240,5 +314,137 @@ end
         @test center_h[4, 2] ≈ 0.0
         # vertex / Vx / Vy all populated (sum across rock/air half ≈ nx·ny/2)
         @test sum(Base.Array(ϕ.center)) ≈ (nx * ny) / 2
+    end
+
+    @testset "extend_velocity_into_air! 2D" begin
+        # Rock fills cell rows 1:j0 and pure air lies above. Every face of the air cell
+        # (i, j0 + 1) must carry a value, so that it does not start from zero once that
+        # cell turns to rock; the faces one row higher stay at zero.
+        nx, ny = 8, 8
+        j0, i = 4, 4
+        init_global_grid(nx, ny, 1; init_MPI = !JustRelax.MPI.Initialized())
+        stokes = StokesArrays(backend, (nx, ny))
+        ϕ = JustRelax2D.RockRatio(backend, nx, ny)
+        ϕVx = zeros(nx + 1, ny)
+        ϕVx[:, 1:j0] .= 1.0
+        ϕVy = zeros(nx, ny + 1)
+        ϕVy[:, 1:(j0 + 1)] .= 1.0 # row j0 + 1 is the top face of the last rock row
+        ϕ.Vx .= PTArray(backend)(ϕVx)
+        ϕ.Vy .= PTArray(backend)(ϕVy)
+
+        # converged state: each active face holds its x-index, inactive faces hold zero
+        Vx = zeros(size(stokes.V.Vx))
+        Vx[:, 2:(end - 1)] .= (1:(nx + 1)) .* (ϕVx .> 0)
+        Vy = zeros(size(stokes.V.Vy))
+        Vy[2:(end - 1), :] .= (1:nx) .* (ϕVy .> 0)
+        stokes.V.Vx .= PTArray(backend)(Vx)
+        stokes.V.Vy .= PTArray(backend)(Vy)
+
+        bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+        JR2K.extend_velocity_into_air!(stokes, ϕ, bcs)
+        Vx = Array(stokes.V.Vx)
+        Vy = Array(stokes.V.Vy)
+
+        # each dry face has a single active neighbour: the same face one row below
+        @test Vx[i, j0 + 2] == i         # left face
+        @test Vx[i + 1, j0 + 2] == i + 1 # right face
+        @test Vy[i + 1, j0 + 1] == i     # bottom face, already active
+        @test Vy[i + 1, j0 + 2] == i     # top face
+        # the extension reaches one layer only
+        @test Vx[i, j0 + 3] == 0
+        @test Vy[i + 1, j0 + 3] == 0
+
+        # without inactive faces the call is a no-op: the free-slip ghost column is not refreshed
+        @test JR2K.has_inactive_face((ϕ.Vx, ϕ.Vy))
+        ϕ.Vx .= 1.0
+        ϕ.Vy .= 1.0
+        @test !JR2K.has_inactive_face((ϕ.Vx, ϕ.Vy))
+        Vy[1, :] .= -1.0
+        stokes.V.Vy .= PTArray(backend)(Vy)
+        JR2K.extend_velocity_into_air!(stokes, ϕ, bcs)
+        @test Array(stokes.V.Vy) == Vy
+
+        finalize_global_grid(; finalize_MPI = false)
+    end
+
+    @testset "extend_velocity_into_air! 2D periodic" begin
+        # Rock fills cell rows 1:j0 and x is periodic. The Vy faces of the last column reach
+        # one row higher, so that the dry face (1, j0 + 2) has an active neighbour across the seam.
+        nx, ny = 8, 8
+        j0 = 4
+        init_global_grid(nx, ny, 1; init_MPI = !JustRelax.MPI.Initialized())
+        bcs = VelocityBoundaryConditions(;
+            free_slip = (left = false, right = false, top = true, bot = true),
+            no_slip = (left = false, right = false, top = false, bot = false),
+            periodic = (left = true, right = true, top = false, bot = false),
+        )
+        stokes = StokesArrays(backend, (nx, ny), bcs)
+        ϕ = JustRelax2D.RockRatio(backend, nx, ny)
+        ϕVx = zeros(nx + 1, ny)
+        ϕVx[:, 1:j0] .= 1.0
+        ϕVy = zeros(nx, ny + 1)
+        ϕVy[:, 1:(j0 + 1)] .= 1.0
+        ϕVy[nx, j0 + 2] = 1.0
+        ϕ.Vx .= PTArray(backend)(ϕVx)
+        ϕ.Vy .= PTArray(backend)(ϕVy)
+
+        # active Vx faces hold their row index, active Vy faces their column index
+        Vx = zeros(size(stokes.V.Vx))
+        Vx[:, 2:(end - 1)] .= (1:ny)' .* (ϕVx .> 0)
+        Vy = zeros(size(stokes.V.Vy))
+        Vy[2:(end - 1), :] .= (1:nx) .* (ϕVy .> 0)
+        stokes.V.Vx .= PTArray(backend)(Vx)
+        stokes.V.Vy .= PTArray(backend)(Vy)
+
+        JR2K.extend_velocity_into_air!(stokes, ϕ, bcs)
+        Vx = Array(stokes.V.Vx)
+        Vy = Array(stokes.V.Vy)
+
+        # the seam face is an unknown and is extended; face 1 is its copy
+        @test Vx[nx + 1, j0 + 2] == j0
+        @test Vx[1, j0 + 2] == j0
+        # neighbours wrap across the seam: face (1, j0 + 2) averages (1, j0 + 1) and (nx, j0 + 2)
+        @test Vy[2, j0 + 2] == (1 + nx) / 2
+        @test Vy[end, j0 + 2] == Vy[2, j0 + 2]
+
+        finalize_global_grid(; finalize_MPI = false)
+    end
+
+    @testset "extend_velocity_into_air! 2D displacement" begin
+        # Same layering as the velocity test; the displacement must carry the same extension,
+        # and the velocity ghosts must follow the free-slip walls.
+        nx, ny = 8, 8
+        j0 = 4
+        dt = 0.5
+        init_global_grid(nx, ny, 1; init_MPI = !JustRelax.MPI.Initialized())
+        stokes = StokesArrays(backend, (nx, ny))
+        ϕ = JustRelax2D.RockRatio(backend, nx, ny)
+        ϕVx = zeros(nx + 1, ny)
+        ϕVx[:, 1:j0] .= 1.0
+        ϕVy = zeros(nx, ny + 1)
+        ϕVy[:, 1:(j0 + 1)] .= 1.0
+        ϕ.Vx .= PTArray(backend)(ϕVx)
+        ϕ.Vy .= PTArray(backend)(ϕVy)
+
+        Vx = zeros(size(stokes.V.Vx))
+        Vx[:, 2:(end - 1)] .= (1:(nx + 1)) .* (ϕVx .> 0)
+        Vy = zeros(size(stokes.V.Vy))
+        Vy[2:(end - 1), :] .= (1:nx) .* (ϕVy .> 0)
+        stokes.V.Vx .= PTArray(backend)(Vx)
+        stokes.V.Vy .= PTArray(backend)(Vy)
+        stokes.U.Ux .= PTArray(backend)(Vx .* dt)
+        stokes.U.Uy .= PTArray(backend)(Vy .* dt)
+
+        bcs = DisplacementBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+        JR2K.extend_velocity_into_air!(stokes, ϕ, bcs)
+        Vx = Array(stokes.V.Vx)
+        Vy = Array(stokes.V.Vy)
+
+        @test Vy[2, j0 + 2] == 1
+        @test Vy[1, j0 + 2] == Vy[2, j0 + 2] # free-slip ghost
+        @test Array(stokes.U.Ux) ≈ Vx .* dt
+        @test Array(stokes.U.Uy) ≈ Vy .* dt
+
+        finalize_global_grid(; finalize_MPI = false)
     end
 end

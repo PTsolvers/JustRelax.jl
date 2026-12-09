@@ -108,3 +108,17 @@ end
     end
     return nothing
 end
+
+# Shear stress vanishes on free-slip walls.
+@parallel_indices (i) function free_slip_shear_stress!(τxy::AbstractArray{<:Any, 2}, bc)
+    nx, ny = size(τxy)
+    if i ≤ ny
+        bc.left && (τxy[1, i] = zero(eltype(τxy)))
+        bc.right && (τxy[nx, i] = zero(eltype(τxy)))
+    end
+    if i ≤ nx
+        bc.bot && (τxy[i, 1] = zero(eltype(τxy)))
+        bc.top && (τxy[i, ny] = zero(eltype(τxy)))
+    end
+    return nothing
+end

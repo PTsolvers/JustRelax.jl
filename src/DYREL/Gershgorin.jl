@@ -10,6 +10,7 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, ηv,
         γ_eff,
         di.center,
         di.vertex,
+        di.velocity,
         phase_ratios.vertex,
         phase_ratios.center,
         rheology,
@@ -66,12 +67,10 @@ end
 end
 
 @parallel_indices (i, j) function _Gershgorin_Stokes2D_SchurComplement!(
-        Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, di_center, di_vertex,
+        Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, di_center, di_vertex, di_velocity,
         phase_vertex, phase_center, rheology, dt
     )
 
-
-    # @inbounds begin
     phase = phase_vertex[i + 1, j + 1]
     GN = fn_ratio(get_shear_modulus, rheology, phase)
     phase = phase_vertex[i + 1, j]
@@ -93,8 +92,6 @@ end
         dy = @dy(di_vertex, j)
         _dx = inv(dx)
         _dy = inv(dy)
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
         _dxdy = _dx * _dy
         c43 = 4 / 3
         c23 = 2 / 3
@@ -115,28 +112,20 @@ end
         ηW = ηW / @muladd(1 + ηW * inv(GW * dt))
         ηE = ηE / @muladd(1 + ηE * inv(GE * dt))
 
-        # Precompute common terms
-        ηN_dy = ηN * _dy
-        ηS_dy = ηS * _dy
-        ηE_dx = ηE * _dx
-        ηW_dx = ηW * _dx
-        γE_dx = γE * _dx
-        γW_dx = γW * _dx
+        cN = ηN * _dy * inv(@dy(di_velocity[1], j + 1))
+        cS = ηS * _dy * inv(@dy(di_velocity[1], j))
+        cE = (γE + c43 * ηE) * _dx * inv(@dx(di_vertex, iE))
+        cW = (γW + c43 * ηW) * _dx * inv(@dx(di_vertex, i))
+        Dx_ij = Dx[i, j] = cN + cS + cE + cW
 
         # compute Gershgorin entries
-        Cxx = @muladd abs(ηN * _dy2) +
-            abs(ηS * _dy2) +
-            abs((γE + c43 * ηE) * _dx2) +
-            abs((γW + c43 * ηW) * _dx2) +
-            abs((ηN_dy + ηS_dy) * _dy + (γE_dx + γW_dx + c43 * (ηE_dx + ηW_dx)) * _dx)
+        Cxx = abs(cN) + abs(cS) + abs(cE) + abs(cW) + abs(Dx_ij)
 
         Cxy = @muladd abs((γE - c23 * ηE + ηN) * _dxdy) +
             abs((γE - c23 * ηE + ηS) * _dxdy) +
             abs((γW + ηN - c23 * ηW) * _dxdy) +
             abs((γW + ηS - c23 * ηW) * _dxdy)
 
-        # this is the preconditioner diagonal entry
-        Dx_ij = Dx[i, j] = @muladd (ηN_dy + ηS_dy) * _dy + (γE_dx + γW_dx + c43 * (ηE_dx + ηW_dx)) * _dx
         # maximum eigenvalue estimate
         λmaxVx[i, j] = inv(Dx_ij) * (Cxx + Cxy)
     end
@@ -160,8 +149,6 @@ end
         dy = @dy(di_center, j)
         _dx = inv(dx)
         _dy = inv(dy)
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
         _dxdy = _dx * _dy
         c43 = 4 / 3
         c23 = 2 / 3
@@ -179,32 +166,23 @@ end
         ηW = ηW / @muladd(1 + ηW * inv(GW * dt))
         ηE = ηE / @muladd(1 + ηE * inv(GE * dt))
 
-        # Precompute common terms
-        ηE_dx = ηE * _dx
-        ηW_dx = ηW * _dx
-        ηN_dy = ηN * _dy
-        ηS_dy = ηS * _dy
-        γN_dy = γN * _dy
-        γS_dy = γS * _dy
+        cE = ηE * _dx * inv(@dx(di_velocity[2], i + 1))
+        cW = ηW * _dx * inv(@dx(di_velocity[2], i))
+        cN = (γN + c43 * ηN) * _dy * inv(@dy(di_vertex, jN))
+        cS = (γS + c43 * ηS) * _dy * inv(@dy(di_vertex, j))
+        Dy_ij = Dy[i, j] = cE + cW + cN + cS
 
         # compute Gershgorin entries
-        Cyy = @muladd abs(ηE * _dx2) +
-            abs(ηW * _dx2) +
-            abs((γN + c43 * ηN) * _dy2) +
-            abs((γS + c43 * ηS) * _dy2) +
-            abs((γN_dy + γS_dy + c43 * (ηN_dy + ηS_dy)) * _dy + (ηE_dx + ηW_dx) * _dx)
+        Cyy = abs(cE) + abs(cW) + abs(cN) + abs(cS) + abs(Dy_ij)
 
         Cyx = @muladd abs((γN + ηE - c23 * ηN) * _dxdy) +
             abs((γN - c23 * ηN + ηW) * _dxdy) +
             abs((γS + ηE - c23 * ηS) * _dxdy) +
             abs((γS - c23 * ηS + ηW) * _dxdy)
 
-        # this is the preconditioner diagonal entry
-        Dy_ij = Dy[i, j] = @muladd (γN_dy + γS_dy + c43 * (ηN_dy + ηS_dy)) * _dy + (ηE_dx + ηW_dx) * _dx
         # maximum eigenvalue estimate
         λmaxVy[i, j] = inv(Dy_ij) * (Cyx + Cyy)
     end
-    # end
 
     return nothing
 end
@@ -222,12 +200,14 @@ function Gershgorin_Stokes3D_SchurComplement!(Dx, Dy, Dz, λmaxVx, λmaxVy, λma
         γ_eff,
         di.center,
         di.vertex,
+        di.velocity,
         phase_ratios.center,
         phase_ratios.yz,
         phase_ratios.xz,
         phase_ratios.xy,
         rheology,
         dt,
+        nothing, nothing,
     )
     return nothing
 end
@@ -276,8 +256,8 @@ Base.@propagate_inbounds @inline function _ηve_xy(η, phase_xy, rheology, dt, n
 end
 
 @parallel_indices (i, j, k) function _Gershgorin_Stokes3D_SchurComplement!(
-        Dx, Dy, Dz, λmaxVx, λmaxVy, λmaxVz, η, γ_eff, di_center, di_vertex,
-        phase_center, phase_yz, phase_xz, phase_xy, rheology, dt
+        Dx, Dy, Dz, λmaxVx, λmaxVy, λmaxVz, η, γ_eff, di_center, di_vertex, di_velocity,
+        phase_center, phase_yz, phase_xz, phase_xy, rheology, dt, ϕ, ρgz
     )
 
     ni = size(η)
@@ -286,17 +266,14 @@ end
     periodic = (size(Dx, 1) == ni[1], size(Dy, 2) == ni[2], size(Dz, 3) == ni[3])
     c23 = 2 / 3
     c43 = 4 / 3
-    ηC = _ηve_center(η, phase_center, rheology, dt, i, j, k)
-    γC = γ_eff[i, j, k]
+    ηC = _weighted_ηve_center(ϕ, η, phase_center, rheology, dt, i, j, k)
+    γC = _weighted_penalty(γ_eff, ϕ, i, j, k)
 
     # DYREL D/λ arrays store active velocity updates; boundary values are enforced by flow_bcs! after the shifted update.
     if i ≤ size(Dx, 1) && j ≤ size(Dx, 2) && k ≤ size(Dx, 3)
         _dx = inv(@dx(di_center, i))
         _dy = inv(@dy(di_vertex, j))
         _dz = inv(@dz(di_vertex, k))
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
-        _dz2 = _dz * _dz
         _dxdy = _dx * _dy
         _dxdz = _dx * _dz
 
@@ -305,29 +282,30 @@ end
         # there -- index `ni[1] + 1` is the seam plane of the `xy`/`xz` vertex arrays.
         iE = wrap_next(i, ni[1])
         ηW = ηC
-        ηE = _ηve_center(η, phase_center, rheology, dt, iE, j, k)
-        ηS = _ηve_xy(η, phase_xy, rheology, dt, ni, periodic, i + 1, j, k)
-        ηN = _ηve_xy(η, phase_xy, rheology, dt, ni, periodic, i + 1, j + 1, k)
-        ηB = _ηve_xz(η, phase_xz, rheology, dt, ni, periodic, i + 1, j, k)
-        ηF = _ηve_xz(η, phase_xz, rheology, dt, ni, periodic, i + 1, j, k + 1)
+        ηE = _weighted_ηve_center(ϕ, η, phase_center, rheology, dt, iE, j, k)
+        ηS = _weighted_ηve_xy(ϕ, η, phase_xy, rheology, dt, ni, periodic, i + 1, j, k)
+        ηN = _weighted_ηve_xy(ϕ, η, phase_xy, rheology, dt, ni, periodic, i + 1, j + 1, k)
+        ηB = _weighted_ηve_xz(ϕ, η, phase_xz, rheology, dt, ni, periodic, i + 1, j, k)
+        ηF = _weighted_ηve_xz(ϕ, η, phase_xz, rheology, dt, ni, periodic, i + 1, j, k + 1)
         γW = γC
-        γE = γ_eff[iE, j, k]
+        γE = _weighted_penalty(γ_eff, ϕ, iE, j, k)
         γηW = γW + c43 * ηW
         γηE = γE + c43 * ηE
         γτW = γW - c23 * ηW
         γτE = γE - c23 * ηE
 
+        # Each neighbor couples through its own spacing: the cell width for the normal stress,
+        # the transverse spacing of the velocity grid for the shear stresses.
         Dx_ijk = Dx[i, j, k] = @muladd(
-            (ηN + ηS) * _dy2 +
-                (ηB + ηF) * _dz2 +
-                (γηE + γηW) * _dx2
+            γηW * _dx * inv(@dx(di_vertex, i)) + γηE * _dx * inv(@dx(di_vertex, iE)) +
+                ηS * _dy * inv(@dy(di_velocity[1], j)) + ηN * _dy * inv(@dy(di_velocity[1], j + 1)) +
+                ηB * _dz * inv(@dz(di_velocity[1], k)) + ηF * _dz * inv(@dz(di_velocity[1], k + 1))
         )
 
-        # ηve and γ_eff are nonnegative, so only the mixed-component coefficients can change sign.
+        # ηve and γ_eff are nonnegative, so only the mixed-component coefficients can change sign;
+        # the neighbor coefficients themselves sum to `Dx_ijk`.
         Cx = @muladd(
-            (γηE + γηW) * _dx2 +
-                (ηN + ηS) * _dy2 +
-                (ηB + ηF) * _dz2 +
+            Dx_ijk +
                 abs((γτE + ηN) * _dxdy) +
                 abs((γτE + ηS) * _dxdy) +
                 abs((γτW + ηN) * _dxdy) +
@@ -339,44 +317,46 @@ end
                 Dx_ijk
         )
 
-        λmaxVx[i, j, k] = Cx * inv(Dx_ijk)
+        if ϕ === nothing
+            λmaxVx[i, j, k] = Cx * inv(Dx_ijk)
+        elseif valid_momentum3(ϕ, 1, i, j, k)
+            set_variational_preconditioner3D!(Dx, λmaxVx, Dx_ijk, Cx, i, j, k)
+        else
+            Dx[i, j, k] = one(Dx_ijk)
+            λmaxVx[i, j, k] = one(Dx_ijk)
+        end
     end
 
     if i ≤ size(Dy, 1) && j ≤ size(Dy, 2) && k ≤ size(Dy, 3)
         _dx = inv(@dx(di_vertex, i))
         _dy = inv(@dy(di_center, j))
         _dz = inv(@dz(di_vertex, k))
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
-        _dz2 = _dz * _dz
         _dxdy = _dx * _dy
         _dydz = _dy * _dz
 
         # Counterpart of `iE` in the x-block: the northern cell of the y seam face is the first.
         jN = wrap_next(j, ni[2])
-        ηW = _ηve_xy(η, phase_xy, rheology, dt, ni, periodic, i, j + 1, k)
-        ηE = _ηve_xy(η, phase_xy, rheology, dt, ni, periodic, i + 1, j + 1, k)
+        ηW = _weighted_ηve_xy(ϕ, η, phase_xy, rheology, dt, ni, periodic, i, j + 1, k)
+        ηE = _weighted_ηve_xy(ϕ, η, phase_xy, rheology, dt, ni, periodic, i + 1, j + 1, k)
         ηS = ηC
-        ηN = _ηve_center(η, phase_center, rheology, dt, i, jN, k)
-        ηB = _ηve_yz(η, phase_yz, rheology, dt, ni, periodic, i, j + 1, k)
-        ηF = _ηve_yz(η, phase_yz, rheology, dt, ni, periodic, i, j + 1, k + 1)
+        ηN = _weighted_ηve_center(ϕ, η, phase_center, rheology, dt, i, jN, k)
+        ηB = _weighted_ηve_yz(ϕ, η, phase_yz, rheology, dt, ni, periodic, i, j + 1, k)
+        ηF = _weighted_ηve_yz(ϕ, η, phase_yz, rheology, dt, ni, periodic, i, j + 1, k + 1)
         γS = γC
-        γN = γ_eff[i, jN, k]
+        γN = _weighted_penalty(γ_eff, ϕ, i, jN, k)
         γηS = γS + c43 * ηS
         γηN = γN + c43 * ηN
         γτS = γS - c23 * ηS
         γτN = γN - c23 * ηN
 
         Dy_ijk = Dy[i, j, k] = @muladd(
-            (ηE + ηW) * _dx2 +
-                (ηB + ηF) * _dz2 +
-                (γηN + γηS) * _dy2
+            ηW * _dx * inv(@dx(di_velocity[2], i)) + ηE * _dx * inv(@dx(di_velocity[2], i + 1)) +
+                γηS * _dy * inv(@dy(di_vertex, j)) + γηN * _dy * inv(@dy(di_vertex, jN)) +
+                ηB * _dz * inv(@dz(di_velocity[2], k)) + ηF * _dz * inv(@dz(di_velocity[2], k + 1))
         )
 
         Cy = @muladd(
-            (ηE + ηW) * _dx2 +
-                (γηN + γηS) * _dy2 +
-                (ηB + ηF) * _dz2 +
+            Dy_ijk +
                 abs((γτN + ηE) * _dxdy) +
                 abs((γτS + ηE) * _dxdy) +
                 abs((γτN + ηW) * _dxdy) +
@@ -388,44 +368,46 @@ end
                 Dy_ijk
         )
 
-        λmaxVy[i, j, k] = Cy * inv(Dy_ijk)
+        if ϕ === nothing
+            λmaxVy[i, j, k] = Cy * inv(Dy_ijk)
+        elseif valid_momentum3(ϕ, 2, i, j, k)
+            set_variational_preconditioner3D!(Dy, λmaxVy, Dy_ijk, Cy, i, j, k)
+        else
+            Dy[i, j, k] = one(Dy_ijk)
+            λmaxVy[i, j, k] = one(Dy_ijk)
+        end
     end
 
     if i ≤ size(Dz, 1) && j ≤ size(Dz, 2) && k ≤ size(Dz, 3)
         _dx = inv(@dx(di_vertex, i))
         _dy = inv(@dy(di_vertex, j))
         _dz = inv(@dz(di_center, k))
-        _dx2 = _dx * _dx
-        _dy2 = _dy * _dy
-        _dz2 = _dz * _dz
         _dxdz = _dx * _dz
         _dydz = _dy * _dz
 
         # Counterpart of `iE` in the x-block: the front cell of the z seam face is the first.
         kF = wrap_next(k, ni[3])
-        ηW = _ηve_xz(η, phase_xz, rheology, dt, ni, periodic, i, j, k + 1)
-        ηE = _ηve_xz(η, phase_xz, rheology, dt, ni, periodic, i + 1, j, k + 1)
-        ηS = _ηve_yz(η, phase_yz, rheology, dt, ni, periodic, i, j, k + 1)
-        ηN = _ηve_yz(η, phase_yz, rheology, dt, ni, periodic, i, j + 1, k + 1)
+        ηW = _weighted_ηve_xz(ϕ, η, phase_xz, rheology, dt, ni, periodic, i, j, k + 1)
+        ηE = _weighted_ηve_xz(ϕ, η, phase_xz, rheology, dt, ni, periodic, i + 1, j, k + 1)
+        ηS = _weighted_ηve_yz(ϕ, η, phase_yz, rheology, dt, ni, periodic, i, j, k + 1)
+        ηN = _weighted_ηve_yz(ϕ, η, phase_yz, rheology, dt, ni, periodic, i, j + 1, k + 1)
         ηB = ηC
-        ηF = _ηve_center(η, phase_center, rheology, dt, i, j, kF)
+        ηF = _weighted_ηve_center(ϕ, η, phase_center, rheology, dt, i, j, kF)
         γB = γC
-        γF = γ_eff[i, j, kF]
+        γF = _weighted_penalty(γ_eff, ϕ, i, j, kF)
         γηB = γB + c43 * ηB
         γηF = γF + c43 * ηF
         γτB = γB - c23 * ηB
         γτF = γF - c23 * ηF
 
         Dz_ijk = Dz[i, j, k] = @muladd(
-            (ηE + ηW) * _dx2 +
-                (ηN + ηS) * _dy2 +
-                (γηB + γηF) * _dz2
+            ηW * _dx * inv(@dx(di_velocity[3], i)) + ηE * _dx * inv(@dx(di_velocity[3], i + 1)) +
+                ηS * _dy * inv(@dy(di_velocity[3], j)) + ηN * _dy * inv(@dy(di_velocity[3], j + 1)) +
+                γηB * _dz * inv(@dz(di_vertex, k)) + γηF * _dz * inv(@dz(di_vertex, kF))
         )
 
         Cz = @muladd(
-            (ηE + ηW) * _dx2 +
-                (ηN + ηS) * _dy2 +
-                (γηB + γηF) * _dz2 +
+            Dz_ijk +
                 abs((γτB + ηE) * _dxdz) +
                 abs((γτB + ηW) * _dxdz) +
                 abs((γτF + ηE) * _dxdz) +
@@ -437,7 +419,15 @@ end
                 Dz_ijk
         )
 
-        λmaxVz[i, j, k] = Cz * inv(Dz_ijk)
+        if ϕ === nothing
+            λmaxVz[i, j, k] = Cz * inv(Dz_ijk)
+        elseif valid_momentum3(ϕ, 3, i, j, k)
+            c_fs = ρgz === nothing ? zero(Dz_ijk) : -_d_za(ρgz, ϕ.center, _dz, i, j, k) * dt
+            set_variational_preconditioner3D!(Dz, λmaxVz, Dz_ijk + c_fs, Cz - Dz_ijk + abs(Dz_ijk + c_fs), i, j, k)
+        else
+            Dz[i, j, k] = one(Dz_ijk)
+            λmaxVz[i, j, k] = one(Dz_ijk)
+        end
     end
 
     return nothing
@@ -452,16 +442,9 @@ end
 """
     update_α_β!(βV, αV, dτV, cV)
 
-Generic N-dimensional version (2D and 3D) of the acceleration parameters update.
-
-Updates the damping parameters `βV` and `αV` for each velocity component based on
-the pseudo-time step `dτV` and the preconditioner diagonal `cV`.
-
-# Arguments
-- `βV::NTuple{N, AbstractArray{T, N}}`: Tuple of damping parameters β for each velocity component
-- `αV::NTuple{N, AbstractArray{T, N}}`: Tuple of acceleration parameters α for each velocity component
-- `dτV::NTuple{N, AbstractArray{T, N}}`: Tuple of pseudo-time steps for each velocity component
-- `cV::NTuple{N, AbstractArray{T, N}}`: Tuple of preconditioner diagonal entries for each velocity component
+Set `βV = 2dτV / (2 + cV dτV)` and `αV = (2 - cV dτV) / (2 + cV dτV)` from the
+pseudo-time step `dτV` and the damping coefficient `cV`. Each argument is an
+`N`-tuple holding one array per velocity component (`N = 2` or `3`).
 """
 function update_α_β!(
         βV::NTuple{N, AbstractArray{T, N}},
@@ -497,18 +480,9 @@ end
 """
     update_dτV_α_β!(dτV, βV, αV, cV, λmaxV, CFL_v)
 
-Generic N-dimensional version (2D and 3D) for updating pseudo-time step and acceleration parameters.
-
-Computes the pseudo-time step `dτV` from the maximum eigenvalue estimate `λmaxV` and CFL number,
-then updates the damping parameters `βV` and acceleration parameters `αV` accordingly.
-
-# Arguments
-- `dτV::NTuple{N, AbstractArray{T, N}}`: Tuple of pseudo-time steps for each velocity component
-- `βV::NTuple{N, AbstractArray{T, N}}`: Tuple of damping parameters β for each velocity component
-- `αV::NTuple{N, AbstractArray{T, N}}`: Tuple of acceleration parameters α for each velocity component
-- `cV::NTuple{N, AbstractArray{T, N}}`: Tuple of preconditioner diagonal entries for each velocity component
-- `λmaxV::NTuple{N, AbstractArray{T, N}}`: Tuple of maximum eigenvalue estimates for each velocity component
-- `CFL_v::Real`: CFL number for velocity
+Set the pseudo-time step `dτV = 2 CFL_v / √λmaxV` from the maximum eigenvalue
+estimate `λmaxV`, then `βV` and `αV` as in `update_α_β!`. Array arguments are
+`N`-tuples holding one array per velocity component (`N = 2` or `3`).
 """
 function update_dτV_α_β!(
         dτV::NTuple{N, AbstractArray{T, N}},

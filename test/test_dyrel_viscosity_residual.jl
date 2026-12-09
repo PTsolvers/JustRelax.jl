@@ -33,6 +33,15 @@ end
 
 const TA = PTArray(backend)
 
+# Internal kernels must come from the module initialized for the selected backend.
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
 @parallel_indices (i, j) function init_inclusion!(phases, xc, yc)
     inside = (xc[i] - 0.5)^2 + (yc[j] - 0.5)^2 ≤ 0.1^2
     @index phases[1, i, j] = inside ? 0.0 : 1.0
@@ -40,11 +49,11 @@ const TA = PTArray(backend)
     return nothing
 end
 
-# Pure shear of a weak shear-thinning inclusion (GeoParams' `PowerlawViscous` with n < 1),
+# Pure shear of a weak inclusion with a power-law viscosity (GeoParams' `PowerlawViscous`),
 # started from a homogeneous shear with uniform η. The stress of that start balances exactly, so
 # the momentum and continuity residuals vanish although η is far from the viscosity its stress
 # implies; the solve must not stop there. Returns the converged η and the viscosity h(τ(η)).
-function shear_thinning_inclusion(igg; variational)
+function powerlaw_inclusion(igg; variational, n = 1 / 3, viscosity_relaxation = 0.5)
     ni = (16, 16)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
     dt = 0.25
@@ -56,7 +65,7 @@ function shear_thinning_inclusion(igg; variational)
         Gravity = ConstantGravity(; g = 0.0),
         Elasticity = elasticity,
         CompositeRheology = CompositeRheology(
-            (PowerlawViscous(; η0, n = 1 / 3, ε0 = 1.0), elasticity)
+            (PowerlawViscous(; η0, n, ε0 = 1.0), elasticity)
         ),
     )
     rheology = (material(1, 1.0), material(2, 0.1))
@@ -79,7 +88,7 @@ function shear_thinning_inclusion(igg; variational)
 
     solver_kwargs = (;
         verbose_PH = false, verbose_DR = false, iterMax = 2.0e5, total_iterMax = 4.0e5,
-        nout = 100, rel_drop = 1.0e-2, linear_viscosity = false, viscosity_relaxation = 0.5,
+        nout = 100, rel_drop = 1.0e-2, linear_viscosity = false, viscosity_relaxation,
         viscosity_cutoff = cutoff,
     )
     if variational
@@ -102,9 +111,11 @@ function shear_thinning_inclusion(igg; variational)
     for τ_o in (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.xy_c, stokes.τ_o.xx_v, stokes.τ_o.yy_v, stokes.τ_o.xy)
         fill!(τ_o, 0.0)
     end
+    # stress from η and h(τ) from that stress, unrelaxed
     η = Array(stokes.viscosity.η)
-    JustRelax2D.compute_stress_DRYEL!(stokes, rheology, phase_ratios, 1.0, dt)
-    compute_viscosity_τII!(stokes, phase_ratios, args, rheology, cutoff)
+    JR2K.compute_stress_viscosity_DYREL!(
+        stokes, @zeros(ni...), @zeros(ni...), rheology, phase_ratios, 1.0, dt, 1.0, args, cutoff, false,
+    )
     return η, Array(stokes.viscosity.η)
 end
 
@@ -112,7 +123,13 @@ end
     init_mpi = JustRelax.MPI.Initialized() ? false : true
     igg = IGG(init_global_grid(16, 16, 1; init_MPI = init_mpi)...)
     @testset "$(variational ? "variational" : "standard") solver" for variational in (false, true)
-        η, h = @suppress shear_thinning_inclusion(igg; variational)
+        η, h = @suppress powerlaw_inclusion(igg; variational)
+        @test maximum(abs.(h .- η) ./ η) < 1.0e-6
+    end
+    # With n > 1 the viscosity rises during the solve and outgrows the Gershgorin bound on the
+    # pseudo-time step unless that bound is refreshed.
+    @testset "$(variational ? "variational" : "standard") solver, rising viscosity" for variational in (false, true)
+        η, h = @suppress powerlaw_inclusion(igg; variational, n = 3.0)
         @test maximum(abs.(h .- η) ./ η) < 1.0e-6
     end
     finalize_global_grid(; finalize_MPI = false)

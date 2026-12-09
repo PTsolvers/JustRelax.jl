@@ -1,10 +1,6 @@
 pushfirst!(LOAD_PATH, dirname(@__DIR__))
 
-using JustRelax
-
 using Pkg
-using MPI
-using Test, ParallelTestRunner
 
 function parse_flags!(args, flag; default = nothing, type = typeof(default))
     for f in args
@@ -24,6 +20,30 @@ function parse_flags!(args, flag; default = nothing, type = typeof(default))
     end
     return false, default
 end
+
+args = copy(ARGS)
+_, backend_name = parse_flags!(args, "--backend"; default = "CPU", type = String)
+skip_mpi, _ = parse_flags!(args, "--no-mpi")
+
+include(joinpath(@__DIR__, "add_backend_package.jl"))
+
+@static if backend_name == "AMDGPU"
+    # preferences only apply to direct dependencies of the test environment: add ROCm_Runtime
+    # to honour a preset local ROCm (e.g. of a CSCS uenv, see ci/beverin_rocm_prefs)
+    add_backend_package(["AMDGPU", "ROCm_Runtime"])
+    ENV["JULIA_JUSTRELAX_BACKEND"] = "AMDGPU"
+    using AMDGPU; AMDGPU.versioninfo()
+elseif backend_name == "CUDA"
+    add_backend_package("CUDA")
+    ENV["JULIA_JUSTRELAX_BACKEND"] = "CUDA"
+    import CUDA; CUDA.versioninfo()
+elseif backend_name == "CPU"
+    ENV["JULIA_JUSTRELAX_BACKEND"] = "CPU"
+end
+
+using JustRelax
+using MPI
+using Test, ParallelTestRunner
 
 # light tests that require simple or no PS/IGG.
 function test_worker(name)
@@ -58,6 +78,10 @@ function runtests(args)
     for k in mpi_keys
         delete!(testsuite, k)
     end
+    if skip_mpi
+        printstyled("\nSkipping $(length(mpi_keys)) MPI tests (--no-mpi)\n"; bold = true, color = :yellow)
+        empty!(mpi_keys)
+    end
 
     # Parse args for ParallelTestRunner and apply exclusions
     pt_args = ParallelTestRunner.parse_args(args)
@@ -77,7 +101,7 @@ function runtests(args)
     end
 
     # MPI tests
-    printstyled("\nRunning MPI tests sequentially\n"; bold = true, color = :cyan)
+    isempty(mpi_keys) || printstyled("\nRunning MPI tests sequentially\n"; bold = true, color = :cyan)
     for k in sort(mpi_keys)
         f = mpi_files[k]
         isfile(f) || continue
@@ -96,21 +120,6 @@ function runtests(args)
     end
 
     return nfail
-end
-
-args = copy(ARGS)
-_, backend_name = parse_flags!(args, "--backend"; default = "CPU", type = String)
-
-@static if backend_name == "AMDGPU"
-    Pkg.add("AMDGPU")
-    ENV["JULIA_JUSTRELAX_BACKEND"] = "AMDGPU"
-    using AMDGPU; AMDGPU.versioninfo()
-elseif backend_name == "CUDA"
-    Pkg.add("CUDA")
-    ENV["JULIA_JUSTRELAX_BACKEND"] = "CUDA"
-    import CUDA; CUDA.versioninfo()
-elseif backend_name == "CPU"
-    ENV["JULIA_JUSTRELAX_BACKEND"] = "CPU"
 end
 
 exit(runtests(args))

@@ -17,7 +17,8 @@ The submodule's `__init__` calls `@init_parallel_stencil(Threads, Float64, nDim)
 or test that writes its own `@parallel` kernels must call `@init_parallel_stencil` itself,
 with the same backend token and dimension, before those kernels are parsed.
 
-Loading `CUDA` or `AMDGPU` **before** `JustRelax` activates the package extension
+For scripts, load `CUDA` or `AMDGPU` before `JustRelax`, matching the test headers.
+Julia activates the package extension once both packages are loaded
 (`ext/JustRelaxCUDAExt.jl`, `ext/JustRelaxAMDGPUExt.jl`), which defines a second
 `JustRelax2D`/`JustRelax3D` module carrying GPU methods. Entry-point names and signatures
 are identical; the device is picked from the array type of the containers passed in.
@@ -53,7 +54,7 @@ pt_stokes = PTStokesCoeffs(li, di)
 `AbstractArray`, `Velocity`, `Displacement`, `Vorticity`, `SymmetricTensor`, `Residual`,
 `Viscosity`, `ThermalArrays`, and `StokesArrays` (via `stokes.P`); anything else throws.
 
-Every public function follows the same three-layer shape:
+Backend-dispatched numerical entry points such as `solve!` use this shape:
 
 ```julia
 # 1. public entry point: detect the backend
@@ -67,9 +68,13 @@ solve!(::CPUBackendTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kw
 JR2D.solve!(::CUDABackendTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
 ```
 
-Adding a public function means adding all three layers, plus the AMDGPU mirror. The
-implementation itself belongs in `src/common.jl` or a file it includes, never in a
-per-backend file — the extension modules `include` the same shared sources.
+For a new backend-dispatched operation, wire the CPU branch and applicable CUDA
+and AMDGPU mirrors. Types, constructors, scalar helpers, and host-only I/O do not
+automatically need solver-style trait wrappers. Follow the closest existing
+operation and check the actual includes/imports in each applicable module.
+Shared numerical implementations belong in `src/common.jl`, a file it includes,
+or the appropriate dimension-specific solver source; backend-specific forwarding
+belongs in `src/ext/`. See [backends.md](backends.md).
 
 ## Solver keyword convention
 
@@ -103,8 +108,9 @@ either precomputed `K`/`ρCp` arrays or `rheology` (with optional `phase_ratios`
 `RockRatio(backend, ni)` / `update_rock_ratio!(ϕ, phase_ratios, air_phase)` — the volume
 fractions the variational solvers use to mask air cells.
 
-`DYREL(backend, stokes, rheology, phase_ratios[, ϕ], di, dt; ...)` — dynamic-relaxation
-state; must be built before the time loop.
+`DYREL(backend, stokes, rheology, phase_ratios[, ϕ], di, dt; global_penalty=true, ...)` —
+dynamic-relaxation state; must be built before the time loop. `global_penalty=true` uses
+mean finite viscosity for the numerical penalty scale; `false` uses local viscosity.
 
 `StressParticles`, `PrincipalStress`, `WENO5` — see `src/stress_rotation/`,
 `src/stokes/PrincipalStresses.jl`, `src/types/weno.jl`.
@@ -135,7 +141,7 @@ Apply with `flow_bcs!(stokes, bcs)` and `thermal_bcs!(thermal, bcs)`;
   `velocity2center!`, `shear2center!`, `velocity2displacement!`,
   `displacement2velocity!`.
 - Advection and particles: `WENO_advection!`, `subgrid_characteristic_time!`,
-  `update_phases_given_markerchain!`.
+  `update_phases_given_markerchain!`, `update_phases_given_markersurface!`.
 - Utilities: `compute_dt`, `compute_lithostatic_pressure!`, `multi_copy!`, `take`,
   `versioninfo`.
 - Plotting hooks: `plot_particles`, `plot_field` — defined here, implemented in
@@ -171,9 +177,11 @@ described in [`mpi.md`](mpi.md).
 
 - Do not break an exported name without a deprecation cycle; PRs are tagged
   `[BUGFIX]`/`[ADDITION]`/`[DOC]` and reviewed against `.github/PULL_REQUEST_TEMPLATE.md`.
-- A new export must be added in `src/common.jl` (or the root module for cross-dimensional
-  types), so all four module variants pick it up.
-- `docs/make.jl` runs with `checkdocs = :exports`: an exported symbol without a docstring
-  fails the docs build.
+- Put dimension-independent exports in `src/common.jl`, cross-dimensional types in
+  the root module, and solver-specific exports in the applicable dimension modules.
+  Check both CPU modules and the CUDA/AMDGPU dimension modules that provide the API.
+- `docs/make.jl` uses `checkdocs = :exports` but makes `:missing_docs` and
+  `:cross_references` warn-only. Fix warnings introduced by your change and list new
+  documented source files in the relevant API page; see [documentation.md](documentation.md).
 - Annotate arguments only as narrowly as the implementation requires — a `Matrix{Float64}`
   annotation silently locks out GPU arrays, views, and `Float32`.

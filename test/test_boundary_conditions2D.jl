@@ -35,6 +35,19 @@ end
             @test @views T[1, 2:(end - 1)] == 2 .- T0[2, 2:(end - 1)]
             @test @views T[end, 2:(end - 1)] == 2 .- T0[end - 1, 2:(end - 1)]
 
+            # a prescribed temperature of zero is applied, not treated as an inactive face
+            T = reshape(collect(Float64, 1:(6 * 7)), 6, 7)
+            T0 = copy(T)
+            thermal_bcs!(
+                T,
+                TemperatureBoundaryConditions(;
+                    no_flux = (left = false, right = false, top = false, bot = false),
+                    constant_value = (top = 0.0,),
+                ),
+            )
+            @test @views T[:, end] == -T0[:, end - 1]
+            @test @views T[:, 1:(end - 1)] == T0[:, 1:(end - 1)]
+
             T = reshape(collect(Float64, 1:(6 * 7)), 6, 7)
             T0 = copy(T)
             thermal_bcs!(
@@ -65,6 +78,16 @@ end
                 periodic = (left = true, right = true, top = false, bot = false),
             )
 
+            # a prescribed flux excludes the other conditions on the same face
+            @test_throws "Incompatible boundary conditions on the left boundary" TemperatureBoundaryConditions(;
+                constant_flux = (left = 0.1,),
+            )
+            @test_throws "Incompatible boundary conditions on the top boundary" TemperatureBoundaryConditions(;
+                no_flux = inactive,
+                constant_flux = (top = 0.0,),
+                constant_value = (top = 273.0,),
+            )
+
             # only 4-face (2D) and 6-face (3D) boundary tuples are accepted
             @test_throws "must use 4 (2D) or 6 (3D) faces" TemperatureBoundaryConditions(;
                 no_flux = (left = true, right = true, top = false, bot = false, front = false),
@@ -79,6 +102,27 @@ end
             @test typeof(
                 TemperatureBoundaryConditions(; no_flux = inactive)
             ).parameters[end] == 2
+
+            # omitted faces are filled with `false`
+            bcs = TemperatureBoundaryConditions(;
+                no_flux = inactive,
+                constant_value = (top = 273.0, bot = 1573.0),
+                periodic = (left = true, right = true),
+            )
+            @test bcs.constant_value == (
+                front = false, back = false, left = false, right = false, top = 273.0, bot = 1573.0,
+            )
+            @test bcs.periodic == (
+                front = false, back = false, left = true, right = true, top = false, bot = false,
+            )
+            @test_throws "unknown 2D thermal boundary face `bottom`" TemperatureBoundaryConditions(;
+                no_flux = inactive,
+                constant_value = (top = 273.0, bottom = 1573.0),
+            )
+            @test_throws "unknown 2D thermal boundary face `front`" TemperatureBoundaryConditions(;
+                no_flux = inactive,
+                constant_value = (front = 273.0,),
+            )
         end
 
         @testset "VelocityBoundaryConditions" begin
@@ -533,6 +577,12 @@ end
             @test JustRelax.apply_dirichlet(A, bc, 5, 5) == 5
             @test JustRelax.isdirichlet(bc, 1, 1) === false
             @test JustRelax.isdirichlet(bc, 5, 5) === true
+
+            B = JustRelax.apply_dirichlet(A, bc)
+            @test all(B[4:7, 4:7] .== 5)
+            @test B[1, 1] == A[1, 1]
+            JustRelax.apply_dirichlet!(A, bc)
+            @test A == B
 
             bc2 = JustRelax.ConstantDirichletBoundaryCondition()
 

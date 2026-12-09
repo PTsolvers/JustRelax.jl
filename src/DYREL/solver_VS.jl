@@ -1,9 +1,7 @@
 ## VARIATIONAL VISCO-ELASTIC STOKES SOLVER (DYREL)
 #
-# Mirror of `_solve_DYREL!` (src/DYREL/solver.jl) but taking `ϕ::JustRelax.RockRatio`
-# as a positional argument after `phase_ratios`, exactly like `_solve_VS!` vs the APT
-# `_solve!`. Julia dispatch routes through the same public `solve_DYREL!` entry point.
-# 2D only — DYREL is 2D-only (Gershgorin_Stokes2D_SchurComplement!).
+# Variational counterpart of `_solve_DYREL!` (src/DYREL/solver.jl), taking `ϕ::JustRelax.RockRatio`
+# after `phase_ratios`; public entry point `solve_VariationalDYREL!`. One method covers 2D and 3D.
 
 function _solve_VariationalDYREL!(
         stokes::JustRelax.StokesArrays,
@@ -24,6 +22,7 @@ function _solve_VariationalDYREL!(
         λ_relaxation_DR = 1,
         λ_relaxation_PH = 1,
         pressure_relaxation = 1,
+        anderson_PH = 0,
         iterMax = nothing,
         iterMax_PH = 1.0e3,
         iterMax_DR = isnothing(iterMax) ? 50.0e3 : iterMax,
@@ -39,6 +38,7 @@ function _solve_VariationalDYREL!(
         gradients = (;),
         adjoint_kwargs = (;),
         η_multiplier = nothing,
+        surface_pressure = nothing,
         kwargs...,
     ) where {N}
 
@@ -46,7 +46,9 @@ function _solve_VariationalDYREL!(
         throw(ArgumentError("adjoint = true requires AdjointStokesArrays as the second argument"))
     adjoint && check_adjoint_support(Val(N), igg)
 
-    check_periodic_bcs(stokes, flow_bcs, igg, grid.di.center)
+    check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
+
+    N == 3 && reject_periodic_bcs(flow_bcs, "`solve_VariationalDYREL!` in 3D")
 
     t0 = time_ns()
     dim = Val(N)
@@ -54,7 +56,10 @@ function _solve_VariationalDYREL!(
     lx = grid.max_li
     dx_min = minimum(minimum_mpi, grid.di.vertex)
     ni = size(stokes.P)
+    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
     periodic = periodic_dims(stokes)
+    nthreads = N == 3 ? (32, 4, 1) : (32, 8, 1)
+    nblocks = (cld(ni[1], nthreads[1]), cld(ni[2], nthreads[2]), N == 3 ? ni[3] : 1)
 
     residuals = @residuals(stokes.R)
     fields = dyrel_fields(dyrel, dim)
@@ -64,10 +69,7 @@ function _solve_VariationalDYREL!(
     # threads, and `BitArray` `setindex!` is a non-atomic read-modify-write of a whole 64-bit
     # chunk, so neighbouring columns would race.
     # Shaped like the momentum residual, so a periodic direction carries the seam row here too.
-    maskV = (
-        similar(ϕ.Vx, Bool, momentum_rows(ni, periodic, 1)),
-        similar(ϕ.Vy, Bool, momentum_rows(ni, periodic, 2)),
-    )
+    maskV = ntuple(d -> similar(ϕ.center, Bool, momentum_rows(ni, periodic, d)), dim)
     maskP = similar(ϕ.center, Bool)
     @parallel (@idx ni) update_valid_c_mask!(maskP, ϕ)
     @parallel (@idx ni) update_valid_v_masks!(maskV..., ϕ)
@@ -86,23 +88,24 @@ function _solve_VariationalDYREL!(
     # set the residual scale; the continuity residual is not trimmed. Trimming mask, residual and
     # preconditioner diagonal identically keeps them index-aligned. A periodic axis has no
     # boundary row to exclude -- every row of it, the seam included, is a genuine unknown -- so it
-    # is left whole.
-    norm_trim(A) = @views A[ntuple(k -> periodic[k] ? (1:size(A, k)) : (2:(size(A, k) - 1)), dim)...]
-    maskRi = ntuple(d -> norm_trim(maskV[d]), dim)
-    Ri = ntuple(d -> norm_trim(residuals[d]), dim)
-    R0i = ntuple(d -> norm_trim(fields.R0[d]), dim)
-    dVi = ntuple(d -> norm_trim(fields.dV[d]), dim)
-    Di = ntuple(d -> norm_trim(fields.D[d]), dim)
+    # is left whole. At a rank seam a transverse edge row is a cell whose other copy the neighbor
+    # keeps, but an edge row along direction `d` is a face both ranks hold: only the rank below
+    # keeps it, or no rank would count it.
+    on_last_rank = ntuple(k -> igg.coords[k] == igg.dims[k] - 1, dim)
+    norm_trim(A, d) = @views A[ntuple(k -> periodic[k] ? (1:size(A, k)) : (2:(size(A, k) - (k != d || on_last_rank[k]))), dim)...]
+    maskRi = ntuple(d -> norm_trim(maskV[d], d), dim)
+    Ri = ntuple(d -> norm_trim(residuals[d], d), dim)
+    R0i = ntuple(d -> norm_trim(fields.R0[d], d), dim)
+    dVi = ntuple(d -> norm_trim(fields.dV[d], d), dim)
+    Di = ntuple(d -> norm_trim(fields.D[d], d), dim)
     # Divisors that turn the masked L2 norms into RMS values: the number of entries actually
     # summed. The global grid DOF count would instead scale the residual by the rock fraction,
     # which — unlike the boundary trim — does not tend to 1 as the resolution grows, so ϵ would
     # mean something different for every sticky-air thickness. ϕ is fixed for a solve, so are these.
     nV = ntuple(d -> max(sum_mpi(maskRi[d]), 1), dim)
-    nP = max(sum_mpi(maskP), 1)
-
-    # errors
-    err = 1.0
-    iter = 0
+    # the continuity norm counts each overlap cell on its owner only
+    maskPi = maskP .& owned_cells(maskP)
+    nP = max(sum_mpi(maskPi), 1)
 
     # The marker chain can change the reduced space between calls. Project primary unknowns out
     # of eliminated rows and discard all dynamic-relaxation history: dV/dτ, residual history and
@@ -115,7 +118,6 @@ function _solve_VariationalDYREL!(
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
 
-    # solver loop
     @copy stokes.P0 stokes.P
     residuals0 = fields.R0
 
@@ -125,11 +127,9 @@ function _solve_VariationalDYREL!(
 
     # reset plastic multiplier at the beginning of the time step
     stokes.λ .= 0.0
-    stokes.λv .= 0.0
+    foreach(A -> fill!(A, 0.0), dyrel_vertex_λ_tuple(stokes, dim))
 
-    # Iteration loop
     err_min = Inf
-    err = 1.0
     iter = 0
     ϵ = dyrel.ϵ
     err = 2 * ϵ
@@ -141,10 +141,13 @@ function _solve_VariationalDYREL!(
     err_evo_V = Float64[]
     err_evo_P = Float64[]
     err_evo_it = Float64[]
-    itg = 0
     # small pressure correction θc = γ_eff·RP + ΔPψ, assembled each iteration and read (alongside
     # the separately-differenced P) by the momentum kernel. Reuses the dyrel.P_num scratch.
     θc = dyrel.P_num
+    stress_buffers = N == 3 ? stress_pass_buffers(stokes, phase_ratios) : nothing
+    anderson = iszero(anderson_PH) ? nothing : anderson_history(stokes.P, anderson_PH, maskP)
+    itAA, err_PH_prev = 0, Inf
+    volumetric_mode = volumetric_mode_closed(ϕ, flow_bcs)
 
     # recompute all the DYREL variables
     compute_viscosity!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; air_phase = air_phase)
@@ -159,36 +162,42 @@ function _solve_VariationalDYREL!(
     # fails when GeoParams returns a vector buoyancy.
     compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
     DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+    # reciprocal viscosity for the harmonic means of the stress kernel, refreshed with η
+    η_inv = inv.(stokes.viscosity.η)
 
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : similar(stokes.viscosity.η)
+    # viscosity the current Gershgorin bound was computed from
+    η_bound = linear_viscosity ? nothing : copy(stokes.viscosity.η)
 
     err0 = NaN
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
-        # update buoyancy forces
         update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 
         # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
         compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
-        compute_stress_DRYEL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_PH, dt; Pf = fluid_pressure(args, stokes.P))
+
+        # deviatoric stress, then a separate τII-viscosity refresh. The stress kernel derives the
+        # vertex viscosity as harm_clamped(η) — the same convention as the APT variational stress
+        # kernel; a stored ηv would disagree at the free-surface interface and under-move it.
+        compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_PH, dt; Pf = fluid_pressure(args, stokes.P), stress_buffers, η_inv)
         errη = zero(ϵ)
         if !linear_viscosity
             copyto!(η_previous, stokes.viscosity.η)
-            update_viscosity_τII!(
-                stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff;
-                relaxation = viscosity_relaxation, air_phase = air_phase,
-            )
+            update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
             # only the rock viscosity is part of the solution
             errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
         end
+        N == 3 && update_variational_stress_halo!(stokes, dim, linear_viscosity)
+        linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
 
         # compute velocity residuals (pressure residual stokes.R.RP already computed above;
         # free-surface stabilization via dt * free_surface)
-        @parallel (@idx ni) compute_PH_residual_V!(
+        @parallel (@idx ni) nblocks nthreads compute_PH_residual_V!(
             residuals...,
             @velocity(stokes)...,
-            stokes.P,
+            momentum_pressure,
             stokes.ΔPψ,
             @stress(stokes)...,
             ρg...,
@@ -213,10 +222,11 @@ function _solve_VariationalDYREL!(
             body_force_scales(ρg, maskP)..., τII_max, Pspan, lx, dx_min, ϵ
         )
         errV = ntuple(d -> masked_norm_mpi(maskRi[d], Ri[d]) / Fscale / √(nV[d]), dim)
-        RP_rms = masked_norm_mpi(maskP, stokes.R.RP) / √(nP)
+        RP_rms = masked_norm_mpi(maskPi, stokes.R.RP) / √(nP)
         errPt = RP_rms * lx / Vspan
         err = maximum((errV..., errPt, errη))
         isone(itPH) && (err0 = err)
+        itAA, err_PH_prev = anderson_restart(itAA, err, err_PH_prev)
 
         if itPH ≤ 2
             errV0 = map(x -> x + eps(), errV)
@@ -230,8 +240,8 @@ function _solve_VariationalDYREL!(
             )
             @printf("itPH = %02d iter = %06d iter/nx = %03d, err = %1.3e - norm[%s, Rp=%1.3e %1.3e, η=%1.3e] \n", itPH, iter, iter / ni[1], err, errV_msg, errPt, errPt / errPt0, errη)
         end
-        igg.me == 0 && isnan(err) && error("NaN detected in outer loop")
-        igg.me == 0 && err > 1.0e10 && itPH > 1 && error("Kaboom! Error > 1e10 in outer loop")
+        isnan(err) && error("NaN detected in outer loop")
+        err > 1.0e10 && itPH > 1 && error("Kaboom! Error > 1e10 in outer loop")
         if err < ϵ && itPH > 1
             converged = true
             break
@@ -241,9 +251,7 @@ function _solve_VariationalDYREL!(
         if err > err_min * 1.05
             rel_drop = max(rel_drop * 0.1, 1.0e-3)
         end
-        if err_min > err
-            err_min = err
-        end
+        err_min = min(err_min, err)
 
         # Target a drop of `errV`, the residual the loop below measures — `err` mixes in `errPt`,
         # which is normalized by a different span. Both guards are load-bearing: an identically
@@ -257,12 +265,12 @@ function _solve_VariationalDYREL!(
         # velocity updates would drive the free-surface-stabilization residual term against
         # a dτ tuned for the plain viscous operator and diverge.
         if !iszero(free_surface)
-            Gershgorin_Stokes2D_SchurComplement!(fields.D..., fields.λmaxV..., stokes.viscosity.η, dyrel.γ_eff, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end])
+            Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end])
             update_dτV_α_β!(dyrel)
+            linear_viscosity || copyto!(η_bound, stokes.viscosity.η)
         end
         while (err_vel > ϵ_vel && itPT ≤ iterMax_DR)
             itPT += 1
-            itg += 1
             iter += 1
 
             # Pseudo-old dudes (only needed by compute_λminV! on residual-check iterations)
@@ -271,32 +279,40 @@ function _solve_VariationalDYREL!(
             # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
             compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
 
-            # Deviatoric stress uses the current viscosity; its invariant then updates viscosity
-            # for the next pass, matching the non-variational DYREL solver.
-            compute_stress_DRYEL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf = fluid_pressure(args, stokes.P))
-            if !linear_viscosity
-                update_viscosity_τII!(
-                    stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff;
-                    relaxation = viscosity_relaxation, air_phase = air_phase,
-                )
-            end
-
-            # Exchange vertex-stress halos before the momentum kernel reads them.
-            if linear_viscosity
-                update_halo!(stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy)
+            # deviatoric stress (vertex viscosity via harm_clamped(η)) + separate τII-viscosity
+            # refresh, then assemble the small pressure correction θc = γ_eff·RP + ΔPψ. `err_vel`
+            # changes only on residual checks, so the loop can only end on one of those or on its
+            # last iteration; the diagnostics are stored there. Two calls with a literal `Val` keep
+            # the keyword call statically dispatched.
+            Pf = fluid_pressure(args, stokes.P)
+            if iszero(iter % nout) || itPT > iterMax_DR
+                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(true))
             else
-                update_halo!(stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy, stokes.viscosity.ηv)
+                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(false))
+            end
+            if !linear_viscosity
+                update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
+            end
+            # exchange vertex-stress halos (+ vertex viscosity, refreshed above) before the momentum
+            # kernel reads them, matching the non-variational solver
+            update_variational_stress_halo!(stokes, dim, linear_viscosity)
+            linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
+            if !linear_viscosity && viscosity_outgrew_bound(stokes.viscosity.η, η_bound)
+                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+                update_dτV_α_β!(dyrel)
+                copyto!(η_bound, stokes.viscosity.η)
             end
             @. θc = dyrel.γ_eff * stokes.R.RP + stokes.ΔPψ
+            N == 3 && update_halo_synced!(θc)
 
             # Velocity residual + damped pseudo-transient velocity update (fused, masked). The face
             # fraction enters only through `variational_face_mass` inside `D`; the damping
             # recurrence itself carries no ϕ factor.
-            @parallel (@idx ni) compute_DR_residual_update_V!(
+            @parallel_async (@idx ni) nblocks nthreads compute_DR_residual_update_V!(
                 residuals...,
                 @velocity(stokes)...,
                 fields.dVdτ...,
-                stokes.P,
+                momentum_pressure,
                 θc,
                 @stress(stokes)...,
                 ρg...,
@@ -309,8 +325,8 @@ function _solve_VariationalDYREL!(
                 _di.vertex,
                 dt * free_surface,
             )
-            flow_bcs!(stokes, flow_bcs)
-            update_halo!(@velocity(stokes)...)
+            _flow_bcs!(flow_bcs, @velocity(stokes), true)
+            update_halo_synced!(@velocity(stokes)...)
 
             # Residual check
             if iszero(iter % nout)
@@ -319,7 +335,7 @@ function _solve_VariationalDYREL!(
                 # like the outer check so ϵ_vel = err_vel·rel_drop compares like with like.
                 errV = ntuple(d -> masked_norm_mpi(maskRi[d], Di[d], Ri[d]) / Fscale / √(nV[d]), dim)
                 err_vel = maximum(errV)
-                isnan(err_vel) && igg.me == 0 && error("NaN detected in inner loop")
+                isnan(err_vel) && error("NaN detected in inner loop")
 
                 push!(err_evo_tot, err_vel)
                 push!(err_evo_V, err_vel)
@@ -337,7 +353,8 @@ function _solve_VariationalDYREL!(
                 @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
 
                 # Optimal pseudo-time steps - can be replaced by AD
-                Gershgorin_Stokes2D_SchurComplement!(fields.D..., fields.λmaxV..., stokes.viscosity.η, dyrel.γ_eff, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+                linear_viscosity || copyto!(η_bound, stokes.viscosity.η)
 
                 # Select dτ
                 update_dτV_α_β!(dyrel)
@@ -350,15 +367,23 @@ function _solve_VariationalDYREL!(
         # update pressure — refresh RP from the final velocity first (do_strain_rate = false leaves
         # the strain-rate arrays untouched), otherwise the pressure correction lags one velocity update
         compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args...)
+        isnothing(anderson) || copyto!(anderson.f, stokes.P)
         @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
         # The uniform volumetric mode is fitted to what the local update above left behind, so RP
         # has to be refreshed in between; reusing the pre-update residual corrects the mean twice.
         # Both the refresh and the relaxation are skipped where the mode carries no correction.
-        compliance = volumetric_compliance_total(dyrel.ηb, ϕ, maskP)
+        compliance = volumetric_mode ? volumetric_compliance_total(dyrel.ηb, ϕ, maskPi) : zero(eltype(dyrel.ηb))
         if !iszero(compliance)
             compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args...)
-            relax_volumetric_mode!(stokes.P, stokes.R.RP, dyrel.ηb, maskP, pressure_relaxation, compliance)
+            relax_volumetric_mode!(stokes.P, stokes.R.RP, dyrel.ηb, maskP, pressure_relaxation, compliance; weight = maskPi)
         end
+        # Anderson mixes the whole update of the pass, volumetric mode included
+        if !isnothing(anderson)
+            @. anderson.f = stokes.P - anderson.f
+            @. stokes.P -= anderson.f
+            anderson_pressure_update!(stokes.P, anderson, itAA)
+        end
+        N == 3 && update_halo_synced!(stokes.P)
 
         iter > total_iterMax && break
     end
@@ -409,19 +434,22 @@ function _solve_VariationalDYREL!(
     # absorb plastic pressure correction into P (mirrors APT: stokes.P .= θ = P + ΔPψ)
     @. stokes.P += stokes.ΔPψ
 
+    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
+
     # refresh the ∇V diagnostic from the converged velocity field (masked); it is no longer stored
     # inside the fused DYREL/PH loop (see compute_∇V_strain_rate_RP!)
     @parallel (@idx ni) compute_∇V!(stokes.∇V, @velocity(stokes), ϕ, _di.vertex)
 
-    # compute vorticity
     compute_vorticity!(stokes, _di, ni, dim)
 
-    # Interpolate shear components to cell center arrays
+    # the last Powell-Hestenes pass leaves the outermost vertex stresses one-sided
+    update_variational_stress_halo!(stokes, dim, linear_viscosity)
+    update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)
+
     shear2center!(stokes.ε)
     shear2center!(stokes.ε_pl)
     shear2center!(stokes.Δε)
 
-    # accumulate plastic strain tensor
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     accumulate_vol!(stokes.EVol_pl, stokes.ε_vol_pl, dt)
 
@@ -462,11 +490,25 @@ function _solve_VariationalDYREL!(
         ϕ::JustRelax.RockRatio,
         rheology,
         args,
-        di::Union{NTuple{2, <:Real}, NamedTuple},
+        di::Union{Tuple{Vararg{Real}}, NamedTuple},
         dt,
         igg::IGG;
         kwargs...,
     )
     grid = JustRelax.legacy_uniform_grid(size(stokes.P), di)
     return _solve_VariationalDYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg; kwargs...)
+end
+
+@inline dyrel_vertex_λ_tuple(stokes, ::Val{2}) = (stokes.λv,)
+@inline dyrel_vertex_λ_tuple(stokes, ::Val{3}) = dyrel_vertex_λ(stokes, Val(3))
+
+function update_variational_stress_halo!(stokes, ::Val{2}, linear_viscosity)
+    update_halo_synced!(stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy)
+    linear_viscosity || update_halo_synced!(stokes.viscosity.ηv)
+    return nothing
+end
+function update_variational_stress_halo!(stokes, ::Val{3}, linear_viscosity)
+    update_halo_synced!(@stress(stokes)..., stokes.ΔPψ)
+    linear_viscosity || update_halo_synced!(stokes.viscosity.η)
+    return nothing
 end

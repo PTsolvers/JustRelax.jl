@@ -40,7 +40,7 @@ module JustRelax2D
         check_periodic_bcs,
         reject_periodic_bcs
 
-    import JustRelax: normal_stress, shear_stress, shear_vorticity
+    import JustRelax: normal_stress, shear_stress, shear_vorticity, grid_stress
     import JustRelax: @dxi, @dx, @dy, @dz
 
     import JustPIC: numphases, nphases, PhaseRatios, update_phase_ratios!, cell_index
@@ -123,7 +123,7 @@ module JustRelax3D
         check_periodic_bcs,
         reject_periodic_bcs
 
-    import JustRelax: normal_stress, shear_stress, shear_vorticity
+    import JustRelax: normal_stress, shear_stress, shear_vorticity, grid_stress
     import JustRelax: @dxi, @dx, @dy, @dz
 
     import JustPIC: numphases, nphases, PhaseRatios, update_phase_ratios!, cell_index
@@ -135,11 +135,13 @@ module JustRelax3D
     __init__() = @init_parallel_stencil(Threads, Float64, 3)
 
     include("common.jl")
+    include("DYREL/variational3D.jl")
     include("stokes/Stokes3D.jl")
     export solve!
 
     include("DYREL/solver.jl")
-    export solve_DYREL!, DYREL
+    include("DYREL/solver_VS.jl")
+    export solve_DYREL!, solve_VariationalDYREL!, DYREL
 
     include("variational_stokes/Stokes3D.jl")
     export solve_VariationalStokes!

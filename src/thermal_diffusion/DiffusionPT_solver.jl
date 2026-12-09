@@ -44,57 +44,44 @@ function _heatdiffusion_PT!(
         iterMax = 50.0e3,
         nout = 1.0e3,
         verbose = true,
-        kwargs...,
+        bc_flux = physical_boundary_flux(thermal_bc.constant_flux, Val(ndims(thermal.H))),
     )
-    # Compute some constant stuff
-    di = grid.di
     _di = grid._di
     _dt = inv(dt)
 
     ϵ = pt_thermal.ϵ
     ni = size(thermal.H)
     _sq_len_RT = inv(sqrt(prod(global_grid_size(Val(length(ni))))))
+    # the residual norm counts each overlap cell on its owner only
+    weightT = owned_cells(thermal.ResT)
     @copy thermal.Told thermal.T
 
-    # errors
     iter_count = Int64[]
     norm_ResT = Float64[]
     sizehint!(iter_count, Int(iterMax))
     sizehint!(norm_ResT, Int(iterMax))
 
-    # Pseudo-transient iteration
     iter = 0
     wtime0 = 0.0e0
     err = 2 * ϵ
 
     if isnothing(igg) || igg.me == 0
-        println("\n====================================\n")
-        println("Starting thermal diffusion solver...\n")
+        verbose && println("\n====================================\n")
+        verbose && println("Starting thermal diffusion solver...\n")
     end
 
     while err > ϵ && iter < iterMax
         wtime0 += @elapsed begin
-            if length(ni) == 2
-                @parallel flux_range(ni...) compute_flux!(
-                    @qT(thermal)...,
-                    @qT2(thermal)...,
-                    thermal.T,
-                    K,
-                    pt_thermal.θr_dτ,
-                    _di.center,
-                    thermal_bc.constant_flux,
-                )
-            else
-                @parallel flux_range(ni...) compute_flux!(
-                    @qT(thermal)...,
-                    @qT2(thermal)...,
-                    thermal.T,
-                    K,
-                    pt_thermal.θr_dτ,
-                    _di.center,
-                    thermal_bc.constant_flux,
-                )
-            end
+            @parallel flux_range(ni...) compute_flux!(
+                @qT(thermal)...,
+                @qT2(thermal)...,
+                thermal.T,
+                K,
+                pt_thermal.θr_dτ,
+                _di,
+                bc_flux,
+                thermal_bc.periodic,
+            )
             update_T(
                 nothing,
                 b_width,
@@ -103,11 +90,12 @@ function _heatdiffusion_PT!(
                 pt_thermal,
                 thermal_bc.dirichlet,
                 _dt,
-                _di.center,
+                _di.vertex,
                 ni,
             )
             thermal_bcs!(thermal, thermal_bc)
-            update_halo!(thermal.T)
+            # the flux kernel treats each rank edge as a domain boundary
+            update_overlap_halo!(thermal.T)
         end
 
         iter += 1
@@ -124,11 +112,11 @@ function _heatdiffusion_PT!(
                     ρCp,
                     thermal_bc.dirichlet,
                     _dt,
-                    _di.center,
+                    _di.vertex,
                 )
             end
 
-            err = norm_mpi(thermal.ResT) * _sq_len_RT
+            err = masked_norm_mpi(weightT, thermal.ResT) * _sq_len_RT
 
             push!(norm_ResT, err)
             push!(iter_count, iter)
@@ -143,8 +131,8 @@ function _heatdiffusion_PT!(
         if !(err ≤ ϵ)
             @warn "heatdiffusion_PT! did not converge: err = $err > ϵ = $ϵ after $iter iterations"
         end
-        println("\n ...solver finished in $(round(wtime0, sigdigits = 5)) seconds \n")
-        println("====================================\n")
+        verbose && println("\n ...solver finished in $(round(wtime0, sigdigits = 5)) seconds \n")
+        verbose && println("====================================\n")
     end
 
     @parallel update_ΔT!(thermal.ΔT, thermal.T, thermal.Told)
@@ -197,39 +185,35 @@ function _heatdiffusion_PT!(
         iterMax = 50.0e3,
         nout = 1.0e3,
         verbose = true,
-        kwargs...,
+        bc_flux = physical_boundary_flux(thermal_bc.constant_flux, Val(ndims(thermal.H))),
     )
 
-    # Compute some constant stuff
-    di = grid.di
     _di = grid._di
     _dt = inv(dt)
     ϵ = pt_thermal.ϵ
     ni = size(thermal.H)
     _sq_len_RT = inv(sqrt(prod(global_grid_size(Val(length(ni))))))
+    # the residual norm counts each overlap cell on its owner only
+    weightT = owned_cells(thermal.ResT)
     @copy thermal.Told thermal.T
 
     phases = get_phase(phase)
     phase_flux = get_phase_fluxes(phase, ni)
 
-
-    # compute constant part of the adiabatic heating term
     adiabatic_heating!(thermal, stokes, rheology, phases, _dt)
 
-    # errors
     iter_count = Int64[]
     norm_ResT = Float64[]
     sizehint!(iter_count, Int(iterMax))
     sizehint!(norm_ResT, Int(iterMax))
 
-    # Pseudo-transient iteration
     iter = 0
     wtime0 = 0.0e0
     err = 2 * ϵ
 
     if isnothing(igg) || igg.me == 0
-        println("\n====================================\n")
-        println("Starting thermal diffusion solver...\n")
+        verbose && println("\n====================================\n")
+        verbose && println("Starting thermal diffusion solver...\n")
     end
 
     while err > ϵ && iter < iterMax
@@ -244,9 +228,10 @@ function _heatdiffusion_PT!(
                 rheology,
                 phase_flux...,
                 pt_thermal.θr_dτ,
-                grid._di.center,
+                grid._di,
                 args,
-                thermal_bc.constant_flux,
+                bc_flux,
+                thermal_bc.periodic,
             )
             update_T(
                 nothing,
@@ -262,9 +247,8 @@ function _heatdiffusion_PT!(
                 args,
             )
             thermal_bcs!(thermal, thermal_bc)
-            update_halo!(thermal.T)
-
-
+            # the flux kernel treats each rank edge as a domain boundary
+            update_overlap_halo!(thermal.T)
         end
 
         iter += 1
@@ -288,7 +272,7 @@ function _heatdiffusion_PT!(
                 )
             end
 
-            err = norm_mpi(thermal.ResT) * _sq_len_RT
+            err = masked_norm_mpi(weightT, thermal.ResT) * _sq_len_RT
 
             push!(norm_ResT, err)
             push!(iter_count, iter)
@@ -303,8 +287,8 @@ function _heatdiffusion_PT!(
         if !(err ≤ ϵ)
             @warn "heatdiffusion_PT! did not converge: err = $err > ϵ = $ϵ after $iter iterations"
         end
-        println("\n ...solver finished in $(round(wtime0, sigdigits = 5)) seconds \n")
-        println("====================================\n")
+        verbose && println("\n ...solver finished in $(round(wtime0, sigdigits = 5)) seconds \n")
+        verbose && println("====================================\n")
     end
 
     @parallel update_ΔT!(thermal.ΔT, thermal.T, thermal.Told)
@@ -323,6 +307,23 @@ function _heatdiffusion_PT!(
     ) where {N}
     grid = JustRelax.legacy_uniform_grid(size(thermal.H), di)
     return _heatdiffusion_PT!(thermal, pt_thermal, thermal_bc, rheology, args, dt, grid; kwargs...)
+end
+
+# Prescribed fluxes act on physical boundaries only: a face shared with another MPI rank
+# carries the flux computed from the halo. Computed as a keyword default of
+# `_heatdiffusion_PT!` so the solver body specializes on the resulting face types.
+function physical_boundary_flux(bc_flux, ::Val{N}) where {N}
+    ImplicitGlobalGrid.grid_is_initialized() || return bc_flux
+    neighbors = ImplicitGlobalGrid.global_grid().neighbors
+    side = (; left = 1, right = 2, front = 1, back = 2, bot = 1, top = 2)
+    dim = N == 2 ? (; left = 1, right = 1, front = 3, back = 3, bot = 2, top = 2) :
+        (; left = 1, right = 1, front = 2, back = 2, bot = 3, top = 3)
+    faces = keys(bc_flux)
+    return NamedTuple{faces}(
+        map(faces, values(bc_flux)) do k, v
+            neighbors[side[k], dim[k]] == MPI.PROC_NULL ? v : false
+        end
+    )
 end
 
 @inline flux_range(nx, ny) = @idx (nx + 1, ny + 1)

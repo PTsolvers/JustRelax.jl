@@ -147,6 +147,7 @@ end
         @test compute_dt(stokes, di, dt_diff) === 0.022500000000000003
         @test compute_dt(stokes, di) ≈ 0.022500000000000003
         @test continuation_log(1.0, 0.8, 0.05) ≈ 0.8089757207980266
+        @test continuation_log(0.3, 0.8, 1) === 0.3
         @test continuation_linear(1.0, 0.8, 0.05) === 0.81
 
         @testset "spacing macros" begin

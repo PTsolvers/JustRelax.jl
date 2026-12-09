@@ -1,8 +1,13 @@
+# Local agent continuity snapshot
+HANDOFF.md
+
 # Pkg
 Manifest.toml
 Manifest-v*.toml
 docs/Manifest-v*.toml
 LocalPreferences.toml
+# except the ROCm preferences of the beverin CI jobs
+!ci/beverin_rocm_prefs/LocalPreferences.toml
 
 # Coverage
 *.jl.cov
@@ -61,3 +66,26 @@ node_modules
 *.pvtu
 *.pvd
 *.pvsm
+
+# Publication bot
+_pubbot/.cache
+
+# Top-level folders outside the package layout, and scripts in the repository root
+/*/
+!/.agents/
+!/.buildkite/
+!/.claude/
+!/.github/
+!/_pubbot/
+!/benchmarking/
+!/ci/
+!/docs/
+!/ext/
+!/miniapps/
+!/src/
+!/test/
+!/verification/
+/*.jl
+
+# Lean build output
+verification/.lake/

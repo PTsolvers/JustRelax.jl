@@ -34,7 +34,6 @@ function WENO5(method::Val{T}, ni::NTuple{N, Integer}) where {N, T}
     fR = @zeros(ni...)
     fB = @zeros(ni...)
     fT = @zeros(ni...)
-    # method = Val{1} # 1:JS, 2:Z
     return JustRelax.WENO5(
         d0L,
         d1L,

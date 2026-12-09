@@ -19,7 +19,7 @@ end
     return nothing
 end
 
-function _full_volume_dyrel(igg; variational, hydrostatic = false, partial = false, plastic = false, legacy_grid = false, friction = 0.0, Pf = nothing, dipping_gravity = false)
+function _full_volume_dyrel(igg; variational, hydrostatic = false, partial = false, plastic = false, legacy_grid = false, friction = 0.0, Pf = nothing, dipping_gravity = false, anderson_PH = 0)
     ni = (8, 8)
     grid = Geometry(ni, (1.0, 1.0))
     creep = LinearViscous(; η = 1.0)
@@ -67,6 +67,7 @@ function _full_volume_dyrel(igg; variational, hydrostatic = false, partial = fal
         rel_drop = 0.5,
         linear_viscosity = !plastic,
         free_surface = partial,
+        anderson_PH,
     )
     ϕ = nothing
     if variational
@@ -128,6 +129,21 @@ end
     @test JustRelax2D.volumetric_compliance_total(ηb, ϕ, mask) ≈ 1 / 4
 end
 
+@testset "Variational DYREL volumetric mode needs a closed domain" begin
+    ni = (2, 2)
+    ϕ = RockRatio(CPUBackend, ni)
+    ϕ.center .= 1.0
+    closed = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+    open_top = VelocityBoundaryConditions(;
+        free_slip = (left = true, right = true, top = true, bot = true), free_surface = true
+    )
+    @test JustRelax2D.volumetric_mode_closed(ϕ, closed)
+    @test !JustRelax2D.volumetric_mode_closed(ϕ, open_top)
+    # a cut cell marks an embedded traction-free interface
+    ϕ.center[1, 2] = 0.25
+    @test !JustRelax2D.volumetric_mode_closed(ϕ, closed)
+end
+
 @testset "Variational DYREL hydrostatic convergence" begin
     stokes, _, _ = _full_volume_dyrel(TEST_IGG; variational = false, hydrostatic = true)
     stokes_variational, result, _ = _full_volume_dyrel(
@@ -162,7 +178,10 @@ end
     @test all(isfinite, stokes.V.Vx)
     @test all(isfinite, stokes.V.Vy)
     @test all(isfinite, stokes.P)
-    @test stokes.V.Vx[4, 5] == 0.0
+    # The dry face ϕ.Vx[4, 4] (stored at Vx[4, 5]) carries the mean of its active neighbours.
+    active = filter(K -> checkbounds(Bool, ϕ.Vx, K...) && ϕ.Vx[K...] > 0, [(3, 4), (5, 4), (4, 3), (4, 5)])
+    @test !isempty(active)
+    @test stokes.V.Vx[4, 5] ≈ sum(K -> stokes.V.Vx[K[1], K[2] + 1], active) / length(active)
     # A single dry face eliminates the continuity row of both cells it separates,
     # even though they are full: the pressure of each acts back on that face through
     # the weighted gradient, so the divergence it contributes cannot be relieved.
@@ -221,9 +240,9 @@ function _flat_surface_ratios(ni, jcut, frac)
 end
 
 # A column at rest under a flat free surface. `ρ = g = 1` and the cells are unit
-# squares, so the exact pressure of a full cell is its depth below the surface, and
-# the exact `ϕ.center * P` of the cut cell is half its rock thickness — half a cell
-# in the stored, ϕ-divided convention the momentum operator works in.
+# squares, so `ϕ.center * P`, the pressure the momentum operator sees, is the depth of
+# the cell centre below the surface; in a cut cell whose centre lies above the surface
+# it is zero.
 function _hydrostatic_column(igg, frac; ni = (4, 8), jcut = 5, start_at_rest = true)
     grid = Geometry(ni, Float64.(ni))
     rheology = (
@@ -243,8 +262,7 @@ function _hydrostatic_column(igg, frac; ni = (4, 8), jcut = 5, start_at_rest = t
     stokes = StokesArrays(CPUBackend, ni)
     for j in axes(stokes.P, 2), i in axes(stokes.P, 1)
         f = ϕ.center[i, j]
-        ytop = min(h, float(j))
-        stokes.P[i, j] = iszero(f) ? 0.0 : ((h - (j - 1)) + (h - ytop)) / 2 / f
+        stokes.P[i, j] = iszero(f) ? 0.0 : max(h - (j - 0.5), 0.0) / f
     end
     exact = copy(stokes.P)
     start_at_rest || fill!(stokes.P, 0.0)
@@ -276,24 +294,11 @@ end
         # cell above or below its centre.
         @test maximum(abs, stokes.V.Vy) < 1.0e-8
 
-        # `isvalid_c` keeps the cut cell only while all four of its faces carry
-        # liquid. Its top `Vy` control volume straddles the two cell halves either
-        # side of the cell centre, so it runs dry as soon as the surface does.
-        if frac > 0.5
-            @test stokes.P ≈ exact atol = 1.0e-8
-            # ϕ.center * P is the pressure the momentum operator sees; in the cut
-            # cell it is the mean pressure over the rock it holds.
-            @test ϕ.center[2, 6] * stokes.P[2, 6] ≈ frac / 2 atol = 1.0e-8
-        else
-            # Eliminating the cut cell takes its weight out of the column, and every
-            # pressure below is short by the half-thickness of rock it held. This is
-            # the accuracy the null-space rule costs at a free surface.
-            @test stokes.P[2, 6] == 0.0
-            @test all(
-                isapprox(exact[i, j] - stokes.P[i, j], frac / 2; atol = 1.0e-8)
-                    for j in 1:5, i in axes(stokes.P, 1)
-            )
-        end
+        # The body force on each `Vy` face is weighted by the face's own rock
+        # fraction, so the column is exact whether or not the cut cell survives
+        # `isvalid_c`, which drops it once its top `Vy` face runs dry (frac ≤ 0.5).
+        @test stokes.P ≈ exact atol = 1.0e-8
+        frac ≤ 0.5 && @test stokes.P[2, 6] == 0.0
     end
 end
 
@@ -320,8 +325,9 @@ end
     ϕ.center[3, 1] = 0.05
 
     ηb, γ_eff = @zeros(ni...), @zeros(ni...)
+    η = @ones(ni...)
     @parallel (@idx ni) JustRelax2D.compute_bulk_viscosity_and_penalty!(
-        ηb, γ_eff, rheology, phase_ratios.center, ϕ, 1.0, 4.0, 1.0
+        ηb, γ_eff, rheology, phase_ratios.center, η, ϕ, 1.0, 4.0, 1.0, true
     )
 
     @test all(γ_eff .* ϕ.center .≈ γ_eff[1, 1])
@@ -339,7 +345,7 @@ end
 end
 
 @testset "Variational DYREL vertex viscosity" begin
-    # `compute_stress_DRYEL!` builds the vertex stress from the harmonic mean of the
+    # `compute_stress_DYREL!` builds the vertex stress from the harmonic mean of the
     # four surrounding cell viscosities, so the Gershgorin diagonal has to sample the
     # same combination. Sampling an independently computed vertex viscosity instead
     # preconditions a different operator wherever the viscosity is heterogeneous.
@@ -384,6 +390,18 @@ end
     end
     @test all(isfinite, λmaxVx)
     @test all(isfinite, λmaxVy)
+    stretched = Geometry(Array, [0.0, 0.05, 0.2, 0.6, 1.0], [0.0, 0.1, 0.3, 0.7, 1.0]; distributed = false)
+    JustRelax2D.Gershgorin_Stokes2D_SchurComplement!(
+        Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, phase_ratios, ϕ, rheology, stretched.di, 1.0
+    )
+    i, j = 2, 2
+    dc, dv, dvel = stretched.di.center, stretched.di.vertex, stretched.di.velocity
+    @test Dx[i, j] ≈ harm(i + 1, j + 1) / (dv[2][j] * dvel[1][2][j + 1]) +
+        harm(i + 1, j) / (dv[2][j] * dvel[1][2][j]) +
+        4 / 3 * (η[i + 1, j] / dv[1][i + 1] + η[i, j] / dv[1][i]) / dc[1][i]
+    @test Dy[i, j] ≈ harm(i + 1, j + 1) / (dv[1][i] * dvel[2][1][i + 1]) +
+        harm(i, j + 1) / (dv[1][i] * dvel[2][1][i]) +
+        4 / 3 * (η[i, j + 1] / dv[2][j + 1] + η[i, j] / dv[2][j]) / dc[2][j]
 end
 
 @testset "Variational DYREL cut-cell convergence rate" begin
@@ -393,16 +411,7 @@ end
     iters = map((0.95, 0.5, 0.05)) do frac
         stokes, ϕ, exact, result = _hydrostatic_column(TEST_IGG, frac; start_at_rest = false)
         @test result.converged
-        # Where the cut cell survives `isvalid_c` the column is exact; where it does
-        # not, the whole column below sits `ρg·dz·ϕ.center/2` low, uniformly.
-        if frac > 0.5
-            @test stokes.P ≈ exact atol = 1.0e-8
-        else
-            @test all(
-                isapprox(exact[i, j] - stokes.P[i, j], frac / 2; atol = 1.0e-8)
-                    for j in 1:5, i in axes(stokes.P, 1)
-            )
-        end
+        @test stokes.P ≈ exact atol = 1.0e-8
         result.iter
     end
     @test maximum(iters) < 2 * minimum(iters)
@@ -417,6 +426,19 @@ end
     @test all(isfinite, stokes.λ)
     @test minimum(stokes.λ) ≥ 0.0
     @test isfinite(result.err)
+end
+
+@testset "DYREL Anderson PH acceleration (variational = $variational)" for variational in (true, false)
+    run(m) = _full_volume_dyrel(TEST_IGG; variational, plastic = true, friction = 30.0, anderson_PH = m)
+    plain, = run(0)
+    accelerated, = run(3)
+
+    # Anderson changes the path, not the fixed point. P is near zero here, so it is compared
+    # against the O(1) stress scale.
+    @test accelerated.P ≈ plain.P atol = 1.0e-5
+    @test accelerated.V.Vx ≈ plain.V.Vx rtol = 1.0e-4
+    @test accelerated.V.Vy ≈ plain.V.Vy rtol = 1.0e-4
+    @test_throws ArgumentError run(-1)
 end
 
 @testset "DYREL fluid pressure (variational = $variational)" for variational in (true, false)

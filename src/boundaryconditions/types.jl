@@ -41,8 +41,9 @@ Create thermal boundary conditions for 2D or 3D temperature fields.
 Boundary tuples use `left`, `right`, `top`, and `bot` in 2D. In 3D they also use
 `front` and `back`. Omitted faces are filled with `false`, and the dimensionality
 is inferred from the longest boundary tuple that is passed: pass a complete
-six-face tuple for a 3D set, since the defaults are four-face 2D tuples. Tuples
-with any other number of faces are rejected.
+six-face tuple for a 3D set, since the defaults are four-face 2D tuples. A longest
+tuple with any other number of faces, or a face name that is not valid for the
+inferred dimension, is rejected.
 
 The face values have the following meaning:
 
@@ -56,7 +57,9 @@ The face values have the following meaning:
 
 Periodic faces must be enabled in pairs (`left`/`right`, `front`/`back`, or
 `bot`/`top`) and cannot also use `no_flux`, `constant_flux`, or
-`constant_value`.
+`constant_value`. A `constant_flux` face cannot also use `no_flux` or
+`constant_value`; since `no_flux.left` defaults to `true`, a prescribed flux on
+the left face requires passing `no_flux` explicitly.
 
 `dirichlet` accepts the mask-based Dirichlet forms supported by `Dirichlet`, for
 example `(; constant = value, mask = mask)`.
@@ -100,18 +103,19 @@ struct TemperatureBoundaryConditions{T1, T2, T3, T4, D, nD} <: AbstractBoundaryC
             throw(ArgumentError("thermal boundary conditions must use 4 (2D) or 6 (3D) faces"))
         end
 
-        # expand to 3D
+        check_thermal_bc_faces(nD, no_flux, constant_flux, constant_value, periodic)
+
+        # fill omitted faces with `false` and expand to 3D
         dummy = (; front = false, back = false)
 
-        no_flux_exp = merge(dummy, no_flux)
-        constant_flux_exp = merge(dummy, constant_flux)
-        constant_value_exp = merge(dummy, constant_value)
-        periodic_exp = merge(dummy, periodic)
+        no_flux_exp = merge(dummy, _thermal_bc_tuple(no_flux, Val(nD)))
+        constant_flux_exp = merge(dummy, _thermal_bc_tuple(constant_flux, Val(nD)))
+        constant_value_exp = merge(dummy, _thermal_bc_tuple(constant_value, Val(nD)))
+        periodic_exp = merge(dummy, _thermal_bc_tuple(periodic, Val(nD)))
 
         check_periodic_pairs(periodic_exp, nD)
-        check_periodic_conflicts(
-            periodic_exp, no_flux_exp, constant_flux_exp, constant_value_exp
-        )
+        check_face_conflicts(periodic_exp, no_flux_exp, constant_flux_exp, constant_value_exp)
+        check_face_conflicts(constant_flux_exp, no_flux_exp, constant_value_exp)
 
         return new{typeof(no_flux_exp), typeof(constant_flux_exp), typeof(constant_value_exp), typeof(periodic_exp), typeof(D), nD}(
             no_flux_exp, constant_flux_exp, constant_value_exp, periodic_exp, D
@@ -220,9 +224,20 @@ function check_periodic_pairs(periodic, nD)
     return
 end
 
-function check_periodic_conflicts(periodic, conditions...)
-    for k in keys(periodic)
-        getproperty(periodic, k) || continue
+function check_thermal_bc_faces(nD, conditions...)
+    faces = nD == 2 ? (:left, :right, :top, :bot) : (:left, :right, :front, :back, :top, :bot)
+    for condition in conditions, k in keys(condition)
+        k in faces || throw(
+            ArgumentError("unknown $(nD)D thermal boundary face `$k`; valid faces are $faces")
+        )
+    end
+    return
+end
+
+# Throw if a face active in `bc` is also active in any of `conditions`.
+function check_face_conflicts(bc, conditions...)
+    for k in keys(bc)
+        getproperty(bc, k) === false && continue
         any(condition -> getproperty(condition, k) !== false, conditions) &&
             error("Incompatible boundary conditions on the $k boundary")
     end
@@ -261,16 +276,18 @@ function periodic_dims end
 end
 
 """
-    check_periodic_bcs(stokes, bcs, igg, di_center)
+    check_periodic_bcs(stokes, bcs, igg, di)
 
 Throw unless the periodic directions of `bcs` are ones the solver can actually solve.
 
 The momentum row of a periodic seam only exists if `stokes` was allocated for it, which is what
 `StokesArrays(backend, ni, bcs)` does; a `stokes` built without the boundary conditions leaves that
-row out and the seam velocity is then frozen at its initial value. The other two conditions mark
-combinations that are not implemented rather than ones that are wrong in principle.
+row out and the seam velocity is then frozen at its initial value. On a nonuniform grid (`di`
+as in `grid.di`) the velocity ghost nodes of a periodic direction must be the wrapped boundary
+cells, which `Geometry(TA, xvi...; periodic)` provides, or the seam stencils use the wrong
+spacing. Multiple MPI ranks are not implemented rather than wrong in principle.
 """
-function check_periodic_bcs(stokes, bcs::AbstractFlowBoundaryConditions, igg, di_center)
+function check_periodic_bcs(stokes, bcs::AbstractFlowBoundaryConditions, igg, di)
     bc_periodic = periodic_dims(bcs)
     any(bc_periodic) || return nothing
 
@@ -288,14 +305,20 @@ function check_periodic_bcs(stokes, bcs::AbstractFlowBoundaryConditions, igg, di
     )
 
     for (d, isperiodic) in enumerate(bc_periodic)
-        isperiodic && di_center[d] isa AbstractVector && error(
-            "Periodic boundary conditions require uniform grid spacing in the periodic \
-            direction; direction $d has a variable cell-center spacing. The seam face spans the \
-            wrap, so a single spacing value has to describe it."
+        isperiodic && !wrapped_ghosts(di, d) && error(
+            "Periodic direction $d has a nonuniform grid whose velocity ghost nodes are not \
+            the wrapped boundary cells. Build the grid with `Geometry(TA, xvi...; periodic)`, \
+            marking direction $d periodic."
         )
     end
     return nothing
 end
+
+# Whether the ghost spacing across the boundary of direction `d` equals the distance across
+# its periodic seam, read from a velocity component transverse to `d`.
+wrapped_ghosts(di, d) = wrapped_ghosts(di.center[d], di.velocity[d == 1 ? 2 : 1][d])
+wrapped_ghosts(::Number, _) = true
+wrapped_ghosts(dc::AbstractVector, dvel) = Array(dvel)[1] ≈ Array(dc)[end] ≈ Array(dvel)[end]
 
 # The flow boundary conditions sit at a different position in each `solve!` signature, so the
 # guards below pick them out of the argument tuple by type. `nothing` means the call has none,

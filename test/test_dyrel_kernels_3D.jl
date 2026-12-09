@@ -187,7 +187,7 @@ end
         @test all(Array(stokes.R.RP) .≈ expected_RP)
 
         θc = copy(dyrel.P_num)
-        JR3K.compute_stress_viscosity_DRYEL!(
+        JR3K.compute_stress_viscosity_DYREL!(
             stokes, θc, dyrel.γ_eff, local_rheology, local_phases,
             1.0, local_dt, 1.0, args, (-Inf, Inf), false,
         )
@@ -329,7 +329,7 @@ end
     θc = @zeros(ni...)
     γ_eff = @zeros(ni...)
     args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = dt)
-    JR3K.compute_stress_viscosity_DRYEL!(
+    JR3K.compute_stress_viscosity_DYREL!(
         stokes, θc, γ_eff, rheology, phase_ratios,
         1.0, dt, 1.0, args, (-Inf, Inf), true,
     )
@@ -348,7 +348,7 @@ end
     stokes.τ.yz .= 0.0
     stokes.τ.xz .= 0.0
     stokes.τ.xy .= 0.0
-    JR3K.compute_stress_DRYEL!(stokes, rheology, phase_ratios, 1.0, dt)
+    JR3K.compute_stress_DYREL!(stokes, rheology, phase_ratios, 1.0, dt)
 
     @test Array(stokes.τ.yz) ≈ ones(size(stokes.τ.yz))
     @test Array(stokes.τ.xz) ≈ fill(2.0, size(stokes.τ.xz))
@@ -431,17 +431,24 @@ end
         @test iszero(out[17])
     end
 
-    @testset "Gershgorin shear staggering" begin
+    @testset "Gershgorin shear staggering G=$G, stretched=$stretched" for G in (Inf, 0.2, 5.0), stretched in (false, true)
         η_host = [10.0^mod(i + 2j + 3k, 4) for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
         γ_host = [isodd(i + j + k) ? 0.01 : 1000.0 for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
         copyto!(stokes.viscosity.η, η_host)
-        grid = Geometry(ni, (1.7, 2.9, 5.3))
+        # Stretched: irregular widths in every direction, so neighbors of a row differ in size.
+        stretched_nodes(n, l) = l .* cumsum([0.0; [1.0 + 0.9 * isodd(i) + 0.4 * i for i in 1:n]]) ./ sum(1.0 + 0.9 * isodd(i) + 0.4 * i for i in 1:n)
+        grid = if stretched
+            Geometry(PTArray(backend), stretched_nodes.(ni, (1.7, 2.9, 5.3))...; distributed = false)
+        else
+            Geometry(ni, (1.7, 2.9, 5.3))
+        end
         dyrel = JustRelax3D.DYREL(backend, ni; CFL = 0.99)
         copyto!(dyrel.γ_eff, γ_host)
         gersh_rheology = (
             SetMaterialParams(;
                 Phase = 1,
                 CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)),
+                Elasticity = ConstantElasticity(; G, Kb = Inf),
             ),
         )
         JR3K.Gershgorin_Stokes3D_SchurComplement!(
@@ -459,7 +466,8 @@ end
         ηxz(i, j, k) = JustRelax.JustRelax3D._ηve_xz(η_host, xz, gersh_rheology, dt, ni, nonperiodic, i, j, k)
         ηxy(i, j, k) = JustRelax.JustRelax3D._ηve_xy(η_host, xy, gersh_rheology, dt, ni, nonperiodic, i, j, k)
         i, j, k = 2, 2, 3
-        _dx, _dy, _dz = grid._di.center
+        # closed-form entries for uniform spacing; the row sums below cover both grids
+        _dx, _dy, _dz = stretched ? (1.0, 1.0, 1.0) : grid._di.center
         _dx2, _dy2, _dz2 = _dx^2, _dy^2, _dz^2
         _dxdy, _dxdz, _dydz = _dx * _dy, _dx * _dz, _dy * _dz
 
@@ -505,12 +513,14 @@ end
 
         D = map(Array, (dyrel.Dx, dyrel.Dy, dyrel.Dz))
         λmax = map(Array, (dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz))
-        @test D[1][i, j, k] ≈ expected_Dx
-        @test D[2][i, j, k] ≈ expected_Dy
-        @test D[3][i, j, k] ≈ expected_Dz
-        @test λmax[1][i, j, k] ≈ expected_Cx / expected_Dx
-        @test λmax[2][i, j, k] ≈ expected_Cy / expected_Dy
-        @test λmax[3][i, j, k] ≈ expected_Cz / expected_Dz
+        if !stretched
+            @test D[1][i, j, k] ≈ expected_Dx
+            @test D[2][i, j, k] ≈ expected_Dy
+            @test D[3][i, j, k] ≈ expected_Dz
+            @test λmax[1][i, j, k] ≈ expected_Cx / expected_Dx
+            @test λmax[2][i, j, k] ≈ expected_Cy / expected_Dy
+            @test λmax[3][i, j, k] ≈ expected_Cz / expected_Dz
+        end
 
         if backend == CPUBackend
             @testset "actual operator row sums" begin
@@ -518,6 +528,8 @@ end
                 stokes.P .= 0.0
                 stokes.P0 .= 0.0
                 stokes.Q .= 0.0
+                # Stress memory is an affine forcing, not part of the velocity operator.
+                foreach(A -> fill!(A, 0.0), (@tensor_center(stokes.τ_o)..., stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy))
                 θc = dyrel.P_num
                 ρg = ntuple(_ -> zeros(ni), 3)
                 linear_args = (; T = zeros(ni .+ 2), P = stokes.P, dt = dt)
@@ -543,7 +555,7 @@ end
                     end
                     flow_bcs!(stokes, flow_bcs)
                     JR3K.compute_∇V_strain_rate_RP!(stokes, dyrel, gersh_rheology, phase_ratios, grid._di, ni, dt; linear_args...)
-                    JR3K.compute_stress_viscosity_DRYEL!(
+                    JR3K.compute_stress_viscosity_DYREL!(
                         stokes, θc, dyrel.γ_eff, gersh_rheology, phase_ratios,
                         1.0, dt, 1.0, linear_args, (-Inf, Inf), true,
                     )

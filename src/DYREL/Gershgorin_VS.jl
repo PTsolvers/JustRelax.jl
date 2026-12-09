@@ -52,7 +52,7 @@ end
     return ϕij / (inv(ηij) + invGdt)
 end
 
-# Vertex viscosity seen by the variational operator. `compute_stress_DRYEL!` builds the
+# Vertex viscosity seen by the variational operator. `compute_stress_DYREL!` builds the
 # vertex stress from the harmonic mean of the four surrounding center viscosities, clamped
 # at the domain border, so the Gershgorin bound must sample that same combination for the
 # preconditioner to describe the operator being iterated.
@@ -72,6 +72,7 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, γ_e
         γ_eff,
         di.center,
         di.vertex,
+        di.velocity,
         phase_ratios.vertex,
         phase_ratios.center,
         ϕ,
@@ -83,7 +84,7 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, γ_e
 end
 
 @parallel_indices (i, j) function _Gershgorin_Stokes2D_SchurComplement!(
-        Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, di_center, di_vertex,
+        Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, di_center, di_vertex, di_velocity,
         phase_vertex, phase_center, ϕ::JustRelax.RockRatio, rheology, dt, ρgy
     )
 
@@ -92,7 +93,6 @@ end
     # one per interior face, so the shapes of `Dx`/`Dy` are the flags -- no extra argument.
     periodic = (size(Dx, 1) == ni[1], size(Dy, 2) == ni[2])
 
-    # @inbounds begin
     phase = phase_vertex[i + 1, j + 1]
     GN = fn_ratio(get_shear_modulus, rheology, phase)
     phase = phase_vertex[i + 1, j]
@@ -117,8 +117,6 @@ end
             dy = @dy(di_vertex, j)
             _dx = inv(dx)
             _dy = inv(dy)
-            _dx2 = _dx * _dx
-            _dy2 = _dy * _dy
             _dxdy = _dx * _dy
             c43 = 4 / 3
             c23 = 2 / 3
@@ -137,27 +135,20 @@ end
             ηW = ϕ_weighted_harmonic(ϕ.center[i, j], ηW, GW, dt)
             ηE = ϕ_weighted_harmonic(ϕ.center[iE, j], ηE, GE, dt)
 
-            # Precompute common terms
-            ηN_dy = ηN * _dy
-            ηS_dy = ηS * _dy
-            ηE_dx = ηE * _dx
-            ηW_dx = ηW * _dx
-            γE_dx = γE * _dx
-            γW_dx = γW * _dx
+            cN = ηN * _dy * inv(@dy(di_velocity[1], j + 1))
+            cS = ηS * _dy * inv(@dy(di_velocity[1], j))
+            cE = (γE + c43 * ηE) * _dx * inv(@dx(di_vertex, iE))
+            cW = (γW + c43 * ηW) * _dx * inv(@dx(di_vertex, i))
+            Dx_ij = cN + cS + cE + cW
 
             # compute Gershgorin entries
-            Cxx = abs(ηN * _dy2) +
-                abs(ηS * _dy2) +
-                abs((γE + c43 * ηE) * _dx2) +
-                abs((γW + c43 * ηW) * _dx2) +
-                abs((ηN_dy + ηS_dy) * _dy + (γE_dx + γW_dx + c43 * (ηE_dx + ηW_dx)) * _dx)
+            Cxx = abs(cN) + abs(cS) + abs(cE) + abs(cW) + abs(Dx_ij)
 
             Cxy = abs((γE - c23 * ηE + ηN) * _dxdy) +
                 abs((γE - c23 * ηE + ηS) * _dxdy) +
                 abs((γW + ηN - c23 * ηW) * _dxdy) +
                 abs((γW + ηS - c23 * ηW) * _dxdy)
 
-            Dx_ij = (ηN_dy + ηS_dy) * _dy + (γE_dx + γW_dx + c43 * (ηE_dx + ηW_dx)) * _dx
             set_preconditioner!(Dx, λmaxVx, Dx_ij, Cxx + Cxy, i, j)
         else
             Dx[i, j] = one(eltype(Dx))
@@ -184,8 +175,6 @@ end
             dy = @dy(di_center, j)
             _dx = inv(dx)
             _dy = inv(dy)
-            _dx2 = _dx * _dx
-            _dy2 = _dy * _dy
             _dxdy = _dx * _dy
             c43 = 4 / 3
             c23 = 2 / 3
@@ -204,23 +193,17 @@ end
             ηW = ϕ_weighted_harmonic(ϕ.vertex[i, j + 1], ηW, GW, dt)
             ηE = ϕ_weighted_harmonic(ϕ.vertex[i + 1, j + 1], ηE, GE, dt)
 
-            # Precompute common terms
-            ηE_dx = ηE * _dx
-            ηW_dx = ηW * _dx
-            ηN_dy = ηN * _dy
-            ηS_dy = ηS * _dy
-            γN_dy = γN * _dy
-            γS_dy = γS * _dy
+            cE = ηE * _dx * inv(@dx(di_velocity[2], i + 1))
+            cW = ηW * _dx * inv(@dx(di_velocity[2], i))
+            cN = (γN + c43 * ηN) * _dy * inv(@dy(di_vertex, jN))
+            cS = (γS + c43 * ηS) * _dy * inv(@dy(di_vertex, j))
+            Dy_visc = cE + cW + cN + cS
 
             # Viscous+penalty diagonal augmented by the signed ϕ-masked FSSA term, as above.
-            Dy_visc = (γN_dy + γS_dy + c43 * (ηN_dy + ηS_dy)) * _dy + (ηE_dx + ηW_dx) * _dx
             Dy_ij = Dy_visc + fssa_diagonal_y(ρgy, i, j, _dy, dt, ϕ)
 
             # compute Gershgorin entries
-            Cyy = abs(ηE * _dx2) +
-                abs(ηW * _dx2) +
-                abs((γN + c43 * ηN) * _dy2) +
-                abs((γS + c43 * ηS) * _dy2) +
+            Cyy = abs(cE) + abs(cW) + abs(cN) + abs(cS) +
                 Dy_ij
 
             Cyx = abs((γN + ηE - c23 * ηN) * _dxdy) +
@@ -234,7 +217,19 @@ end
             λmaxVy[i, j] = one(eltype(λmaxVy))
         end
     end
-    # end
 
+    return nothing
+end
+
+function Gershgorin_variational!(::Val{2}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing)
+    Gershgorin_Stokes2D_SchurComplement!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy, stokes.viscosity.η, dyrel.γ_eff, phases, ϕ, rheology, di, dt, ρg)
+    # At a rank seam `η_vertex` clamps the outermost vertex onto the local cells, so the face
+    # rows next to it get a one-sided bound while the neighbor computes the same rows from the
+    # full stencil. Take them from the neighbor; otherwise the two copies of a shared face relax
+    # with different pseudo-time steps. Overlap-1 directions carry no halo and are skipped. A
+    # single rank has no seam, and its arrays need not match the global grid it initialized.
+    if ImplicitGlobalGrid.grid_is_initialized() && ImplicitGlobalGrid.global_grid().nprocs > 1 && !any(periodic_dims(stokes))
+        update_halo!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy)
+    end
     return nothing
 end

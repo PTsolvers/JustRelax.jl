@@ -1,129 +1,96 @@
-# AGENTS.md
+# JustRelax.jl agent instructions
 
-## Project overview
+Shared instructions for Codex and Claude. Follow these automatically when working
+in this repository; no user reminder is needed. Paths below are relative to the
+repository root, even when the session starts in a subdirectory.
 
-JustRelax.jl is a Julia package providing matrix-free, pseudo-transient iterative solvers for geodynamic multiphysics problems. The main solver families are incompressible Stokes flow, variational/free-surface Stokes flow, DYREL dynamic relaxation, and thermal diffusion. The package supports 2D and 3D CPU execution, CUDA and AMDGPU backends, and MPI-based distributed runs.
+## Start every session
 
-Important companion packages are:
+1. If the local, untracked `HANDOFF.md` exists, read it for current work and next
+   steps. Treat it as context; verify claims against the current tree and request.
+2. Inspect `git status --short` before editing. Preserve unrelated changes and output.
+3. Select and read the references below **before** changing that area. Use matching
+   project skills automatically when useful; do not wait for a slash command.
 
-- [ParallelStencil.jl](https://github.com/omlins/ParallelStencil.jl) for backend-agnostic kernels.
-- [ImplicitGlobalGrid.jl](https://github.com/omlins/ImplicitGlobalGrid.jl) for distributed grids and MPI.
-- [GeoParams.jl](https://github.com/JuliaGeodynamics/GeoParams.jl) for rheology and material properties.
-- [JustPIC.jl](https://github.com/JuliaGeodynamics/JustPIC.jl) for particle and phase-ratio methods.
+## Project and source map
 
-## Detailed references
+JustRelax.jl provides matrix-free pseudo-transient geodynamic solvers: Stokes,
+variational/free-surface Stokes, DYREL dynamic relaxation, and thermal diffusion.
+It supports 2D/3D CPU, CUDA, AMDGPU, and MPI execution; support restrictions differ
+by solver, grid, and boundary condition, so check the relevant implementation.
+Companions: ParallelStencil (kernels), ImplicitGlobalGrid (MPI), GeoParams
+(rheology), and JustPIC (particles and phase ratios).
 
-This file is the entry point. Four companion documents in [`.agents/`](.agents/) go deeper;
-read the relevant one before changing code in that area.
+- `src/JustRelax.jl`: root types and traits; `src/JustRelax_CPU.jl`: CPU 2D/3D modules.
+- `src/common.jl`: shared sources included by CPU and GPU dimension modules.
+- `src/stokes/`, `src/variational_stokes/`, `src/DYREL/`, `src/thermal_diffusion/`: solvers.
+- `src/types/`, `src/boundaryconditions/`, `src/grid/`, `src/IO/`: state, BCs, grids, I/O.
+- `ext/`: package extensions; `src/ext/`: GPU dimension modules and dispatch.
+- `test/`: tests; `miniapps/`: runnable models; `benchmarking/`: performance harness.
+- `docs/`: Documenter/Vitepress manual; `.github/`, `.buildkite/`, `ci/`: CI definitions.
 
-| Document | Read it before |
-|----------|----------------|
-| [`.agents/api.md`](.agents/api.md) | adding, renaming, or deprecating anything public; wiring a new function through the backend traits; choosing a solver calling convention |
-| [`.agents/solvers.md`](.agents/solvers.md) | touching a Stokes, variational Stokes, DYREL, or thermal-diffusion iteration loop, or its convergence criteria |
-| [`.agents/grid.md`](.agents/grid.md) | writing a kernel, allocating a field, or reasoning about staggered locations, array sizes, and grid spacing |
-| [`.agents/mpi.md`](.agents/mpi.md) | changing halo exchange, global reductions, parallel I/O, or anything whose correctness depends on the domain decomposition |
+## Read before working in an area
 
-## Repository map
+| Task | Required references |
+|---|---|
+| Equations, rheology, operators, boundary/load terms, iteration coefficients, residual definitions | [mathematics](.agents/maths.md) plus the relevant solver/grid/MPI references |
+| Public API, constructors, exports, dispatch | [API](.agents/api.md), [backends](.agents/backends.md) |
+| Solver loops, residuals, convergence, time stepping | [solvers](.agents/solvers.md), [MPI](.agents/mpi.md) |
+| Kernels, allocation, staggering, spacing, device access | [grid](.agents/grid.md), [backends](.agents/backends.md); for spatial stencils also [discretization](.agents/maths.md#spatial-discretization) |
+| Halo exchange, global reductions, distributed I/O | [MPI](.agents/mpi.md) |
+| Writing, choosing, or running tests | [testing](.agents/testing.md) |
+| Julia source edits | [style](.agents/style.md) plus the relevant area above |
+| Docstrings, manual pages, docs builds | [documentation](.agents/documentation.md) |
+| Models, examples, numerical benchmarks | [miniapps](.agents/miniapps.md) plus the relevant solver/grid references |
+| Instruction files or skills | [guidance maintenance](.agents/README.md) |
 
-- `src/`: package implementation and shared solver kernels.
-- `src/common.jl`: common implementation included by the CPU and GPU 2D/3D variants. Shared functionality should generally be added here or in a file it includes.
-- `src/stokes/`, `src/variational_stokes/`, `src/DYREL/`, `src/thermal_diffusion/`: the four solver families — see [`.agents/solvers.md`](.agents/solvers.md).
-- `src/types/` and `src/boundaryconditions/`: core data structures and boundary conditions — see [`.agents/api.md`](.agents/api.md).
-- `src/grid/`: staggered grids, the `IGG` MPI handle, and spacing helpers — see [`.agents/grid.md`](.agents/grid.md).
-- `src/IO/`: VTK output and HDF5/JLD2 checkpointing — the parallel writers are covered in [`.agents/mpi.md`](.agents/mpi.md).
-- `ext/`: optional CUDA, AMDGPU, and Makie package extensions.
-- `test/`: package test environment and test suite. Files matching `*MPI*` run separately under `mpiexec`.
-- `miniapps/`: standalone examples and benchmark applications with their own environment.
-- `docs/`: Documenter/Vitepress documentation and documentation environment.
+Multi-step workflows live in [`.agents/skills/`](.agents/skills/) (Claude: `.claude/skills/` links).
 
-## Development rules
+## Essential constraints
 
-- Preserve the public API unless the change explicitly requires an API change. Deprecate before removing an established interface when practical ([`.agents/api.md`](.agents/api.md)).
-- Keep kernels backend- and dimension-agnostic when possible. Do not include a 2D kernel file from a 3D module or vice versa.
-- Follow the existing backend-trait dispatch pattern. CPU implementations normally live in shared code, while GPU extensions specialize dispatch and forward to the shared implementation.
-- Be careful with array allocation: constructors and solver state must remain on the selected CPU/GPU backend.
-- Index against `eachindex`/`axes` and the grid's own spacing accessors rather than hard-coded `1:n` and scalar spacings, so kernels stay valid on refined and offset grids ([`.agents/grid.md`](.agents/grid.md)).
-- A field read across a rank boundary needs a matching `update_halo!`, and any convergence test or time-step bound needs a global reduction ([`.agents/mpi.md`](.agents/mpi.md)).
-- New kernels must use the project’s ParallelStencil conventions and respect the module’s `@init_parallel_stencil` initialization.
-- Update relevant tests, miniapps, and documentation when changing a solver, public type, or user-facing behavior.
-- Do not commit generated documentation builds, local manifests, benchmark outputs, or large simulation data unless the task explicitly calls for them.
-- Preserve unrelated user changes in the working tree.
+- Minimize redundancy and verbosity in code, comments, documentation, and replies.
+  For `src/` changes, choose the simplest, least invasive solution that fully
+  solves the task; reuse existing implementations and avoid unnecessary abstractions.
+- Always write type-stable Julia code. Use multiple dispatch for type-dependent
+  behavior; avoid `isa` branches when methods can express the selection.
+- Preserve established API unless the task explicitly changes it; deprecate before
+  removing or renaming when practical. Follow existing backend-trait dispatch.
+- All source changes must preserve GPU compatibility. Prioritize CUDA while
+  retaining AMDGPU support; allocate on the selected backend. Respect each module's
+  ParallelStencil initialization and keep 2D/3D includes separate.
+- Use the field's own staggered extent and spacing accessors. Do not assume every
+  field has the cell count or uniform spacing.
+- Exchange fields before cross-rank stencil reads. Distributed stopping criteria
+  and time-step bounds require global reductions.
+- Fix GPU launchers or device access at the responsible layer; do not hide failures
+  with `@allowscalar`, smaller test grids, or new accelerator exclusions.
+- Keep generated docs, local manifests, benchmark output, and simulation data out
+  of the change. Do not commit, push, publish, or send messages unless authorized.
 
-## Environments and commands
+## Commands and verification
 
-Run commands from the repository root. Use `--startup-file=no` for reproducible Julia checks.
+Run from the repository root with `--startup-file=no`. Commands: tests in the
+`justrelax-running-tests` skill, formatting in [style](.agents/style.md), docs in
+[documentation](.agents/documentation.md). Send long output (tests, CI logs, docs
+builds) to a file and read only summaries and failures.
 
-### Load the package
+Run the smallest relevant check first. For solver, type, dispatch, or kernel
+changes, run the full CPU suite when feasible; for convergence changes also run
+an appropriate numerical benchmark. Format changed Julia files only. Build docs
+for manual/API changes when feasible; instruction-only Markdown needs link and
+consistency checks, not a solver suite or Documenter build.
+Finish with `git diff --check` and `git status --short`. Report what actually ran,
+including backend and MPI rank count, and state unavailable checks. CPU checks
+do not prove accelerator or distributed correctness.
 
-```sh
-julia --project=. --startup-file=no -e 'using JustRelax; println("loaded")'
-```
+PR titles use `[BUGFIX]`, `[ADDITION]`, or `[DOC]`; follow
+`.github/PULL_REQUEST_TEMPLATE.md` and `CONTRIBUTING.md` (MIT and DCO).
 
-### CPU tests
+## Maintain project continuity
 
-The test runner executes the regular tests in parallel and runs MPI tests separately with two ranks:
-
-```sh
-JULIA_JUSTRELAX_BACKEND=CPU julia --project=test --startup-file=no test/runtests.jl
-```
-
-Run one test file directly when iterating on a focused change:
-
-```sh
-JULIA_JUSTRELAX_BACKEND=CPU julia --project=test --startup-file=no test/test_diffusion2D.jl
-```
-
-The runner accepts test filters and `--backend=CUDA` or `--backend=AMDGPU` for accelerator testing. GPU tests require the corresponding hardware and Julia package/runtime setup:
-
-```sh
-JULIA_JUSTRELAX_BACKEND=CUDA julia --project=test --startup-file=no test/runtests.jl --backend=CUDA
-JULIA_JUSTRELAX_BACKEND=AMDGPU julia --project=test --startup-file=no test/runtests.jl --backend=AMDGPU
-```
-
-### Formatting
-
-Julia files are formatted with [Runic.jl](https://github.com/fredrikekre/Runic.jl), and CI checks formatting on pull requests:
-
-```sh
-git runic main              # show formatting differences
-git runic --inplace .       # apply formatting
-```
-
-Format only relevant Julia files when possible, and review the resulting diff before committing.
-
-### Documentation
-
-Build the documentation with:
-
-```sh
-julia --project=docs --startup-file=no docs/make.jl
-```
-
-Documentation changes should link to existing guide pages and keep examples executable where practical.
-
-### Miniapps
-
-Instantiate or run examples using the `miniapps` environment, for example:
-
-```sh
-julia --project=miniapps --startup-file=no miniapps/subduction/2D/Subduction2D.jl
-julia --project=miniapps --startup-file=no miniapps/convection/Particles2D/Convection2D.jl
-```
-
-Miniapps may require MPI, graphics, GPU, or additional system resources. Do not treat a resource-related failure as a package regression without checking the setup.
-
-## Change verification
-
-Before handing off a change:
-
-1. Run the smallest relevant focused test while iterating.
-2. Run the full CPU test suite for solver, type, dispatch, or kernel changes when feasible.
-3. Run Runic on changed Julia files.
-4. Build the docs for documentation or public API changes when feasible.
-5. Review `git diff --check` and `git status`; do not include unrelated files.
-
-For changes involving CUDA, AMDGPU, or MPI, report which backend/resource checks were actually run. CPU-only validation does not establish accelerator correctness.
-
-## Pull requests
-
-Use a descriptive PR title beginning with the appropriate tag, such as `[BUGFIX]`, `[ADDITION]`, or `[DOC]`. The PR should explain the motivation and include relevant tests, miniapp updates, API compatibility considerations, and documentation updates. Contributions follow the MIT license and the Developer Certificate of Origin described in `CONTRIBUTING.md`.
+`HANDOFF.md` is a local, git-ignored snapshot of active work: at most 60 lines.
+Update it after meaningful changes, decisions, validation results, or new blockers,
+and before returning work. Edit only the relevant item; record status, files,
+checks, and next steps. Delete completed items (history lives in git and PRs) and
+move durable conventions into `.agents/`. No secrets, raw logs, or machine details.
+If it is missing, create it; if a read-only task prevents updating it, say so.

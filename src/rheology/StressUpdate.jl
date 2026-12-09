@@ -22,9 +22,6 @@ function _compute_τ_nonlinear!(
     # Stress increment and trial stress
     dτij, τII_trial = compute_stress_increment_and_trial(τij, τij_o, ηij, εij, _Gdt, dτ_r)
 
-    # visco-elastic strain rates
-    # εij_ve = ntuple(i -> fma(0.5 * τij_o[i], _Gdt, εij[i]), Val(N1))
-
     # get plastic parameters (if any...)
     (; is_pl, C, sinϕ, cosϕ, η_reg, volume) = plastic_parameters
 
@@ -469,6 +466,16 @@ elastic-only phases.
     g = GeoParams.∂Q∂τ(v, τij; args...)
     n_normal = N == 6 ? 3 : 2                                  # 3 normals in 3D, 2 in 2D
     dQdτ = ntuple(i -> i ≤ n_normal ? g[i] : 0.5 * g[i], Val(N))
+    return dQdτ, GeoParams.∂Q∂P(v, args.P; args...), GeoParams.∂F∂P(v, args.P; args...)
+end
+
+# Drucker-Prager potentials give ∂Q/∂τij = τij / (2τII) in tensor convention. GeoParams'
+# per-component functions recompute τII six times and are not inlined into GPU kernels, so
+# reuse the τII of `τij` that the caller passes in `args`.
+@inline function _plastic_grad_primitive(v::Union{DruckerPrager, DruckerPrager_regularised}, τij::NTuple{N, T}, args::NamedTuple) where {N, T}
+    τII = haskey(args, :τII) ? args.τII : second_invariant(τij)
+    inv_2τII = inv(2 * τII)
+    dQdτ = ntuple(i -> τij[i] * inv_2τII, Val(N))
     return dQdτ, GeoParams.∂Q∂P(v, args.P; args...), GeoParams.∂F∂P(v, args.P; args...)
 end
 

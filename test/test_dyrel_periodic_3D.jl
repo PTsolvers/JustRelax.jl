@@ -66,7 +66,7 @@ function _init_simple_shear!(stokes, grid, ni, lz, εbg)
     nx, ny, _ = ni
     zVx = grid.xi_vel[1][3]
     stokes.V.Vx .= PTArray(backend)(
-        [2 * εbg * (z - lz / 2) for _i in 1:(nx + 1), _j in 1:(ny + 2), z in zVx]
+        [2 * εbg * (z - lz / 2) for _i in 1:(nx + 1), _j in 1:(ny + 2), z in Array(zVx)]
     )
     # wipe the interior so the solver has to reconstruct it
     @views stokes.V.Vx[:, 2:(end - 1), 2:(end - 1)] .= 0.0
@@ -75,8 +75,21 @@ function _init_simple_shear!(stokes, grid, ni, lz, εbg)
     return nothing
 end
 
-_linear_phase(η) = SetMaterialParams(;
-    Phase = 1,
+# Cell widths of an irregular grid spanning `lx`, unequal at the two ends.
+function _periodic_widths(n, lx)
+    w = [1.0 + 0.8 * sinpi(2 * (i - 0.3) / n) + 0.3 * isodd(i) for i in 1:n]
+    return w .* (lx / sum(w))
+end
+
+# Grid periodic in x and y whose x cell widths are `widths` translated by `shift` cells.
+function _shifted_periodic_grid(widths, shift, ni, li)
+    xv = cumsum([0.0; circshift(widths, shift)])
+    yv, zv = (collect(range(0.0, l; length = n + 1)) for (n, l) in zip(ni[2:3], li[2:3]))
+    return Geometry(PTArray(backend), xv, yv, zv; distributed = false, periodic = (true, true, false))
+end
+
+_linear_phase(η, phase = 1) = SetMaterialParams(;
+    Phase = phase,
     Density = ConstantDensity(; ρ = 0.0),
     Gravity = ConstantGravity(; g = 0.0),
     CompositeRheology = CompositeRheology((LinearViscous(; η = η),)),
@@ -155,23 +168,28 @@ _linear_phase(η) = SetMaterialParams(;
 
         Vx = Array(stokes.V.Vx)
         zVx = grid.xi_vel[1][3]
-        exact = [2 * εbg * (z - lz / 2) for _i in 1:(nx + 1), _j in 1:(ny + 2), z in zVx]
+        exact = [2 * εbg * (z - lz / 2) for _i in 1:(nx + 1), _j in 1:(ny + 2), z in Array(zVx)]
         @test maximum(abs, Vx .- exact) / (εbg * lz) < 1.0e-6
         # the two x-seam planes are the same unknown
         @test Vx[1, :, :] ≈ Vx[end, :, :]
     end
 
-    @testset "shift invariance across the seam" begin
+    @testset "shift invariance across the seam, $(stretched ? "stretched" : "uniform") grid" for stretched in (false, true)
         # A material field that varies in x, translated by `m` cells, must translate the solution
         # by `m` cells. Any stencil that special-cases the seam instead of wrapping breaks this.
+        # On the stretched grid the cell widths are translated with the material, so the seam
+        # sits between cells of different widths.
         m = 2
         li = 1.0, 1.0, 1.0
         εbg, lz = 1.0, li[3]
-        grid = Geometry(ni, li; origin = (0.0, 0.0, 0.0))
+        widths = _periodic_widths(nx, li[1])
+        shifted_grid(shift) = stretched ? _shifted_periodic_grid(widths, shift, ni, li) :
+            Geometry(ni, li; origin = (0.0, 0.0, 0.0))
         dt = Inf
-        rheology = (_linear_phase(1.0), _linear_phase(100.0))
+        rheology = (_linear_phase(1.0, 1), _linear_phase(100.0, 2))
 
         function solve_shifted(shift)
+            grid = shifted_grid(shift)
             phase_ratios = PhaseRatios(backend_JP, 2, ni)
             # `center` and `yz` sit at cell centres in x; `vertex`, `xz`, `xy` at x-vertices
             for ratios in (phase_ratios.center, phase_ratios.yz)

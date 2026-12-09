@@ -141,7 +141,7 @@ function _solve_VS!(
         Aij .= 0.0
     end
 
-    compute_ρg!(ρg[end], phase_ratios, rheology, args; air_phase)
+    compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
     compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff; air_phase)
     displacement2velocity!(stokes, dt, flow_bcs)
 
@@ -173,7 +173,7 @@ function _solve_VS!(
             args,
         )
 
-        update_ρg!(ρg[2], phase_ratios, rheology, args; air_phase)
+        update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 
         if strain_increment
             @parallel (@idx ni .+ 1) compute_strain_rate!(

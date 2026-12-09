@@ -247,7 +247,7 @@ function _solve!(
     λ = @zeros(ni...)
     θ = @zeros(ni...)
 
-    compute_ρg!(ρg[end], rheology, args)
+    compute_ρg!(ρg, rheology, args)
     compute_viscosity!(stokes, args, rheology, viscosity_cutoff)
 
     displacement2velocity!(stokes, dt, flow_bcs)
@@ -261,7 +261,7 @@ function _solve!(
             stokes.P, stokes.P0, stokes.R.RP, stokes.∇V, stokes.Q, η, Kb, G, dt, r, θ_dτ
         )
 
-        update_ρg!(ρg[2], rheology, args)
+        update_ρg!(ρg, rheology, args)
 
         @parallel (@idx ni .+ 1) compute_strain_rate!(
             @strain(stokes)...,

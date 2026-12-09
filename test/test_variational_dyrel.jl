@@ -19,18 +19,21 @@ end
     return nothing
 end
 
-function _full_volume_dyrel(igg; variational, hydrostatic = false, partial = false, plastic = false, legacy_grid = false, friction = 0.0, Pf = nothing, anderson_PH = 0)
+function _full_volume_dyrel(igg; variational, hydrostatic = false, partial = false, plastic = false, legacy_grid = false, friction = 0.0, Pf = nothing, anderson_PH = 0, dipping_gravity = false)
     ni = (8, 8)
     grid = Geometry(ni, (1.0, 1.0))
     creep = LinearViscous(; η = 1.0)
     composite = plastic ?
         CompositeRheology((creep, DruckerPrager_regularised(; C = 0.5, ϕ = friction, η_vp = 0.1, Ψ = 0.0))) :
         CompositeRheology((creep,))
+    gravity = dipping_gravity ?
+        DippingGravity(; g = 1.0, gx = inv(sqrt(2)), gy = 0.0, gz = inv(sqrt(2))) :
+        ConstantGravity(; g = hydrostatic ? 1.0 : 0.0)
     rheology = (
         SetMaterialParams(;
             Phase = 1,
             Density = ConstantDensity(; ρ = hydrostatic ? 1.0 : 0.0),
-            Gravity = ConstantGravity(; g = hydrostatic ? 1.0 : 0.0),
+            Gravity = gravity,
             CompositeRheology = composite,
         ),
     )
@@ -153,6 +156,21 @@ end
     @test all(isfinite, stokes_variational.P)
     @test diff(stokes_variational.P; dims = 2) ≈ diff(stokes.P; dims = 2) rtol = 1.0e-4 atol = 1.0e-6
 
+end
+
+@testset "Variational DYREL directional gravity" begin
+    # Gravity tilted by 45° in the x-z plane: both buoyancy components drive the solve, so the
+    # fluid at rest carries a hydrostatic pressure that changes along x as well as along y.
+    stokes, result, _ = _full_volume_dyrel(
+        TEST_IGG; variational = true, hydrostatic = true, dipping_gravity = true
+    )
+
+    @test result.converged
+    @test all(isfinite, stokes.P)
+    @test maximum(abs, stokes.V.Vx) < 1.0e-5
+    @test maximum(abs, stokes.V.Vy) < 1.0e-5
+    # ρ gx dx = 1 · (1/√2) · (1/8) ≈ 0.088 per cell
+    @test maximum(abs, diff(stokes.P; dims = 1)) ≈ inv(sqrt(2)) / 8 rtol = 0.05
 end
 
 @testset "Variational DYREL partial-volume rows" begin

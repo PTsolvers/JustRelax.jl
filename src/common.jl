@@ -85,7 +85,7 @@ include("advection/weno5.jl")
 export WENO_advection!
 
 include("phases/topography_correction.jl")
-export update_phases_given_markerchain!
+export update_phases_given_markerchain!, update_phases_given_markersurface!
 
 # Stokes
 

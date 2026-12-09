@@ -141,7 +141,7 @@ Apply with `flow_bcs!(stokes, bcs)` and `thermal_bcs!(thermal, bcs)`;
   `velocity2center!`, `shear2center!`, `velocity2displacement!`,
   `displacement2velocity!`.
 - Advection and particles: `WENO_advection!`, `subgrid_characteristic_time!`,
-  `update_phases_given_markerchain!`.
+  `update_phases_given_markerchain!`, `update_phases_given_markersurface!`.
 - Utilities: `compute_dt`, `compute_lithostatic_pressure!`, `multi_copy!`, `take`,
   `versioninfo`.
 - Plotting hooks: `plot_particles`, `plot_field` — defined here, implemented in

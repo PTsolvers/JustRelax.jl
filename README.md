@@ -113,7 +113,7 @@ Bug reports, documentation improvements, and new solver or benchmark contributio
 
 ## Citing
 
-If you use JustRelax.jl, please cite the [software release on Zenodo](https://doi.org/10.5281/zenodo.18262030) and the [JOSS article](https://doi.org/10.21105/joss.09365). The repository also includes a [`CITATION.cff`](CITATION.cff) file for citation tools.
+If you use JustRelax.jl, please cite the [software release on Zenodo](https://doi.org/10.5281/zenodo.18262030) and the [JOSS article](https://doi.org/10.21105/joss.09365). The model description and benchmarks are presented in the [GMD preprint](https://doi.org/10.5194/egusphere-2026-5366). The repository also includes a [`CITATION.cff`](CITATION.cff) file for citation tools.
 
 ## Funding
 

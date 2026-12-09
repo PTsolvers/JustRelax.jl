@@ -285,9 +285,10 @@ end
 
 Return the enthalpy change per unit volume `ΔE` between `args.Told` and `args.T`,
 averaged over `phase` (an index, phase ratios, or `nothing`), and the capacity
-`c = max(ΔE / (T - Told), ∂E/∂T)`. The pseudo-transient update contracts only if
-`c > ∂E/∂T / 2`, and the secant alone falls below that in a cell that has just entered the
-melting interval. Below a relative temperature change of `√eps` the secant quotient loses
+`c = max(ΔE / (T - Told), ∂E/∂T)`. The linearized pseudo-transient update contracts for
+every pseudo-time step if and only if `c ≥ ∂E/∂T / 2` (`contracts_iff` in
+`verification/JustRelax/Enthalpy.lean`), and the secant alone falls below that in a cell
+that has just entered the melting interval. Below a relative temperature change of `√eps` the secant quotient loses
 its accuracy, so `c = ∂E/∂T`.
 """
 @inline function enthalpy_change_and_capacity(rheology, phase, args)

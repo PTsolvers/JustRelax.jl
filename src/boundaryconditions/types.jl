@@ -133,7 +133,7 @@ controlled independently with a named tuple. Use exactly four faces in 2D
 A face can carry at most one of `no_slip`, `free_slip`, and `periodic`; a face
 where all three are `false` is left for the caller to prescribe explicitly.
 Periodic faces must be enabled in pairs (`left`/`right`, `front`/`back`, or
-`bot`/`top`), and a periodic top face is incompatible with `free_surface=true`.
+`bot`/`top`). `free_surface=true` requires a free-slip top face.
 """
 struct DisplacementBoundaryConditions{T, nD} <: AbstractFlowBoundaryConditions
     no_slip::T
@@ -164,8 +164,8 @@ Define 2D or 3D boundary conditions for the velocity field. Face names are
 `no_slip`, `free_slip`, and `periodic` are mutually exclusive on each face.
 Faces where all three are `false` are not modified by `flow_bcs!`, which is how
 a prescribed velocity field is imposed. Periodic faces must be enabled in pairs
-(`left`/`right`, `front`/`back`, or `bot`/`top`), and a periodic top face is
-incompatible with `free_surface=true`.
+(`left`/`right`, `front`/`back`, or `bot`/`top`). `free_surface=true` requires a
+free-slip top face.
 
 `dirichlet` prescribes the velocity inside the domain, for example a region moving
 at a fixed plate velocity. It takes one entry per velocity component, `Vx` and `Vy`,
@@ -309,6 +309,9 @@ function check_flow_bcs(no_slip::T, free_slip::T, periodic::T, free_surface) whe
     end
     free_surface && periodic.top &&
         error("Incompatible boundary conditions: the top can't be both periodic and free_surface")
+    # the closure replaces only the interior surface ghosts, so the wall corners need free slip
+    free_surface && !free_slip.top &&
+        error("Incompatible boundary conditions: free_surface requires free_slip on the top")
     return
 end
 

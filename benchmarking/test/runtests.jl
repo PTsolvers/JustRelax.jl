@@ -56,6 +56,16 @@ using Test
     slower = deepcopy(results)
     slower[1]["time_median_seconds"] *= 2
     @test occursin("+100.0% 🔴", sprint(print_comparison, results, slower))
+    within_floor = deepcopy(results)
+    within_floor[1]["time_median_seconds"] *= 1 + JustRelaxBenchmarks.MIN_CHANGE / 2
+    @test !occursin("🔴", sprint(print_comparison, results, within_floor))
+
+    decoded = JSON.parse(JSON.json(results))
+    pooled = pool_rounds([decoded, decoded])
+    @test all(result -> result["samples"] == 2, pooled)
+    @test getindex.(pooled, "time_median_seconds") == collect(getindex.(results, "time_median_seconds"))
+    @test getindex.(pooled, "allocations") == collect(getindex.(results, "allocations"))
+    @test_throws "different benchmarks" pool_rounds([results, results[2:end]])
     elsewhere = deepcopy(results)
     elsewhere[1]["metadata"]["hardware_fingerprint"] = "another machine"
     @test_throws "different hardware_fingerprint" print_comparison(devnull, results, elsewhere)

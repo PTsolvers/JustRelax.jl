@@ -329,10 +329,15 @@ function local_tangent(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, 
     )
     J_center = similar(stokes.P, 25, size(stokes.P)...)
     J_vertex = similar(stokes.τ.xx_v, 15, size(stokes.τ.xx_v)...)
-    recorder = LocalTangent(rheology, out_center, out_vertex, J_center, J_vertex)
+    # The recorder writes zeros to the outputs, restored afterwards: passing the output arrays
+    # into it as well exceeds the 4 KiB kernel parameter limit of older GPUs (sm_52).
+    outputs = filter(!isnothing, (out_center..., out_vertex...))
+    saved = map(copy, outputs)
+    recorder = LocalTangent(rheology, map(_ -> nothing, out_center), map(_ -> nothing, out_vertex), J_center, J_vertex)
     primals = map(first, stress_point_args(stokes, recorder, phase_ratios, ϕ, λ_relaxation, dt, args))
     compile_pullback_serially!(compute_stress_DYREL_point!, primals, nothing, nothing, (1, 1), call_point!)
     @parallel (@idx size(phase_ratios.vertex)) call_point_kernel!(compute_stress_DYREL_point!, primals)
+    foreach(copyto!, outputs, saved)
     return LocalTangent(nothing, out_center, out_vertex, J_center, J_vertex)
 end
 

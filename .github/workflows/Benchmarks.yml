@@ -47,14 +47,14 @@ jobs:
         shell: bash
         run: |
           julia --project=benchmarking benchmarking/compare.jl \
-            --rev=origin/${{ github.base_ref }} | tee "$RUNNER_TEMP/comparison.txt"
+            --rev=origin/${{ github.base_ref }} --rounds=3 --samples=4 | tee "$RUNNER_TEMP/comparison.txt"
           {
             echo '<!-- benchmark-comparison -->'
             echo '### CPU benchmarks: `${{ github.base_ref }}` vs this PR'
             echo
             cat "$RUNNER_TEMP/comparison.txt"
             echo
-            echo '<sub>Median time ± interquartile spread on a shared `ubuntu-latest` runner. Change is the difference in median time; 🔴/🟢 mark changes larger than the combined spread of both runs. GPU performance is not covered.</sub>'
+            echo '<sub>Median time ± interquartile spread of the samples of three alternating runs of each side on a shared `ubuntu-latest` runner. Change is the difference in median time; 🔴/🟢 mark changes larger than both the combined spread and 5%. GPU performance is not covered.</sub>'
           } > "$RUNNER_TEMP/comment.md"
           cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"
 

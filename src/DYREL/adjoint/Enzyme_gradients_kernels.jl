@@ -143,10 +143,10 @@ end
             (iszero(iv) || iszero(jv)) && continue
             iv_eff = periodic[1] ? iv : clamp(iv, 2, nx)
             jv_eff = periodic[2] ? jv : clamp(jv, 2, ny)
-            i0 = periodic[1] ? mod1(iv_eff - 1, nx) : iv_eff - 1
-            ic = periodic[1] ? mod1(iv_eff, nx) : iv_eff
-            j0 = periodic[2] ? mod1(jv_eff - 1, ny) : jv_eff - 1
-            jc = periodic[2] ? mod1(jv_eff, ny) : jv_eff
+            i0 = periodic[1] ? _wrap_index(iv_eff - 1, nx) : iv_eff - 1
+            ic = periodic[1] ? _wrap_index(iv_eff, nx) : iv_eff
+            j0 = periodic[2] ? _wrap_index(jv_eff - 1, ny) : jv_eff - 1
+            jc = periodic[2] ? _wrap_index(jv_eff, ny) : jv_eff
             weight = ((i0 == i) + (ic == i)) * ((j0 == j) + (jc == j))
             total += weight * vertex[p, iv, jv]
         end

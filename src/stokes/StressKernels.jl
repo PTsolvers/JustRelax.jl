@@ -524,8 +524,12 @@ stencil. Omitting `periodic` clamps every direction.
 In 3D the raw `I` is appended: arrays with `n + 1` entries along a vertex direction must be
 indexed with it, since clamping to the `n` cells would drop their last plane.
 """
+# Wraps an index at most one period off the grid without integer division: `mod1` can throw
+# DivideError, and that throw path breaks GPU compilation of Enzyme-differentiated kernels.
+@inline _wrap_index(i, n) = i < 1 ? i + n : (i > n ? i - n : i)
+
 Base.@propagate_inbounds @inline _clamped_index(i, n, periodic::Bool) =
-    ifelse(periodic, mod1(i, n), clamp(i, 1, n))
+    ifelse(periodic, _wrap_index(i, n), clamp(i, 1, n))
 
 Base.@propagate_inbounds @inline function clamped_indices(
         ni::NTuple{3, Integer}, periodic::NTuple{3, Bool}, i, j, k

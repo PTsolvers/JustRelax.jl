@@ -38,7 +38,7 @@ unit_tests:
 
 # A/A trial: compares the checkout against itself to measure the queue time, run time, and
 # noise of benchmarks on one GH200 node. The tables are printed to the job log only. Each
-# backend is a separate job so that both fit the 30-minute limit of the debug queue.
+# backend is a separate job so that both fit the 30-minute limit of the debug partition.
 .benchmarks:
   extends: .baremetal-runner-daint-gh200
   allow_failure: true
@@ -54,6 +54,7 @@ unit_tests:
     SLURM_CPUS_PER_TASK: 72
     SLURM_GPUS_PER_TASK: 1
     SLURM_TIMELIMIT: "00:30:00"
+    SLURM_PARTITION: debug
 
 benchmarks CUDA:
   extends: .benchmarks

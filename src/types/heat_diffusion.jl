@@ -2,7 +2,7 @@ struct ThermalArrays{_T}
     T::_T  # Temperature at cell centers with ghost nodes
     Told::_T
     ΔT::_T
-    adiabatic::_T # adiabatic term α (u ⋅ ∇P)
+    adiabatic::_T # adiabatic term α DP/Dt = α ((P - P0) / Δt + u ⋅ ∇P)
     dT_dt::_T
     qTx::_T
     qTy::_T
@@ -13,6 +13,8 @@ struct ThermalArrays{_T}
     H::_T # source terms
     shear_heating::_T # shear heating terms
     ResT::_T
+    ΔE::_T # enthalpy change per unit volume over the step
+    capacity::_T # volumetric heat capacity of the enthalpy update
 end
 
 ThermalArrays(::Type{CPUBackend}, ni::NTuple{N, Number}) where {N} = ThermalArrays(ni...)

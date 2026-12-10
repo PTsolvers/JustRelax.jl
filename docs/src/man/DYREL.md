@@ -20,6 +20,8 @@ by this one
 dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; ϵ=1e-6)
 ```
 
+The tolerance `ϵ` applies to dimensionless errors, so it means the same in every model and set of units. The momentum error is the root-mean-square momentum residual times the domain length over the maximum deviatoric stress; the continuity error is the root-mean-square continuity residual times the domain length over the velocity scale. Both scales have a small floor proportional to the pressure span, so a field at rest has finite errors. A solve converges after at least one pressure update, once the momentum and viscosity errors are below `ϵ` and either the continuity error or the volumetric strain `RP·dt` that the continuity residual accumulates over the time step is below `ϵ`.
+
 The `global_penalty` constructor keyword selects how DYREL scales its numerical
 pressure penalty. It defaults to `true`, using mean finite viscosity across the
 domain (and MPI ranks when MPI is initialized). Set `global_penalty = false` to
@@ -67,7 +69,7 @@ solve_DYREL!(
 where the solver keyword arguments are:
 - `iterMax` $\rightarrow$ maximum number of total iterations.
 - `nout` $\rightarrow$ damping coefficients are re-computed every `nout` iterations.
-- `rel_drop` $\rightarrow$ the tolerance for the inner dynamic relaxation loop is $error(P^n) \text{rel_drop}$ where $n$ is the inner Powell-Hesteness iteration counter.
+- `rel_drop` $\rightarrow$ the tolerance of each inner dynamic relaxation loop is `max(rel_drop · errV, ϵ)`, where `errV` is the momentum error at the start of the Powell--Hestenes iteration.
 - `λ_relaxation_PH` $\rightarrow$ relaxation coefficient for the plastic multiplier ($\cdot\lambda$) during the inner Powell-Hesteness loop. `λ_relaxation_PH=1` means no relaxation.
 - `λ_relaxation_DR` $\rightarrow$ relaxation coefficient for the plastic multiplier ($\cdot\lambda$) during the inner Dynamic Relaxation loop. `λ_relaxation_DR=1` means no relaxation.
 - `verbose_PH` $\rightarrow$ print solver metrics during the inner Powell--Hestenes loop.

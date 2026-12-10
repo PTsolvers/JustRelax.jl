@@ -11,7 +11,8 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `stokes`: `JustRelax.StokesArrays` containing the simulation fields.
 - `ρg`: buoyancy forces arrays.
 - `dyrel`: DYREL-specific parameters and fields.
-- `flow_bcs`: `AbstractFlowBoundaryConditions` defining velocity boundary conditions.
+- `flow_bcs`: `AbstractFlowBoundaryConditions` defining velocity boundary conditions. In 2D,
+  `VelocityBoundaryConditions(; dirichlet)` may also prescribe velocities inside the domain.
 - `phase_ratios`: `JustPIC.PhaseRatios` for material phase tracking.
 - `rheology`: Material properties and rheological laws.
 - `args`: Tuple of additional arguments needed to update viscosity, stress, and buoyancy forces.
@@ -35,7 +36,7 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `iterMax`: Compatibility alias for `iterMax_DR`; used when `iterMax_DR` is not given.
 - `total_iterMax`: Maximum number of total dynamic-relaxation iterations. Default: `50.0e3`.
 - `nout`: Output frequency for residuals. Default: `100`.
-- `rel_drop`: Relative residual drop tolerance. Default: `1.0e-2`.
+- `rel_drop`: Drop of the momentum error that ends each inner velocity solve; the inner tolerance is `max(rel_drop · errV, ϵ)`. Default: `1.0e-2`.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
 - `verbose_DR`: Print Dynamic Relaxation iteration info. Default: `true`.
 - `linear_viscosity`: Whether to use linear viscosity. Default: `false`.
@@ -70,7 +71,8 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `stokes`: `JustRelax.StokesArrays` containing the simulation fields.
 - `ρg`: buoyancy forces arrays.
 - `dyrel`: DYREL-specific parameters and fields, built with the same `ϕ`.
-- `flow_bcs`: `AbstractFlowBoundaryConditions` defining velocity boundary conditions.
+- `flow_bcs`: `AbstractFlowBoundaryConditions` defining velocity boundary conditions. In 2D,
+  `VelocityBoundaryConditions(; dirichlet)` may also prescribe velocities inside the domain.
 - `phase_ratios`: `JustPIC.PhaseRatios` for material phase tracking.
 - `ϕ`: `JustRelax.RockRatio` carrying the cell, vertex and face volume fractions.
 - `rheology`: Material properties and rheological laws.
@@ -96,7 +98,7 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `iterMax`: Alias for `iterMax_DR`; used when `iterMax_DR` is not given.
 - `total_iterMax`: Maximum number of total dynamic-relaxation iterations. Default: `50.0e3`.
 - `nout`: Output frequency for residuals. Default: `100`.
-- `rel_drop`: Relative residual drop tolerance. Default: `1.0e-2`.
+- `rel_drop`: Drop of the momentum error that ends each inner velocity solve; the inner tolerance is `max(rel_drop · errV, ϵ)`. Default: `1.0e-2`.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
 - `verbose_DR`: Print Dynamic Relaxation iteration info. Default: `true`.
 - `linear_viscosity`: Whether to use linear viscosity. Default: `false`.
@@ -150,22 +152,36 @@ function _solve_DYREL!(
     ) where {N}
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
+    check_velocity_dirichlet(flow_bcs, @velocity(stokes))
+    dirichlet = velocity_dirichlet(flow_bcs)
+    if any(JustRelax.has_dirichlet, dirichlet)
+        foreach(JustRelax.apply_interior_dirichlet!, @velocity(stokes), @residuals(stokes.R), dirichlet)
+        # copy prescribed seam values to their periodic partners before the first residual
+        _flow_bcs!(flow_bcs, @velocity(stokes))
+        update_halo!(@velocity(stokes)...)
+    end
 
     @copy stokes.P0 stokes.P
 
     dim = Val(N)
-    v_dofs = velocity_dofs(dim, periodic_dims(stokes))
-    p_dof = pressure_dof(dim)
     _di = grid._di
     ni = size(stokes.P)
 
     residuals = @residuals(stokes.R)
     fields = dyrel_fields(dyrel, dim)
-    # the residual norms and the Rayleigh quotient count each overlap entry on its owner only
-    weightR = map(owned_cells, residuals)
+    # the residual norms and the Rayleigh quotient count each overlap entry on its owner only, and
+    # no prescribed velocity; the velocity scale includes prescribed velocities
+    weightV = map(owned_cells, residuals)
+    weightR = map(JustRelax.exclude_dirichlet, weightV, residuals, values(dirichlet))
     weightP = owned_cells(stokes.R.RP)
+    nR = ntuple(d -> free_count_mpi(weightV[d], weightR[d], ("Rx", "Ry", "Rz")[d]), dim)
+    nP = masked_count_mpi(weightP, "RP")
+    Vi = velocity_unknowns(@velocity(stokes), residuals, dim)
+    lx, lx_dx = residual_lengths(grid)
 
     residuals0 = fields.R0
+    # each call starts without pseudo-transient momentum or damping from an earlier call
+    foreach(A -> fill!(A, zero(eltype(A))), (fields.dVdτ..., fields.dV..., fields.R0..., fields.cV...))
 
     for Aij in @tensor_center(stokes.ε_pl)
         Aij .= 0.0
@@ -179,7 +195,6 @@ function _solve_DYREL!(
     err_min = Inf
     errV0 = ntuple(_ -> 1.0, dim)
     errPt0 = 1.0
-    errV00 = ntuple(_ -> 1.0, dim)
     iter = 0
     ϵ = dyrel.ϵ
     err = 2 * ϵ
@@ -197,7 +212,7 @@ function _solve_DYREL!(
     # recompute all the DYREL variables
     if update_material
         compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff)
-        compute_ρg!(ρg[end], phase_ratios, rheology, args)
+        compute_ρg!(ρg, phase_ratios, rheology, args)
     end
     DYREL!(dyrel, stokes, rheology, phase_ratios, grid.di, dt; CFL = dyrel.CFL)
     if free_surface
@@ -239,18 +254,27 @@ function _solve_DYREL!(
             _di.center,
             _di.vertex,
             dt * free_surface,
+            dirichlet,
         )
 
         # pressure residual stokes.R.RP already computed in compute_∇V_strain_rate_RP! above
 
-        # Residual check
-        errV = ntuple(d -> masked_norm_mpi(weightR[d], residuals[d]) / √(v_dofs[d]), dim)
-        errPt = masked_norm_mpi(weightP, stokes.R.RP) / √(p_dof)
-        isone(itPH) && (errV0 = map(x -> x + eps(), errV))
-        itPH ≤ 2 && (errPt0 = errPt + eps())
-        errV_rel = ntuple(d -> min(errV[d] / errV0[d], errV[d]), dim)
-        err = maximum((errV_rel..., min(errPt / errPt0, errPt), errη))
+        # Residual check: momentum against the deviatoric stress scale, continuity against the
+        # velocity scale, both over the domain length, so that ϵ does not depend on the units.
+        σ_scale, Vspan = residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ)
+        errV = ntuple(d -> masked_rms_mpi(weightR[d], residuals[d], nR[d]) * lx / σ_scale, dim)
+        RP_rms = masked_rms_mpi(weightP, stokes.R.RP, nP)
+        errPt = RP_rms * lx / Vspan
+        err = maximum((errV..., errPt, errη))
         itAA, err_PH_prev = anderson_restart(itAA, err, err_PH_prev)
+        # Convergence also accepts a continuity residual whose volumetric strain over the step, `RP·dt`,
+        # is below ϵ; a step without a finite `dt` has no such strain. Only the convergence test uses it;
+        # `err` drives the tolerance schedule below.
+        err_converged = max(maximum(errV), min(errPt, isfinite(dt) ? RP_rms * dt : errPt), errη)
+        if itPH ≤ 2
+            errV0 = map(x -> x + eps(), errV)
+            errPt0 = errPt + eps()
+        end
 
         if verbose_PH && igg.me == 0
             errV_msg = join(
@@ -260,8 +284,10 @@ function _solve_DYREL!(
             @printf("itPH = %02d iter = %06d iter/nx = %03d, err = %1.3e - norm[%s, Rp=%1.3e %1.3e, η=%1.3e] \n", itPH, iter, iter / ni[1], err, errV_msg, errPt, errPt / errPt0, errη)
         end
         isnan(err) && error("NaN detected in outer loop")
-        err > 1.0e10 && error("Kaboom! Error > 1e10 in outer loop")
-        if err < ϵ
+        err > 1.0e10 && itPH > 1 && error("Kaboom! Error > 1e10 in outer loop")
+        # at least one pass with a pressure update: a warm start can satisfy the test
+        # before the pressure has seen the new time step
+        if err_converged < ϵ && itPH > 1
             converged = true
             break
         end
@@ -272,9 +298,11 @@ function _solve_DYREL!(
         end
         err_min = min(err_min, err)
 
-        ϵ_vel = err * rel_drop
+        # `err_vel = Inf` makes the loop reach its first residual check.
+        ϵ_vel = dyrel_inner_tolerance(errV, rel_drop, ϵ)
+        err_vel = Inf
         itPT = 0
-        while (err > ϵ_vel && itPT ≤ iterMax_DR)
+        while (err_vel > ϵ_vel && itPT ≤ iterMax_DR)
             itPT += 1
             iter += 1
 
@@ -285,7 +313,7 @@ function _solve_DYREL!(
             compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, true; args...)
 
             # Deviatoric stress, τII viscosity refresh, and θc = γ_eff·RP + ΔPψ assembly in one pass.
-            # `err` changes only on residual checks, so the loop can only end on one of those or on
+            # `err_vel` changes only on residual checks, so the loop can only end on one of those or on
             # its last iteration; the diagnostics (and η_vep for the free surface) are stored there.
             # Two calls with a literal `Val` keep the keyword call statically dispatched.
             if iszero(iter % nout) || itPT > iterMax_DR || flow_bcs.free_surface
@@ -319,6 +347,7 @@ function _solve_DYREL!(
                 _di.center,
                 _di.vertex,
                 dt * free_surface,
+                dirichlet,
             )
             _flow_bcs!(flow_bcs, @velocity(stokes), true)
             free_surface_bcs!(
@@ -329,24 +358,19 @@ function _solve_DYREL!(
             # Residual check
             if iszero(iter % nout)
 
-                errV = ntuple(d -> masked_norm_mpi(weightR[d], fields.D[d], residuals[d]) / √(v_dofs[d]), dim)
+                # D·(stored residual) is the raw momentum residual; it is scaled like the outer
+                # check, with the σ_scale of that check held fixed within the pass.
+                errV = ntuple(d -> masked_rms_mpi(weightR[d], fields.D[d], residuals[d], nR[d]) * lx / σ_scale, dim)
+                err_vel = maximum(errV)
+                isnan(err_vel) && error("NaN detected in inner loop")
 
-                if iter == nout
-                    errV_scale = maximum(errV) + eps()
-                    errV00 = ntuple(_ -> errV_scale, dim)
-                end
-
-                errV_ratio = ntuple(d -> errV[d] / errV00[d], dim)
-                err = maximum(errV_ratio)
-                isnan(err) && error("NaN detected in inner loop")
-
-                push!(err_evo_tot, err)
-                push!(err_evo_V, maximum(errV_ratio))
-                push!(err_evo_P, errPt / errPt0)
+                push!(err_evo_tot, err_vel)
+                push!(err_evo_V, err_vel)
+                push!(err_evo_P, errPt)
                 push!(err_evo_it, iter)
 
                 if verbose_DR && igg.me == 0
-                    @printf("it = %d, iter = %d, err = %1.3e \n", itPT, iter, err)
+                    @printf("it = %d, iter = %d, err = %1.3e \n", itPT, iter, err_vel)
                 end
                 λminV = compute_λminV!(fields, residuals, residuals0, weightR, ni)
                 @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
@@ -359,6 +383,9 @@ function _solve_DYREL!(
                 # Select dτ
                 update_dτV_α_β!(dyrel)
             end
+        end
+        if itPT > iterMax_DR && igg.me == 0
+            @warn "DYREL velocity solve exhausted iterMax_DR before reaching ϵ_vel" itPH iter itPT iterMax_DR err_vel ϵ_vel maxlog = 10
         end
 
         # update pressure
@@ -395,7 +422,7 @@ function _solve_DYREL!(
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
     copy_stress_vertices!(stokes, dim)
 
-    return (; iter, err_evo_it, err_evo_V, err_evo_P, err_evo_tot, converged)
+    return (; iter, err_evo_it, err_evo_V, err_evo_P, err_evo_tot, err, converged)
 
 end
 
@@ -528,38 +555,12 @@ function update_halo_synced!(A...)
     return nothing
 end
 
-# Substitutes a unit scale for a field that is identically zero up to accumulated roundoff, so the
-# relative residual norms it normalizes stay finite: the pressure field of a boundary-driven shear
-# problem and the velocity field of a hydrostatic one are both of this kind.
-#
-# The threshold is absolute while the span is dimensional, so a problem nondimensionalized such
-# that its true span falls below `sqrt(eps)` has its error deflated instead. Replacing it needs an
-# absolute residual scale to fall back on, and no single one covers every problem: the buoyancy
-# norm is exactly zero for boundary-driven flow, the pressure span for pure shear. `errPt` has such
-# a fallback (see `_solve_VariationalDYREL!`); `errV` does not.
-@inline nonzero_span(s) = abs(s) ≤ sqrt(eps(typeof(s))) ? one(s) : s
+# Tolerance of an inner velocity solve: a drop of `rel_drop` in the momentum error, which is the
+# residual the inner solve measures. The floor `ϵ` keeps an identically zero momentum residual
+# (boundary-driven flow) from setting a zero tolerance and running to `iterMax_DR`.
+dyrel_inner_tolerance(errV, rel_drop, ϵ) = max(maximum(errV) * rel_drop, ϵ)
+
 @inline volumetric_compliance(ηb) = ηb > 0 ? inv(ηb) : zero(ηb)
-
-# Global over all MPI ranks, so that every rank derives the same residual scales.
-@inline function masked_extrema(mask, A)
-    lo = mapreduce((m, a) -> m ? a : typemax(a), min, mask, A)
-    hi = mapreduce((m, a) -> m ? a : typemin(a), max, mask, A)
-    if MPI.Initialized()
-        lo = MPI.Allreduce(lo, MPI.MIN, MPI.COMM_WORLD)
-        hi = MPI.Allreduce(hi, MPI.MAX, MPI.COMM_WORLD)
-    end
-    return lo, hi
-end
-
-@inline function masked_value_span(mask, A)
-    lo, hi = masked_extrema(mask, A)
-    return hi > lo ? hi - lo : zero(eltype(A))
-end
-
-@inline function masked_value_scale(mask, A)
-    lo, hi = masked_extrema(mask, A)
-    return hi > lo ? max(hi - lo, abs(hi), abs(lo)) : zero(eltype(A))
-end
 
 # Total compliance of the valid pressure rows. Zero for an incompressible rheology, where the
 # uniform volumetric mode carries no pressure correction and `relax_volumetric_mode!` is a no-op.
@@ -602,8 +603,6 @@ function masked_λminV(dV::NTuple{N}, residuals::NTuple{N}, residuals0::NTuple{N
     return rayleigh_quotient(numerator, denominator)
 end
 
-@inline pressure_dof(N) = prod(global_grid_size(N))
-
 # Viscosity residual of a nonlinear rheology: the RMS of |log(h(τ) / η)| over the selected points,
 # recovered from the relaxed update log η_new = log η + ν log(h(τ) / η). The momentum and continuity
 # residuals use the stress of the previous viscosity, so they alone can be small while η is
@@ -625,18 +624,6 @@ end
 const VISCOSITY_DRIFT_FACTOR = 1.5
 viscosity_outgrew_bound(η, η_bound) = maximum_mpi((a, b) -> a / b, η, η_bound) > VISCOSITY_DRIFT_FACTOR
 viscosity_outgrew_bound(η::Tuple, η_bound::Tuple) = any(map(viscosity_outgrew_bound, η, η_bound))
-
-# Number of momentum unknowns per direction, used to turn the residual norms into per-degree-of-
-# freedom quantities. `global_grid_size` counts vertices, so a direction of `n` cells contributes
-# its `n - 1` interior faces, or all `n` of them when it is periodic and the two boundary faces
-# collapse onto a single unknown.
-function velocity_dofs(::Val{N}, periodic::NTuple{N, Bool}) where {N}
-    global_size = global_grid_size(Val(N))
-    return ntuple(Val(N)) do d
-        @inline
-        prod(i -> i == d ? global_size[i] - 2 + periodic[d] : global_size[i] - 1, 1:N)
-    end
-end
 
 function compute_λminV!(fields, residuals, residuals0, weights, ni)
     @parallel (@idx ni) compute_dV!(fields.dV, fields.dVdτ, fields.βV, fields.dτV)

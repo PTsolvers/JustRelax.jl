@@ -2,7 +2,7 @@ push!(LOAD_PATH, "..")
 
 using Test
 using JustRelax, JustRelax.JustRelax2D
-import JustRelax.JustRelax2D: norm_mpi, masked_norm_mpi, sum_mpi, owned_cells
+import JustRelax.JustRelax2D: norm_mpi, masked_norm_mpi, sum_mpi, owned_cells, masked_count_mpi, masked_rms_mpi
 using MPI
 
 igg = IGG(init_global_grid(4, 4, 1; init_MPI = true, select_device = false)...)
@@ -52,8 +52,12 @@ end
     for k in Iterators.product(-1:2, -1:2), trim in ((0, 0), (1, 1), (1, 0))
         A = [f(offset[1] + i, offset[2] + j) for i in 1:(n + k[1]), j in 1:(n + k[2])]
         G = [f(i, j) for i in 1:(nx_g() + k[1]), j in 1:(ny_g() + k[2])]
-        serial = sum(G[(1 + trim[1]):(end - trim[1]), (1 + trim[2]):(end - trim[2])])
-        @test sum_mpi((a, w) -> w ? a : zero(a), A, owned_cells(A, trim)) == serial
+        Gs = G[(1 + trim[1]):(end - trim[1]), (1 + trim[2]):(end - trim[2])]
+        mask = owned_cells(A, trim)
+        @test sum_mpi((a, w) -> w ? a : zero(a), A, mask) == sum(Gs)
+        nsel = masked_count_mpi(mask, "A")
+        @test nsel == length(Gs)
+        @test masked_rms_mpi(mask, A, nsel) ≈ sqrt(sum(abs2, Gs) / length(Gs))
     end
 end
 

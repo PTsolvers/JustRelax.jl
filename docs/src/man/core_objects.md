@@ -31,8 +31,9 @@ stokes.P              # pressure at cell centers
 ## ThermalArrays
 
 `ThermalArrays` is the heat-equation counterpart: temperature (`T`,
-`Told`), the diffusive flux (`qTx`, `qTy`, `qTz`), the residual (`ResT`), and
-source terms (`H`, `shear_heating`, `adiabatic`).
+`Told`), the diffusive flux (`qTx`, `qTy`, `qTz`), the residual (`ResT`), source
+terms (`H`, `shear_heating`, `adiabatic`), and the enthalpy change of the last
+step (`ΔE`, written only with `enthalpy = true`).
 
 ```julia
 thermal = ThermalArrays(backend, ni)

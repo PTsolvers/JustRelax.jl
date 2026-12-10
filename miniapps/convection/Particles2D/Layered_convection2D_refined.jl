@@ -106,8 +106,9 @@ function main2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", do_vtk = f
     di = @. li / ni        # grid step in x- and -y
     origin = 0.0, -ly          # origin coordinates (15km f sticky air layer)
     grid0 = Geometry(ni, li; origin = origin)
-    grid = Geometry(collect.(grid0.xvi)...)
+    grid = Geometry(PTArray(backend), collect.(grid0.xvi)...)
     (; xci, xvi) = grid # nodes at the center and vertices of the cells
+    xci_h, xvi_h = Array.(xci), Array.(xvi) # host copies for plotting and output
     # ----------------------------------------------------
 
     # Physical properties using GeoParams ----------------
@@ -194,15 +195,15 @@ function main2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", do_vtk = f
 
     # Plot initial T and η profiles
     let
-        Yv = [y for x in xvi[1], y in xvi[2]][:]
-        Y = [y for x in xci[1], y in xci[2]][:]
+        Yv = [y for x in xvi_h[1], y in xvi_h[2]][:]
+        Y = [y for x in xci_h[1], y in xci_h[2]][:]
         fig = Figure(size = (1200, 900))
         ax1 = Axis(fig[1, 1], aspect = 2 / 3, title = "T")
         ax2 = Axis(fig[1, 2], aspect = 2 / 3, title = "log10(η)")
         scatter!(ax1, Array(thermal.T[2:(end - 1), 2:(end - 1)][:]), Y ./ 1.0e3)
         scatter!(ax2, Array(log10.(stokes.viscosity.η[:])), Y ./ 1.0e3)
-        ylims!(ax1, minimum(xvi[2]) ./ 1.0e3, 0)
-        ylims!(ax2, minimum(xvi[2]) ./ 1.0e3, 0)
+        ylims!(ax1, minimum(xvi_h[2]) ./ 1.0e3, 0)
+        ylims!(ax2, minimum(xvi_h[2]) ./ 1.0e3, 0)
         hideydecorations!(ax2)
         save(joinpath(figdir, "initial_profile.png"), fig)
         fig
@@ -335,8 +336,8 @@ function main2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", do_vtk = f
                 )
                 save_vtk(
                     joinpath(vtk_dir, "vtk_" * lpad("$it", 6, "0")),
-                    xvi,
-                    xci,
+                    xvi_h,
+                    xci_h,
                     data_v,
                     data_c,
                     velocity_v,
@@ -360,13 +361,13 @@ function main2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", do_vtk = f
             ax3 = Axis(fig[1, 3], aspect = ar, title = "log10(εII)")
             ax4 = Axis(fig[2, 3], aspect = ar, title = "log10(η)")
             # Plot temperature
-            h1 = heatmap!(ax1, xci[1] .* 1.0e-3, xci[2] .* 1.0e-3, Array(thermal.T[2:(end - 1), 2:(end - 1)]), colormap = :batlow)
+            h1 = heatmap!(ax1, xci_h[1] .* 1.0e-3, xci_h[2] .* 1.0e-3, Array(thermal.T[2:(end - 1), 2:(end - 1)]), colormap = :batlow)
             # Plot particles phase
             h2 = scatter!(ax2, Array(pxv[idxv]), Array(pyv[idxv]), color = Array(clr[idxv]))
             # Plot 2nd invariant of strain rate
-            h3 = heatmap!(ax3, xci[1] .* 1.0e-3, xci[2] .* 1.0e-3, Array(log10.(stokes.ε.II)), colormap = :batlow)
+            h3 = heatmap!(ax3, xci_h[1] .* 1.0e-3, xci_h[2] .* 1.0e-3, Array(log10.(stokes.ε.II)), colormap = :batlow)
             # Plot effective viscosity
-            h4 = heatmap!(ax4, xci[1] .* 1.0e-3, xci[2] .* 1.0e-3, Array(log10.(stokes.viscosity.η_vep)), colormap = :batlow)
+            h4 = heatmap!(ax4, xci_h[1] .* 1.0e-3, xci_h[2] .* 1.0e-3, Array(log10.(stokes.viscosity.η_vep)), colormap = :batlow)
             hidexdecorations!(ax1)
             hidexdecorations!(ax2)
             hidexdecorations!(ax3)

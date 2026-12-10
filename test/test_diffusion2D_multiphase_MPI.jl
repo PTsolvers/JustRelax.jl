@@ -24,6 +24,14 @@ else
     JustRelax.CPUBackend
 end
 
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
 using JustPIC
 # Threads is the default backend,
 # to run on a CUDA GPU load CUDA.jl (i.e. "using CUDA") at the beginning of the script,
@@ -216,6 +224,7 @@ function run_diffusion2D_multiphase_MPI()
         igg = IGG(init_global_grid((n, n)..., 1; init_MPI = true, select_device = false)...) #init MPI
         diffusion_2D(igg, "MPI_Diffusion2D"; nx = n, ny = n)
     end
+    JustRelax.ImplicitGlobalGrid.grid_is_initialized() && finalize_global_grid(; finalize_MPI = false)
     return nothing
 end
 
@@ -309,5 +318,159 @@ end
         @test sum(T_global) / length(T_global) ≈ 0.3031702604899868 rtol = 1.0e-7
         @test T_global[1, 4] ≈ 0.33129908583383794 rtol = 1.0e-7
         @test T_global[16, 32] ≈ 0.29031808105661666 rtol = 1.0e-7
+    end
+end
+
+# The adiabatic term α ((P - P0) / Δt + u·∇P) from the heat solver, on a fixed global grid of
+# 34 × 34 cells split over however many ranks are running, against the serial term on the
+# global grid. Returns the largest difference over every local cell, halo cells included.
+function adiabatic_MPI(; n_g = 34, dt = 1.0e-2)
+    JustRelax.ImplicitGlobalGrid.grid_is_initialized() && finalize_global_grid(; finalize_MPI = false)
+    li = (1.0, 1.0)
+    rheology = SetMaterialParams(;
+        Phase = 1,
+        Density = PT_Density(; ρ0 = 1.0, α = 0.1, β = 0.0, T0 = 0.0),
+        HeatCapacity = ConstantHeatCapacity(; Cp = 1.0),
+        Conductivity = ConstantConductivity(; k = 1.0),
+    )
+    # P is not linear, so a one-sided difference at a rank edge differs from the centered one
+    fP(x, y) = 1 + x^2 - 2y^3 + 0.3 * sin(3x * y)
+    fP0(x, y) = fP(x, y) - 0.1 * cos(x + y)
+    fVx(x, y) = 0.4 + sin(2x) * y
+    fVy(x, y) = -0.9 + cos(x) * y^2
+    function fill_stokes!(stokes, grid)
+        xc, yc = grid.xci
+        stokes.P .= PTArray(backend)([fP(x, y) for x in xc, y in yc])
+        stokes.P0 .= PTArray(backend)([fP0(x, y) for x in xc, y in yc])
+        stokes.V.Vx .= PTArray(backend)([fVx(x, y) for x in grid.xi_vel[1][1], y in grid.xi_vel[1][2]])
+        stokes.V.Vy .= PTArray(backend)([fVy(x, y) for x in grid.xi_vel[2][1], y in grid.xi_vel[2][2]])
+        return nothing
+    end
+
+    ni_g = (n_g, n_g)
+    grid_g = Geometry(ni_g, li)
+    stokes_g = StokesArrays(backend, ni_g)
+    fill_stokes!(stokes_g, grid_g)
+    thermal_g = ThermalArrays(backend, ni_g)
+    JR2K.adiabatic_heating!(thermal_g, stokes_g, rheology, nothing, inv(dt), grid_g.di.center, (false, false))
+    A_g = Array(thermal_g.adiabatic)
+
+    # the test above skips itself on GPU backends without initializing MPI
+    JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
+    nprocs = JustRelax.MPI.Comm_size(JustRelax.MPI.COMM_WORLD)
+    dims = JustRelax.MPI.Dims_create(nprocs, [0, 0, 1])
+    all(iszero, (n_g - 2) .% dims[1:2]) ||
+        error("$(n_g - 2) interior cells per direction do not split evenly over dims = $dims")
+    # an overlap of 2 cells: n_g = dims (n_local - 2) + 2
+    ni = ((n_g - 2) ÷ dims[1] + 2, (n_g - 2) ÷ dims[2] + 2)
+    igg = IGG(
+        init_global_grid(
+            ni..., 1; dimx = dims[1], dimy = dims[2],
+            init_MPI = false, select_device = false, quiet = true,
+        )...,
+    )
+    grid = Geometry(ni, li)
+    stokes = StokesArrays(backend, ni)
+    fill_stokes!(stokes, grid)
+    thermal = ThermalArrays(backend, ni)
+    thermal.T .= 1.0
+    thermal_bc = TemperatureBoundaryConditions(;
+        no_flux = (left = true, right = true, top = true, bot = true),
+    )
+    args = (; P = stokes.P, T = thermal.T)
+    pt_thermal = PTThermalCoeffs(backend, rheology, args, dt, ni, li ./ n_g, li; CFL = 0.95 / √2)
+    heatdiffusion_PT!(
+        thermal, pt_thermal, thermal_bc, rheology, args, dt, grid;
+        kwargs = (; igg, stokes, iterMax = 1.0e3, nout = 10, verbose = false),
+    )
+
+    # local index i of the rank at Cartesian coordinate c is global index c (n - 2) + i
+    offset = ntuple(d -> igg.coords[d] * (ni[d] - 2), 2)
+    A_ref = A_g[(offset[1] + 1):(offset[1] + ni[1]), (offset[2] + 1):(offset[2] + ni[2])]
+    err_local = maximum(abs.(Array(thermal.adiabatic) .- A_ref))
+    err = JustRelax.MPI.Allreduce(err_local, max, JustRelax.MPI.COMM_WORLD)
+    finalize_global_grid(; finalize_MPI = false)
+    return (; err, scale = maximum(abs, A_g))
+end
+
+@testset "Adiabatic heating is independent of the rank count" begin
+    (; err, scale) = @suppress adiabatic_MPI()
+    @test err ≤ 1.0e-12 * scale
+end
+
+# Enthalpy formulation on a fixed global grid of 34 × 34 cells, split over however many
+# ranks are running. Returns the temperature without the outermost cell layer (32 × 32),
+# gathered on rank 0, and the rank id.
+function enthalpy_column_MPI(; n_g = 34, nt = 3, dt = 1.0e-2)
+    nprocs = JustRelax.MPI.Comm_size(JustRelax.MPI.COMM_WORLD)
+    dims = JustRelax.MPI.Dims_create(nprocs, [0, 0, 1])
+    all(iszero, (n_g - 2) .% dims[1:2]) ||
+        error("$(n_g - 2) interior cells per direction do not split evenly over dims = $dims")
+    # an overlap of 2 cells: n_g = dims (n_local - 2) + 2
+    ni = ((n_g - 2) ÷ dims[1] + 2, (n_g - 2) ÷ dims[2] + 2)
+    igg = IGG(
+        init_global_grid(
+            ni..., 1; dimx = dims[1], dimy = dims[2],
+            init_MPI = !JustRelax.MPI.Initialized(), select_device = false, quiet = true,
+        )...,
+    )
+    li = (1.0, 1.0)
+    grid = Geometry(ni, li)
+    xc, yc = collect.(grid.xci)
+
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1,
+            Density = ConstantDensity(; ρ = 1.0),
+            HeatCapacity = Latent_HeatCapacity(; Cp = ConstantHeatCapacity(; Cp = 1.0), Q_L = 0.5),
+            Conductivity = ConstantConductivity(; k = 1.0),
+            Melting = MeltingParam_Quadratic(; T_s = 0.4, T_l = 0.6),
+        ),
+    )
+    thermal_bc = TemperatureBoundaryConditions(;
+        no_flux = (left = true, right = true, top = false, bot = false),
+        constant_value = (top = 0.2, bot = 0.9),
+    )
+    thermal = ThermalArrays(backend, ni)
+    T_host = zeros(ni .+ 2)
+    T_host[2:(end - 1), 2:(end - 1)] .= [0.3 + 0.1 * sin(2π * x) * y for x in xc, y in yc]
+    thermal.T .= PTArray(backend)(T_host)
+    thermal_bcs!(thermal, thermal_bc)
+    update_halo!(thermal.T)
+
+    phase_ratios = PhaseRatios(backend_JP, 1, ni)
+    for r in (phase_ratios.center, phase_ratios.Vx, phase_ratios.Vy)
+        fill!(r.data, 1.0)
+    end
+    args = (; P = @zeros(ni...), T = thermal.T)
+    pt_thermal = PTThermalCoeffs(
+        backend, rheology, phase_ratios, args, dt, ni, li ./ n_g, li; ϵ = 1.0e-9, CFL = 0.95 / √2
+    )
+    for _ in 1:nt
+        heatdiffusion_PT!(
+            thermal, pt_thermal, thermal_bc, rheology, args, dt, grid;
+            kwargs = (;
+                igg, phase = phase_ratios, iterMax = 1.0e5, nout = 10, verbose = false,
+                enthalpy = true,
+            ),
+        )
+    end
+
+    # the inner block of each rank tiles the global interior exactly once
+    T_local = Array(thermal.T)[3:(end - 2), 3:(end - 2)]
+    T_global = zeros(dims[1] * size(T_local, 1), dims[2] * size(T_local, 2))
+    gather!(T_local, T_global)
+    me = igg.me
+    finalize_global_grid(; finalize_MPI = false)
+    return T_global, me
+end
+
+@testset "Enthalpy formulation is independent of the rank count" begin
+    T_global, me = @suppress enthalpy_column_MPI()
+    if me == 0
+        # single-rank reference
+        @test sum(T_global) / length(T_global) ≈ 0.3519909351631434 rtol = 1.0e-7
+        @test T_global[16, 4] ≈ 0.5122474504506869 rtol = 1.0e-7
+        @test T_global[5, 29] ≈ 0.26565311350595966 rtol = 1.0e-7
     end
 end

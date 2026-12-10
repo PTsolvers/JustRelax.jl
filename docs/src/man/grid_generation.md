@@ -57,6 +57,8 @@ dy = grid.di.vertex[2]
 
 `distributed = false` builds the full grid even when another example has already initialized `ImplicitGlobalGrid`. In serial, it can be omitted.
 
+The array constructor, here `Array`, decides where the coordinates and spacings are stored. The solvers pass them to their kernels, so a GPU run needs device arrays: use `Geometry(PTArray(backend), xv, yv)`, which also works on the CPU. Grids built with `Array` or with the shorthand `Geometry((xv, yv))` run on the CPU only.
+
 This constructor derives:
 
 - cell-centered coordinates from the vertex coordinates

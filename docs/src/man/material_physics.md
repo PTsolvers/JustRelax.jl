@@ -63,6 +63,118 @@ The Stokes and thermal solvers call the first three internally when they are
 given `rheology`; calling them directly is useful to initialize a model or to
 diagnose a state between time steps.
 
+## Latent heat and the thermal formulation
+
+`heatdiffusion_PT!` stores energy in one of two ways, chosen with the
+`enthalpy` keyword. Both solve for the temperature $T$ at the end of a time step
+$\Delta t$ that starts from $T^{\text{old}}$ (`Told`), and accept the same
+`rheology`, `args` and boundary conditions. They differ only in the storage
+term of the backward-Euler energy balance
+
+```math
+\frac{\Delta E}{\Delta t} = \nabla\cdot(\kappa\nabla T) + S,
+\qquad
+S = H_r + H + \boldsymbol{\tau}:\boldsymbol{\dot\varepsilon} + \alpha T \frac{DP}{Dt},
+```
+
+where $\kappa$ is the thermal conductivity, $H_r$ the radioactive heat
+production of the `rheology`, $H$ the source field `thermal.H`, and the last two
+terms are the shear and adiabatic heating of the
+[heat-diffusion equation](./equations_basic.md#Heat-diffusion).
+
+- `enthalpy = false` (the default), the temperature formulation, stores
+
+  ```math
+  \Delta E = \rho C_p^{\text{app}} \left(T - T^{\text{old}}\right),
+  \qquad
+  C_p^{\text{app}} = C_p + Q_L \frac{\partial\phi}{\partial T},
+  ```
+
+  with $\rho$ and $C_p$ evaluated at the current iterate. Latent heat enters
+  through the apparent heat capacity $C_p^{\text{app}}$: a
+  `Latent_HeatCapacity` phase adds $Q_L\,\partial\phi/\partial T$, with the
+  latent heat $Q_L$ and the derivative of the melt fraction $\phi$ read from a
+  `dϕdT` field in `args` that is computed before the solve
+  (`compute_melt_fraction_derivative!`) and held fixed during it. A cell that
+  crosses part of the melting interval in one step therefore absorbs the latent
+  heat of the old temperature. Energy is conserved only for constant $\rho C_p$.
+- `enthalpy = true`, the enthalpy formulation, stores the enthalpy change over the step,
+
+  ```math
+  \Delta E(T) = \rho\left(T^{\text{old}}, P\right)
+  \left[h(T) - h\left(T^{\text{old}}\right)
+  + Q_L\left(\phi(T) - \phi\left(T^{\text{old}}\right)\right)\right],
+  \qquad
+  h(T) = \int^{T} C_p\left(T'\right)\,\mathrm{d}T',
+  ```
+
+  with the melt fraction at the current iterate, clamped to $[0, 1]$. Here $h$
+  is the specific enthalpy of the heat-capacity law, returned by GeoParams'
+  `compute_enthalpy`. The latent heat follows the converged temperature, and a
+  converged step conserves sensible plus latent energy to the solver tolerance
+  for any heat-capacity law with an enthalpy. Every phase therefore needs a
+  heat-capacity law with a `compute_enthalpy` method. The formulation takes
+  $Q_L$ from `Latent_HeatCapacity` and needs the `rheology` method of the
+  solver. It ignores `dϕdT`, so scripts may keep or drop it.
+
+A phase diagram from MAGEMin tabulates a heat capacity that already contains the
+latent heat of melting, and its enthalpy is built from that heat capacity. Give
+such a phase its `Cp` from the phase diagram alone, never wrapped in
+`Latent_HeatCapacity`, or the latent heat is counted twice.
+
+In the enthalpy formulation, the density is evaluated at $T^{\text{old}}$ and the current
+pressure $P$, and held fixed during the solve. Both melt fractions, $\phi(T)$ and
+$\phi(T^{\text{old}})$, are also evaluated at the current pressure, so melting driven by a
+pressure change at constant temperature, such as decompression melting, adds no
+latent heat. The temperature formulation has the same limitation.
+
+Use the enthalpy formulation for models with latent heat, especially when a time
+step can move cells across a large part of the melting interval:
+
+```julia
+heatdiffusion_PT!(
+    thermal, pt_thermal, thermal_bc, rheology, args, dt, grid;
+    kwargs = (; phase = phase_ratios, enthalpy = true),
+)
+```
+
+In pseudo-iteration $k$, the enthalpy formulation updates the temperature of each
+cell from the residual of the energy balance,
+
+```math
+R^k = -\frac{\Delta E\left(T^k\right)}{\Delta t} - \nabla\cdot\boldsymbol{q}^k + S,
+\qquad
+T^{k+1} = T^k + \frac{\Delta\tau_\rho\, R^k}{1 + \Delta\tau_\rho\, c^k / \Delta t},
+```
+
+where $\boldsymbol{q}$ is the relaxed diffusive flux and $\Delta\tau_\rho$ the
+pseudo-time step. The capacity $c^k$ of the cell is rebuilt in every iteration,
+with or without phase ratios, as the largest of the secant, the tangent, and the
+capacity of the previous iteration of the same solve:
+
+```math
+c^k = \max\left(\frac{\Delta E\left(T^k\right)}{T^k - T^{\text{old}}},\;
+\frac{\partial E}{\partial T}\left(T^k\right),\; c^{k-1}\right),
+\qquad
+\frac{\partial E}{\partial T} = \rho\left(T^{\text{old}}, P\right)
+\left[C_p(T) + Q_L \frac{\partial\phi}{\partial T}\right],
+```
+
+with $c^{-1} = 0$ at the start of each solve and $\partial\phi/\partial T = 0$
+outside the melting interval. The secant is omitted when
+$|T^k - T^{\text{old}}| \le \sqrt{\epsilon}\,\max(|T^k|, |T^{\text{old}}|)$,
+where $\epsilon$ is the machine epsilon, because the quotient loses its
+accuracy there. The pseudo-time step uses $c^k$ in place of $\rho C_p$. Keeping
+$c$ from decreasing stops the iteration from oscillating across the solidus or
+the liquidus; in narrow melting intervals it can cost iterations.
+
+After such a solve, `thermal.ΔE` holds the enthalpy change per unit volume between
+`Told` and the returned `T` at cell centers, for diagnostics and plots, and
+`thermal.capacity` the last capacity. The temperature formulation writes neither.
+
+Without latent heat and with constant `ρ` and `Cp` the two formulations give
+the same temperature.
+
 ## Tensile cap plasticity
 
 `DruckerPragerCap` uses a local damped Newton return map in the PT and DYREL

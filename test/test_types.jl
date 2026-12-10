@@ -138,6 +138,8 @@ end
     @test size(thermal.qTx2) == (nx + 1, ny)
     @test size(thermal.qTy2) == (nx, ny + 1)
     @test size(thermal.ResT) == ni
+    @test size(thermal.ΔE) == ni
+    @test size(thermal.capacity) == ni
     @test thermal.qTz === nothing
     @test thermal.qTz2 === nothing
 
@@ -151,6 +153,8 @@ end
     @test typeof(thermal.qTx2) <: BackendArray
     @test typeof(thermal.qTy2) <: BackendArray
     @test typeof(thermal.ResT) <: BackendArray
+    @test typeof(thermal.ΔE) <: BackendArray
+    @test typeof(thermal.capacity) <: BackendArray
 
     elastic = ConstantElasticity(; G = 10.0, Kb = 20.0)
     rheology = SetMaterialParams(;
@@ -425,6 +429,8 @@ end
     @test size(thermal.qTy2) == (nx, ny + 1, nz)
     @test size(thermal.qTz2) == (nx, ny, nz + 1)
     @test size(thermal.ResT) == ni
+    @test size(thermal.ΔE) == ni
+    @test size(thermal.capacity) == ni
 
     @test typeof(thermal.T) <: BackendArray
     @test typeof(thermal.Told) <: BackendArray
@@ -438,6 +444,8 @@ end
     @test typeof(thermal.qTy2) <: BackendArray
     @test typeof(thermal.qTz2) <: BackendArray
     @test typeof(thermal.ResT) <: BackendArray
+    @test typeof(thermal.ΔE) <: BackendArray
+    @test typeof(thermal.capacity) <: BackendArray
     @test JR3.ThermalArrays(10, 10, 10) isa JustRelax.ThermalArrays
     @test JR3.ThermalArrays(ni...) isa JustRelax.ThermalArrays
 

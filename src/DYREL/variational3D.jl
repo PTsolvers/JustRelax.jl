@@ -161,12 +161,12 @@ end
     return nothing
 end
 
-function Gershgorin_variational!(::Val{3}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing)
+function Gershgorin_variational!(::Val{3}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing; air_phase = 0)
     ni = size(stokes.P)
     @parallel (@idx ni) cld.(ni, (32, 4, 1)) (32, 4, 1) _Gershgorin_Stokes3D_SchurComplement!(
         dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz,
         stokes.viscosity.η, dyrel.γ_eff, di.center, di.vertex, di.velocity,
-        phases.center, phases.yz, phases.xz, phases.xy, rheology, dt, ϕ, ρg,
+        phases.center, phases.yz, phases.xz, phases.xy, rheology, dt, ϕ, air_phase, ρg,
     )
     return nothing
 end
@@ -177,23 +177,23 @@ end
 @inline _weighted_penalty(γ, ϕ, I...) = isvalid_c(ϕ, I...) ? γ[I...] * ϕ.center[I...]^2 : zero(eltype(γ))
 
 @inline _weighted_ηve_center(::Nothing, args...) = _ηve_center(args...)
-@inline function _weighted_ηve_center(ϕ, η, phase, rheology, dt, I...)
-    return isvalid_c(ϕ, I...) ? ϕ.center[I...] * _ηve_center(η, phase, rheology, dt, I...) : zero(eltype(η))
+@inline function _weighted_ηve_center(ϕ, η, phase, air_phase, rheology, dt, I...)
+    return isvalid_c(ϕ, I...) ? ϕ.center[I...] * _ηve_center(η, phase, air_phase, rheology, dt, I...) : zero(eltype(η))
 end
 
 @inline _weighted_ηve_yz(::Nothing, args...) = _ηve_yz(args...)
-@inline function _weighted_ηve_yz(ϕ, η, phase, rheology, dt, ni, periodic, I...)
-    return isvalid_yz(ϕ, I...) ? ϕ.yz[I...] * _ηve_yz(η, phase, rheology, dt, ni, periodic, I...) : zero(eltype(η))
+@inline function _weighted_ηve_yz(ϕ, η, phase, air_phase, rheology, dt, ni, periodic, I...)
+    return isvalid_yz(ϕ, I...) ? ϕ.yz[I...] * _ηve_yz(η, phase, air_phase, rheology, dt, ni, periodic, I...) : zero(eltype(η))
 end
 
 @inline _weighted_ηve_xz(::Nothing, args...) = _ηve_xz(args...)
-@inline function _weighted_ηve_xz(ϕ, η, phase, rheology, dt, ni, periodic, I...)
-    return isvalid_xz(ϕ, I...) ? ϕ.xz[I...] * _ηve_xz(η, phase, rheology, dt, ni, periodic, I...) : zero(eltype(η))
+@inline function _weighted_ηve_xz(ϕ, η, phase, air_phase, rheology, dt, ni, periodic, I...)
+    return isvalid_xz(ϕ, I...) ? ϕ.xz[I...] * _ηve_xz(η, phase, air_phase, rheology, dt, ni, periodic, I...) : zero(eltype(η))
 end
 
 @inline _weighted_ηve_xy(::Nothing, args...) = _ηve_xy(args...)
-@inline function _weighted_ηve_xy(ϕ, η, phase, rheology, dt, ni, periodic, I...)
-    return isvalid_xy(ϕ, I...) ? ϕ.xy[I...] * _ηve_xy(η, phase, rheology, dt, ni, periodic, I...) : zero(eltype(η))
+@inline function _weighted_ηve_xy(ϕ, η, phase, air_phase, rheology, dt, ni, periodic, I...)
+    return isvalid_xy(ϕ, I...) ? ϕ.xy[I...] * _ηve_xy(η, phase, air_phase, rheology, dt, ni, periodic, I...) : zero(eltype(η))
 end
 
 @inline function set_variational_preconditioner3D!(D, λ, diagonal, row_sum, i, j, k)

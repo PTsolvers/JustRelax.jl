@@ -514,12 +514,14 @@ function JR3D.subgrid_characteristic_time!(
         thermal::JustRelax.ThermalArrays,
         stokes::JustRelax.StokesArrays;
         args = (;),
+        enthalpy::Bool = false,
     )
     ni = size(stokes.P)
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
     check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases.center, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
+        dt₀, phases.center, rheology, thermal.T, stokes.P, args,
+        particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
 end
@@ -533,12 +535,14 @@ function JR3D.subgrid_characteristic_time!(
         thermal::JustRelax.ThermalArrays,
         stokes::JustRelax.StokesArrays;
         args = (;),
+        enthalpy::Bool = false,
     ) where {N}
     ni = size(stokes.P)
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
     check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
+        dt₀, phases, rheology, thermal.T, stokes.P, args,
+        particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
 end
@@ -560,22 +564,6 @@ end
 
 function JR3D.compute_shear_heating!(
         ::AMDGPUBackendTrait, thermal, stokes, phase_ratios::JustPIC.PhaseRatios, rheology, dt
-    )
-    ni = size(thermal.shear_heating)
-    @parallel (@idx ni) compute_shear_heating_kernel!(
-        thermal.shear_heating,
-        @tensor_center(stokes.τ),
-        @tensor_center(stokes.τ_o),
-        @strain(stokes),
-        phase_ratios.center,
-        rheology,
-        dt,
-    )
-    return nothing
-end
-
-function JR3D.compute_shear_heating!(
-        ::AMDGPUBackendTrait, thermal, stokes, phase_ratios, rheology, dt
     )
     ni = size(thermal.shear_heating)
     @parallel (@idx ni) compute_shear_heating_kernel!(

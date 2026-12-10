@@ -99,7 +99,7 @@ spacing is the distance between them; the uniform `Geometry(ni, li)` needs
 nothing extra. And the run must be on a single MPI rank. In particular, do
 *not* pass `periodx`/`periody`/`periodz` to `init_global_grid` for these models:
 ImplicitGlobalGrid then reports a global grid shrunk by the halo overlap, which
-is the count the residual norms are normalised by. The periodicity is carried
+does not match the `Geometry` the solver is given. The periodicity is carried
 entirely by the velocity boundary conditions.
 
 For what a periodic direction changes inside the solver — the seam momentum row,

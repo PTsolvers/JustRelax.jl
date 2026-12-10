@@ -85,10 +85,18 @@ function _solve_VS!(
     momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
     (; η, η_vep) = stokes.viscosity
 
-    # the residual norms count each overlap entry on its owner only
-    weightRx, weightRy, weightRz = map(R -> owned_cells(R, (1, 1, 1)), @residuals(stokes.R))
-    weightRP = owned_cells(stokes.R.RP)
+    # the residual norms count each overlap entry on its owner only, and rock only; ϕ is fixed
+    # during the solve
+    weightRx = owned_cells(stokes.R.Rx, (1, 1, 1)) .& (@views(ϕ.Vx[2:(end - 1), :, :]) .> 0)
+    weightRy = owned_cells(stokes.R.Ry, (1, 1, 1)) .& (@views(ϕ.Vy[:, 2:(end - 1), :]) .> 0)
+    weightRz = owned_cells(stokes.R.Rz, (1, 1, 1)) .& (@views(ϕ.Vz[:, :, 2:(end - 1)]) .> 0)
+    weightRP = owned_cells(stokes.R.RP) .& (ϕ.center .> 0)
+    nRx, nRy, nRz, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRz, weightRP), ("Rx", "Ry", "Rz", "RP"))
+    Vi = velocity_unknowns(@velocity(stokes), @residuals(stokes.R), 3)
+    lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
+    rel_err = 1.0
+    scales1 = (1.0, 1.0)
     err = Inf
     iter = 0
     err_evo1 = Float64[]
@@ -117,7 +125,7 @@ function _solve_VS!(
 
     displacement2velocity!(stokes, dt, flow_bcs)
 
-    while iter < 2 || (((err / err_it1) > ϵ_rel && err > ϵ_abs) && iter ≤ iterMax)
+    while iter < 2 || ((rel_err > ϵ_rel && err > ϵ_abs) && iter ≤ iterMax)
         wtime0 += @elapsed begin
             # ~preconditioner
             compute_maxloc!(ητ, η)
@@ -209,20 +217,20 @@ function _solve_VS!(
 
         iter += 1
         if iter % nout == 0 && iter > 1
-            for (norm_Ri, Ri, weightRi) in zip((norm_Rx, norm_Ry, norm_Rz), @residuals(stokes.R), (weightRx, weightRy, weightRz))
-                push!(
-                    norm_Ri,
-                    masked_norm_mpi(weightRi, Ri) / √((nx_g() - 1) * (ny_g() - 1) * (nz_g() - 1)),
-                )
+            for (norm_Ri, Ri, weightRi, nRi) in zip((norm_Rx, norm_Ry, norm_Rz), @residuals(stokes.R), (weightRx, weightRy, weightRz), (nRx, nRy, nRz))
+                push!(norm_Ri, masked_rms_mpi(weightRi, Ri, nRi))
             end
-            push!(norm_∇V, masked_norm_mpi(weightRP, stokes.R.RP) / (nx_g() * ny_g() * nz_g()))
-            err = max(norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end])
+            push!(norm_∇V, masked_rms_mpi(weightRP, stokes.R.RP, nRP))
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel)
+            isempty(err_evo1) && (scales1 = scales)
+            err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales)
             push!(err_evo1, err)
             push!(err_evo2, iter)
-            err_it1 = max(norm_Rx[1], norm_Ry[1], norm_Rz[1], norm_∇V[1])
-            rel_err = err / err_it1
+            # the relative test keeps the scales of the first check, so it measures the drop of the residuals alone
+            length(err_evo1) == 1 && (err_it1 = err)
+            rel_err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales1) / err_it1
 
-            if igg.me == 0 && ((verbose && (err / err_it1) > ϵ_rel && err > ϵ_abs) || iter == iterMax)
+            if igg.me == 0 && ((verbose && rel_err > ϵ_rel && err > ϵ_abs) || iter == iterMax)
                 @printf(
                     "iter = %d, abs_err = %1.3e, rel_err = %1.3e [norm_Rx=%1.3e, norm_Ry=%1.3e, norm_Rz=%1.3e, norm_∇V=%1.3e] \n",
                     iter,
@@ -237,7 +245,7 @@ function _solve_VS!(
             isnan(err) && error("NaN(s)")
         end
 
-        if igg.me == 0 && ((err / err_it1) < ϵ_rel || (err < ϵ_abs))
+        if igg.me == 0 && (rel_err < ϵ_rel || (err < ϵ_abs))
             println("Pseudo-transient iterations converged in $iter iterations")
         end
     end

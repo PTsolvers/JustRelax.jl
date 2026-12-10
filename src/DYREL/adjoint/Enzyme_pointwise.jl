@@ -22,7 +22,8 @@ use two colors; odd-sized dimensions use a third color for the final index so th
 last points cannot collide across a periodic seam. Mark a dimension in `periodic` when `f`
 wraps its stencil there, as the vertex stress does through `clamped_indices`: on `nx` cells,
 vertices `1` and `nx + 1` both read cells `nx` and `1`, so the last two indices get colors of
-their own when the parity colors would otherwise meet across the seam.
+their own when the parity colors would otherwise meet across the seam. On CUDA, all points run
+in one launch instead (see `reverse_colored!`).
 """
 function enzyme_reverse_pointwise!(
         f, n::NTuple{2, Integer}, args::Tuple; periodic = (false, false)
@@ -174,6 +175,13 @@ function reverse_colored!(
     )
     nx, ny = n
     compile_pullback_serially!(op, primals, shadows, context, (1, 1))
+    # On CUDA, Enzyme accumulates the shadows atomically, so all points run in one launch.
+    # Warning: the order of the atomic additions varies, so GPU results are not bitwise
+    # reproducible between runs (last bits). Use the colored loop below if that matters.
+    if ParallelStencil.ParallelKernel.get_package(@__MODULE__) === ParallelStencil.ParallelKernel.PKG_CUDA
+        @parallel (1:nx, 1:ny) reverse_point_group!(op, primals, shadows, context, 1, 1, 1, 1)
+        return nothing
+    end
     for (first_column, column_stride, number_of_columns) in color_groups(nx, periodic[1])
         iszero(number_of_columns) && continue
         for (first_row, row_stride, number_of_rows) in color_groups(ny, periodic[2])

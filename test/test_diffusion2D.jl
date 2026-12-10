@@ -206,8 +206,8 @@ end
         kwargs = (; igg, iterMax = 1, verbose = false, kwargs...),
     )
     for spacing in (Geometry(ni, li), di)
-        @test_throws "verbos" solve((K, ρCp), spacing; verbos = false)
-        @test_throws "verbos" solve((rheology, args), spacing; verbos = false)
+        @test_throws "entalphy" solve((K, ρCp), spacing; entalphy = true)
+        @test_throws "entalphy" solve((rheology, args), spacing; entalphy = true)
         # keywords of the material-parameter method
         @test_throws "stokes" solve((K, ρCp), spacing; stokes = nothing)
         @test_throws "phase" solve((K, ρCp), spacing; phase = nothing)

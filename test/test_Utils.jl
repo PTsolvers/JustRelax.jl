@@ -25,7 +25,9 @@ import JustRelax.JustRelax2D:
     free_count_mpi,
     stress_scale,
     continuity_velocity_scale,
-    dyrel_inner_tolerance
+    dyrel_inner_tolerance,
+    stokes_error,
+    viscosity_residual
 
 using ParallelStencil, ParallelStencil.FiniteDifferences2D
 const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
@@ -209,6 +211,49 @@ end
         # the inner tolerance follows the momentum error alone, floored at ϵ
         @test dyrel_inner_tolerance((1.0e-3, 2.0e-3), 0.1, 1.0e-8) ≈ 2.0e-4
         @test dyrel_inner_tolerance((0.0, 0.0), 0.1, 1.0e-8) == 1.0e-8
+
+        # The guarantees of verification/JustRelax/Residuals.lean, on the production functions.
+        @testset "residual norms and stopping tests" begin
+            R = reshape(collect(-6.0:5.0), 4, 3)
+            mask = R .> -4
+            n = masked_count_mpi(mask, "R")
+            to_device(A) = PTArray(backend)(A)
+            rms(A, m = mask, k = n) = masked_rms_mpi(to_device(m), to_device(A), k)
+            # rms_eq_zero_iff, rms_congr: entries outside the mask are never read
+            @test rms(ifelse.(mask, 0.0, NaN)) == 0
+            @test rms(ifelse.(mask, R, Inf)) == rms(R) > 0
+            # rms_single: one defect of size a reads a/√n; rms_smul: homogeneous of degree one
+            @test rms(ifelse.(R .== 0, 5.0, 0.0)) ≈ 5 / sqrt(n)
+            @test rms(-1.0e9 .* R) ≈ 1.0e9 * rms(R)
+            # sumSq_union_zero: rows prescribed to zero add nothing to the sum, and free_count_mpi
+            # counts only the free rows
+            free = mask .& (R .!= 5)
+            Rd = ifelse.(free, R, 0.0)
+            @test rms(Rd, mask, 1) == rms(Rd, free, 1)
+            @test rms(Rd, free, free_count_mpi(to_device(mask), to_device(free), "R")) ≈
+                sqrt(sum(abs2, R[free]) / count(free))
+            # stressScale_homogeneous, velocityScale_homogeneous: a change of units moves the scales
+            # with the units of stress and velocity (stress 1e6, length 1e3, time 3e13)
+            for τ in (0.0, 1.0e7), P in (1.0e-3, 1.0e9), ϵ in (1.0e-10, 1.0e-4)
+                @test stress_scale(1.0e6 * τ, 1.0e6 * P, 512.0, ϵ) ≈ 1.0e6 * stress_scale(τ, P, 512.0, ϵ)
+                @test continuity_velocity_scale(1.0e3 / 3.0e13 * τ, 1.0e6 * P, 1.0e3, 1.0e6 * 3.0e13, ϵ) ≈
+                    1.0e3 / 3.0e13 * continuity_velocity_scale(τ, P, 1.0, 1.0, ϵ)
+            end
+            # dyrel_eq_stokesError: APT's error is DYREL's componentwise maximum
+            for RP in (0.5, 2.0) # the momentum term wins, then the continuity term
+                @test stokes_error((1.0, 3.0, RP), 4.0, (8.0, 2.0)) == max(1.0 * 4 / 8, 3.0 * 4 / 8, RP * 4 / 2)
+            end
+            # viscRes_relaxed, viscRes_invariant: errη is the RMS of the unrelaxed log-defect in any unit
+            L, ν = R ./ 3, 0.3
+            η_old = exp.(R)
+            η_new = exp.(log.(η_old) .+ ν .* L)
+            all_points = to_device(trues(size(R)))
+            @test viscosity_residual(to_device(η_new), to_device(η_old), ν, all_points) ≈ sqrt(sum(abs2, L) / length(L))
+            @test viscosity_residual(to_device(η_new), to_device(η_old), ν, to_device(mask)) ≈
+                sqrt(sum(abs2, L[mask]) / n)
+            @test viscosity_residual(to_device(1.0e21 .* η_new), to_device(1.0e21 .* η_old), ν, all_points) ≈
+                viscosity_residual(to_device(η_new), to_device(η_old), ν, all_points)
+        end
 
         # 3D case
         ni = nx, ny, nz

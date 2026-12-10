@@ -152,7 +152,7 @@ global axis and `rms_partition` applies. -/
 theorem owned_ranges_abut (o s ns : ℕ) (h : ns ≤ s) : ownedHi o s ns = ownedLo o s ns := by
   unfold ownedHi ownedLo; omega
 
-/-- `norm_trim` (`solver_VS.jl:77`) keeps local entries `2:(end-1)` transversally and `2:end`
+/-- `norm_trim` (`solver_VS.jl:78`) keeps local entries `2:(end-1)` transversally and `2:end`
 along the component, i.e. it assumes `ns = 2` transversal and `ns = 1` along. With the
 `ImplicitGlobalGrid` overlap `ov`, a cell array shares `ov` layers and a momentum-row array
 along its own direction `ov - 1`. The ranges abut on both axes exactly when `ov = 2`. -/
@@ -165,12 +165,18 @@ theorem held_sum_double [DecidableEq ι] (A B : Finset ι) (f : ι → ℝ) :
     ∑ i ∈ A, f i + ∑ i ∈ B, f i = ∑ i ∈ A ∪ B, f i + ∑ i ∈ A ∩ B, f i :=
   (Finset.sum_union_inter).symm
 
-/-- Counterexample to property 4 for `viscosity_residual` (`solver.jl:610-618`), which sums
-over all held entries (`maskP` in `solver_VS.jl:165` is not intersected with `owned_cells`):
-global log-ratios `(0, 1, 0)` on cells `{0, 1, 2}`, held as `{0, 1}` and `{1, 2}` by two ranks,
+/-- Property 4 holds for `viscosity_residual` (`solver.jl:610-618`) only with a mask restricted
+to `owned_cells`. A sum over all held entries (the unmasked method, or `maskP` in
+`solver_VS.jl:165`, which is not intersected with `owned_cells`) fails: global log-ratios `(0, 1, 0)` on cells `{0, 1, 2}`, held as `{0, 1}` and `{1, 2}` by two ranks,
 give mean square `1/2` instead of the single-rank `1/3`. -/
 theorem viscosity_residual_decomposition :
-    ((0 : ℝ) ^ 2 + 1 ^ 2 + 0 ^ 2) / 3 ≠ ((0 : ℝ) ^ 2 + 1 ^ 2 + (1 ^ 2 + 0 ^ 2)) / (2 + 2) := by
+    let f : ℕ → ℝ := fun i => if i = 1 then 1 else 0
+    (sumSq {0, 1} f + sumSq {1, 2} f) / (((({0, 1} : Finset ℕ)).card : ℝ) + ({1, 2} : Finset ℕ).card) ≠
+      sumSq ({0, 1} ∪ {1, 2}) f / (({0, 1} ∪ {1, 2} : Finset ℕ).card : ℝ) := by
+  intro f
+  have hu : ({0, 1} ∪ {1, 2} : Finset ℕ) = {0, 1, 2} := by decide
+  rw [hu]
+  simp [f, sumSq, Finset.card_insert_of_notMem]
   norm_num
 
 /-! ## Scales and unit invariance (property 2) -/
@@ -402,7 +408,10 @@ noncomputable def innerTol (e1 e2 ρ ϵ : ℝ) : ℝ := max (max e1 e2 * ρ) ϵ
 
 /-- Inner/outer contract: if the inner loop exits on `err_vel ≤ ϵ_vel`, `ω = 1`, and the outer
 check keeps the stress scale `σ`, the next outer momentum error is at most
-`max(rel_drop · errV, ϵ)` and at least `ϵ` is never demanded of the inner loop. -/
+`max(rel_drop · errV, ϵ)` and at least `ϵ` is never demanded of the inner loop. The rows share
+`f`, `gP` and `gr`: the outer check sees the stress and `RP` of the inner exit state. The code
+meets this for a linear rheology up to the damped velocity step that follows the last inner
+residual evaluation; a viscosity refresh or plastic relaxation in the outer pass changes `f`. -/
 theorem inner_contract {S : Finset ι} {f gP gr : ι → ℝ} {γ n lx σ e1 e2 ρ ϵ : ℝ}
     (hexit : rms S (fun i => innerResidual (f i) (gP i) (gr i) γ) n * lx / σ ≤ innerTol e1 e2 ρ ϵ) :
     rms S (fun i => outerResidual (f i) (gP i) (gr i) γ 1) n * lx / σ ≤ innerTol e1 e2 ρ ϵ ∧

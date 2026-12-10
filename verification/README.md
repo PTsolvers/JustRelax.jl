@@ -355,16 +355,18 @@ show where the implemented test does not have the intended property.
 | `rms_congr`, `sumSq_union_zero`, `rms_empty_clamped`, `rms_const`, `rms_global_count` | Masked-out entries are ignored, and a uniform residual reads the same at any count or rock fraction. |
 | `errV_invariant`, `errPt_invariant`, `viscRes_invariant` | The momentum, continuity and viscosity measures are invariant under a consistent change of units. |
 | `owned_sum`, `rms_partition`, `owned_ranges_abut` | Owned-cell sums equal the single-rank value for any partition into ranks. |
-| `preconditioned_raw`, `rms_preconditioned`, `inner_outer_gap` | `D·R` is the unpreconditioned residual; the inner residual equals the outer one only for `pressure_relaxation = 1`. |
+| `preconditioned_raw`, `rms_preconditioned`, `inner_outer_gap`, `inner_contract` | `D·R` is the unpreconditioned residual; at fixed stress and `RP`, the inner residual equals the next outer one only for `pressure_relaxation = 1`. |
 | `dyrel_eq_stokesError` | APT and DYREL measure the same normalized quantities. |
 | `pressure_error`, `dt_branch_admits`, `dt_branch_resolution` | Counterexample: the `RP·dt` branch admits a grid-independent pressure error, and with an advective step it loosens as `ϵ n / C`. |
 | `nonzeroSpan_not_homogeneous`, `nonzeroSpan_inflates` | Counterexample: the absolute `√eps` threshold of `nonzero_span` breaks unit invariance. |
 | `valueScale_uniform` | Counterexample: `masked_value_scale` of a uniform field is zero, so a rigid translation gets the at-rest velocity scale. |
-| `held_sum_double`, `viscosity_residual_decomposition` | Counterexample: the viscosity residual counts overlap cells on every rank holding them. |
+| `held_sum_double`, `viscosity_residual_decomposition` | Counterexample: a viscosity residual summed over every held cell counts the overlap on each rank holding it, so its mask must select owned cells. |
 | `norm_trim_tiles_iff` | `norm_trim` tiles the domain across ranks only for an overlap of 2. |
 | `apt_relative_accepts_any` | Counterexample: APT's relative branch accepts any absolute error once the first check is large. |
 
-No Julia test ties these theorems to the production functions yet.
+The "residual norms and stopping tests" testset in `test/test_Utils.jl` evaluates the RMS-norm,
+scale, `stokes_error` and viscosity-residual guarantees on the production functions; the
+partition, combined-test and inner-contract theorems have no Julia counterpart test.
 
 ## Trust boundary
 

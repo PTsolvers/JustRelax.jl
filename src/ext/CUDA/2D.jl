@@ -508,12 +508,14 @@ function JR2D.subgrid_characteristic_time!(
         thermal::JustRelax.ThermalArrays,
         stokes::JustRelax.StokesArrays;
         args = (;),
+        enthalpy::Bool = false,
     )
     ni = size(stokes.P)
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
     check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases.center, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
+        dt₀, phases.center, rheology, thermal.T, stokes.P, args,
+        particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
 end
@@ -527,12 +529,14 @@ function JR2D.subgrid_characteristic_time!(
         thermal::JustRelax.ThermalArrays,
         stokes::JustRelax.StokesArrays;
         args = (;),
+        enthalpy::Bool = false,
     ) where {N}
     ni = size(stokes.P)
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
     check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
+        dt₀, phases, rheology, thermal.T, stokes.P, args,
+        particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
 end
@@ -547,9 +551,10 @@ function JR2D.subgrid_characteristic_time!(
         stokes::JustRelax.StokesArrays,
         di;
         args = (;),
+        enthalpy::Bool = false,
     ) where {N}
     return subgrid_characteristic_time!(
-        subgrid_arrays, particles, dt₀, phases, rheology, thermal, stokes, di; args
+        subgrid_arrays, particles, dt₀, phases, rheology, thermal, stokes, di; args, enthalpy
     )
 end
 

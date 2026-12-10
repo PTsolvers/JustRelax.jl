@@ -242,6 +242,16 @@ function apply_interior_dirichlet!(V, R, bc)
     return nothing
 end
 
+# `mask`, shaped like the residual `R`, without the rows of the velocities that `bc` prescribes:
+# their residual is zero by construction and would only dilute a root-mean-square norm.
+function exclude_dirichlet(mask, R, bc)
+    has_dirichlet(bc) || return mask
+    I = ntuple(d -> 2:(size(R, d) + 1), ndims(R))
+    out = copy(mask) # keeps the array type of `mask`, which the solvers expect for every component
+    out .&= iszero.(view(bc.mask.mask, I...))
+    return out
+end
+
 """
     velocity_dirichlet(bcs)
 

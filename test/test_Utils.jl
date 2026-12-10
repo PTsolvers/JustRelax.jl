@@ -18,7 +18,14 @@ import JustRelax.JustRelax2D:
     sum_mpi,
     norm_mpi,
     minimum_mpi,
-    maximum_mpi
+    maximum_mpi,
+    masked_count_mpi,
+    masked_rms_mpi,
+    owned_cells,
+    free_count_mpi,
+    stress_scale,
+    continuity_velocity_scale,
+    dyrel_inner_tolerance
 
 using ParallelStencil, ParallelStencil.FiniteDifferences2D
 const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
@@ -173,6 +180,35 @@ end
         @test norm_mpi(stokes.viscosity.η) === 4.0
         @test minimum_mpi(stokes.viscosity.η) === 1.0
         @test maximum_mpi(stokes.viscosity.η) === 1.0
+
+        # a uniform residual has the root-mean-square value of each entry; the entry outside the
+        # trimmed mask does not count
+        for (dims, trim) in (((5, 4), (1, 1)), ((5, 4, 6), (1, 1, 1)))
+            R = fill(3.0, dims)
+            R[1] = 1.0e3
+            R = PTArray(backend)(R)
+            mask = owned_cells(R, trim)
+            n = masked_count_mpi(mask, "R")
+            @test n == prod(dims .- 2 .* trim)
+            @test masked_rms_mpi(mask, R, n) ≈ 3.0
+            @test masked_rms_mpi(mask, R, PTArray(backend)(fill(2.0, dims)), n) ≈ 6.0
+        end
+        @test_throws "the norm of Rx includes no entries" masked_count_mpi(
+            PTArray(backend)(zeros(Bool, 4, 4)), "Rx"
+        )
+        # a component whose every row is prescribed counts as a zero norm; an empty mask still throws
+        full, free = PTArray(backend)(ones(Bool, 4, 4)), PTArray(backend)(zeros(Bool, 4, 4))
+        @test free_count_mpi(full, free, "Rx") == 1
+        @test_throws "the norm of Rx includes no entries" free_count_mpi(free, free, "Rx")
+
+        # a velocity of 1e-10 m/s sets the continuity scale; only a field at rest falls to the floor
+        @test continuity_velocity_scale(1.0e-10, 1.0e8, 1.0e5, 1.0e22, 1.0e-6) == 1.0e-10
+        @test 0 < continuity_velocity_scale(0.0, 1.0e8, 1.0e5, 1.0e22, 1.0e-6) < 1.0e-16
+        @test_throws "the velocity scale of the residual check is NaN" continuity_velocity_scale(NaN, 1.0, 1.0, 1.0, 1.0e-6)
+        @test_throws "the stress scale of the residual check is NaN" stress_scale(NaN, 1.0, 10.0, 1.0e-6)
+        # the inner tolerance follows the momentum error alone, floored at ϵ
+        @test dyrel_inner_tolerance((1.0e-3, 2.0e-3), 0.1, 1.0e-8) ≈ 2.0e-4
+        @test dyrel_inner_tolerance((0.0, 0.0), 0.1, 1.0e-8) == 1.0e-8
 
         # 3D case
         ni = nx, ny, nz

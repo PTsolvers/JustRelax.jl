@@ -176,7 +176,8 @@ function _solve_DYREL!(
     weightP = owned_cells(stokes.R.RP)
     weightη = owned_cells.((stokes.viscosity.η, stokes.viscosity.ηv))
     nR = ntuple(d -> free_count_mpi(weightV[d], weightR[d], ("Rx", "Ry", "Rz")[d]), dim)
-    nP = masked_count_mpi(weightP, "RP")
+    weightRP = without_free_surface_row(weightP, flow_bcs, dim)
+    nP = masked_count_mpi(weightRP, "RP")
     Vi = velocity_unknowns(@velocity(stokes), residuals, dim)
     lx, lx_dx = residual_lengths(grid)
 
@@ -264,7 +265,7 @@ function _solve_DYREL!(
         # velocity scale, both over the domain length, so that ϵ does not depend on the units.
         σ_scale, Vspan = residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ)
         errV = ntuple(d -> masked_rms_mpi(weightR[d], residuals[d], nR[d]) * lx / σ_scale, dim)
-        RP_rms = masked_rms_mpi(weightP, stokes.R.RP, nP)
+        RP_rms = masked_rms_mpi(weightRP, stokes.R.RP, nP)
         errPt = RP_rms * lx / Vspan
         err = maximum((errV..., errPt, errη))
         itAA, err_PH_prev = anderson_restart(itAA, err, err_PH_prev)

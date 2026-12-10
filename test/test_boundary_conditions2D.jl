@@ -278,6 +278,10 @@ end
                 @test stokes.P[:, end] ≈ -100.0 .+ 2.0 .* (dytop / 2 .+ dt .* Vy[2:(end - 1), end])
                 @test all(iszero, stokes.R.RP[:, end])
                 @test all(isone, stokes.R.RP[:, 1:(end - 1)])
+                # the continuity norm skips the top row the closure zeroes
+                w = JustRelax2D.without_free_surface_row(trues(ni), flow_bcs, Val(2))
+                @test !any(w[:, end]) && all(w[:, 1:(end - 1)])
+                @test JustRelax2D.without_free_surface_row(w, VelocityBoundaryConditions(), Val(2)) === w
             else
                 @test true === true
             end

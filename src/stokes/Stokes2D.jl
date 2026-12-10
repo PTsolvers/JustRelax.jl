@@ -242,7 +242,8 @@ function _solve!(
     # the residual norms count each overlap entry on its owner only
     weightRx, weightRy = map(R -> owned_cells(R, (1, 1)), @residuals(stokes.R))
     weightRP = owned_cells(stokes.R.RP)
-    nRx, nRy, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRP), ("Rx", "Ry", "RP"))
+    weightRP_norm = without_free_surface_row(weightRP, flow_bcs, Val(2))
+    nRx, nRy, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRP_norm), ("Rx", "Ry", "RP"))
     Vi = velocity_unknowns(@velocity(stokes), @residuals(stokes.R), 2)
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
@@ -354,7 +355,7 @@ function _solve!(
             errs = (
                 masked_rms_mpi(weightRx, stokes.R.Rx, nRx),
                 masked_rms_mpi(weightRy, stokes.R.Ry, nRy),
-                masked_rms_mpi(weightRP, stokes.R.RP, nRP),
+                masked_rms_mpi(weightRP_norm, stokes.R.RP, nRP),
             )
 
             push!(norm_Rx, errs[1])
@@ -468,7 +469,8 @@ function _solve!(
     # the residual norms count each overlap entry on its owner only
     weightRx, weightRy = map(R -> owned_cells(R, (1, 1)), @residuals(stokes.R))
     weightRP = owned_cells(stokes.R.RP)
-    nRx, nRy, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRP), ("Rx", "Ry", "RP"))
+    weightRP_norm = without_free_surface_row(weightRP, flow_bcs, Val(2))
+    nRx, nRy, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRP_norm), ("Rx", "Ry", "RP"))
     Vi = velocity_unknowns(@velocity(stokes), @residuals(stokes.R), 2)
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
@@ -651,7 +653,7 @@ function _solve!(
             errs = (
                 masked_rms_mpi(weightRx, stokes.R.Rx, nRx),
                 masked_rms_mpi(weightRy, stokes.R.Ry, nRy),
-                masked_rms_mpi(weightRP, stokes.R.RP, nRP),
+                masked_rms_mpi(weightRP_norm, stokes.R.RP, nRP),
             )
 
             push!(norm_Rx, errs[1])

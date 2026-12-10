@@ -69,6 +69,15 @@ end
     return nothing
 end
 
+# `weight` without the top cells the free-surface closure prescribes: their RP is zeroed and must not
+# count in the continuity norm
+function without_free_surface_row(weight, bcs::AbstractFlowBoundaryConditions, ::Val{N}) where {N}
+    (bcs.free_surface && on_top_rank(Val(N))) || return weight
+    weight = copy(weight)
+    selectdim(weight, N, lastindex(weight, N)) .= false
+    return weight
+end
+
 # the closure fixes the top-cell pressure, so its corrections (RP, ΔPψ, DYREL's θc) are zeroed
 function free_surface_pressure_bcs!(
         stokes, bcs::AbstractFlowBoundaryConditions, ρg, di, dt, ::Val{2}, θc = nothing

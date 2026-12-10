@@ -36,6 +36,8 @@ import JustRelax:
     periodic_dims,
     flow_bcs_of,
     check_periodic_bcs,
+    check_velocity_dirichlet,
+    velocity_dirichlet,
     reject_periodic_bcs
 
 import JustRelax: normal_stress, shear_stress, shear_vorticity, grid_stress, unwrap
@@ -512,12 +514,14 @@ function JR3D.subgrid_characteristic_time!(
         thermal::JustRelax.ThermalArrays,
         stokes::JustRelax.StokesArrays;
         args = (;),
+        enthalpy::Bool = false,
     )
     ni = size(stokes.P)
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
     check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases.center, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
+        dt₀, phases.center, rheology, thermal.T, stokes.P, args,
+        particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
 end
@@ -531,12 +535,14 @@ function JR3D.subgrid_characteristic_time!(
         thermal::JustRelax.ThermalArrays,
         stokes::JustRelax.StokesArrays;
         args = (;),
+        enthalpy::Bool = false,
     ) where {N}
     ni = size(stokes.P)
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
     check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases, rheology, thermal.T, stokes.P, args, particle_cell_spacing(particles)
+        dt₀, phases, rheology, thermal.T, stokes.P, args,
+        particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
 end
@@ -558,22 +564,6 @@ end
 
 function JR3D.compute_shear_heating!(
         ::AMDGPUBackendTrait, thermal, stokes, phase_ratios::JustPIC.PhaseRatios, rheology, dt
-    )
-    ni = size(thermal.shear_heating)
-    @parallel (@idx ni) compute_shear_heating_kernel!(
-        thermal.shear_heating,
-        @tensor_center(stokes.τ),
-        @tensor_center(stokes.τ_o),
-        @strain(stokes),
-        phase_ratios.center,
-        rheology,
-        dt,
-    )
-    return nothing
-end
-
-function JR3D.compute_shear_heating!(
-        ::AMDGPUBackendTrait, thermal, stokes, phase_ratios, rheology, dt
     )
     ni = size(thermal.shear_heating)
     @parallel (@idx ni) compute_shear_heating_kernel!(
@@ -633,6 +623,26 @@ function JR3D.rotate_stress!(
     )
     rotate_stress!(τ_particles, stokes, particles, dt)
     return nothing
+end
+
+# marker surface
+function JR3D.update_phases_given_markersurface!(
+        phase,
+        surf::MarkerSurface{ROCBackend},
+        particles::Particles{ROCBackend},
+        air_phase,
+    )
+    return update_phases_given_markersurface!(phase, surf, particles, air_phase, ())
+end
+
+function JR3D.update_phases_given_markersurface!(
+        phase,
+        surf::MarkerSurface{ROCBackend},
+        particles::Particles{ROCBackend},
+        air_phase,
+        args::NTuple{N, Any},
+    ) where {N}
+    return update_phases_given_markersurface!(phase, surf, particles, air_phase, args)
 end
 
 # Phase ratios with arrays

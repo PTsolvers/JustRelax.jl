@@ -6,7 +6,9 @@ Dispatch pseudo-transient thermal diffusion to the backend associated with
 
 See the `_heatdiffusion_PT!` methods below for the supported argument groups:
 constant `K` and `ρCp` fields, or rheology-driven properties with optional phase
-ratios and Stokes fields for adiabatic heating.
+ratios and Stokes fields for adiabatic heating. The keyword arguments are passed
+bundled as `kwargs = (; phase, iterMax, …)`; `enthalpy = true` selects the
+enthalpy formulation of the energy storage term (default `false`).
 """
 function heatdiffusion_PT!(thermal, args...; kwargs)
     return heatdiffusion_PT!(backend(thermal), thermal, args...; kwargs = kwargs)
@@ -18,7 +20,7 @@ end
 
 """
     _heatdiffusion_PT!(thermal, pt_thermal, thermal_bc, K, ρCp, dt, grid;
-        igg, b_width, iterMax, nout, verbose)
+        igg, b_width, iterMax, nout, verbose, enthalpy)
 
 Solve the heat equation with pseudo-transient iterations using precomputed,
 cell-centered material properties.
@@ -27,6 +29,9 @@ cell-centered material properties.
 field on the thermal grid. `pt_thermal` supplies the pseudo-transient
 coefficients, `thermal_bc` applies the temperature boundary conditions after
 each update, and `grid` provides metric terms and halo layout.
+
+Only `enthalpy = false` is supported here; `enthalpy = true` throws an
+`ArgumentError`, because enthalpy is evaluated from material parameters.
 
 Returns a named tuple containing the iteration numbers and residual norms
 sampled every `nout` iterations.
@@ -44,7 +49,13 @@ function _heatdiffusion_PT!(
         iterMax = 50.0e3,
         nout = 1.0e3,
         verbose = true,
-        kwargs...,
+        bc_flux = physical_boundary_flux(thermal_bc.constant_flux, Val(ndims(thermal.H))),
+        enthalpy::Bool = false,
+    )
+    enthalpy && throw(
+        ArgumentError(
+            "enthalpy = true requires material parameters: call heatdiffusion_PT! with `rheology` and `args` instead of precomputed `K` and `ρCp` arrays.",
+        ),
     )
     _di = grid._di
     _dt = inv(dt)
@@ -79,7 +90,8 @@ function _heatdiffusion_PT!(
                 K,
                 pt_thermal.θr_dτ,
                 _di,
-                thermal_bc.constant_flux,
+                bc_flux,
+                thermal_bc.periodic,
             )
             update_T(
                 nothing,
@@ -154,7 +166,7 @@ end
 
 """
     _heatdiffusion_PT!(thermal, pt_thermal, thermal_bc, rheology, args, dt, grid;
-        igg, phase, stokes, b_width, iterMax, nout, verbose)
+        igg, phase, stokes, b_width, iterMax, nout, verbose, enthalpy)
 
 Solve the heat equation with pseudo-transient iterations using thermal
 properties derived from `rheology`.
@@ -163,8 +175,22 @@ properties derived from `rheology`.
 Entries sized like the thermal cell centers are read as-is; larger entries are offset by
 one to skip their ghost nodes. When `phase` is provided, pseudo-transient
 coefficients are recomputed from the local phase ratios each iteration. When
-`stokes` is provided, `thermal.adiabatic` is refreshed before the iteration loop
-to include the adiabatic heating contribution.
+`stokes` is provided, `thermal.adiabatic` is set to `α DP/Dt = α ((P - P0) / Δt + u·∇P)`
+before the iteration loop, and the heat equation gains the adiabatic heating `α T DP/Dt`.
+`stokes.P` must be initialized, and the script must not advect it. With `stokes`, the
+thermal boundary conditions may be periodic in the horizontal directions only, because the
+pressure is not periodic in the vertical direction under gravity.
+
+`enthalpy` sets how stored energy is computed; temperature remains the solved
+field and temperature boundary conditions apply unchanged in both. What each
+formulation conserves, and when to use it, is described in
+[Latent heat and the thermal formulation](@ref).
+
+- `enthalpy = false` (default): storage `ρCp (T - Told) / Δt`, with `ρCp` at the current iterate.
+- `enthalpy = true`: storage `ΔE / Δt`, with
+  `ΔE = ρ(Told, P) [h(T) - h(Told) + Q_L (ϕ(T) - ϕ(Told))]`. After the solve,
+  `thermal.ΔE` holds `ΔE` at the returned temperature and `thermal.capacity` the last
+  capacity of the update.
 
 Returns a named tuple containing the sampled iteration counts and residual
 history.
@@ -184,8 +210,11 @@ function _heatdiffusion_PT!(
         iterMax = 50.0e3,
         nout = 1.0e3,
         verbose = true,
-        kwargs...,
+        bc_flux = physical_boundary_flux(thermal_bc.constant_flux, Val(ndims(thermal.H))),
+        enthalpy::Bool = false,
     )
+    formulation = Val(enthalpy)
+    enthalpy && fill!(thermal.capacity, 0)
 
     _di = grid._di
     _dt = inv(dt)
@@ -199,7 +228,13 @@ function _heatdiffusion_PT!(
     phases = get_phase(phase)
     phase_flux = get_phase_fluxes(phase, ni)
 
-    adiabatic_heating!(thermal, stokes, rheology, phases, _dt)
+    if !isnothing(stokes) && thermal_bc.periodic.bot
+        throw(ArgumentError("adiabatic heating requires non-periodic thermal boundary conditions in the vertical direction: the pressure is not periodic under gravity"))
+    end
+    periodic = JustRelax._periodic_dims(thermal_bc.periodic, Val(length(ni)))
+    adiabatic_heating!(thermal, stokes, rheology, phases, _dt, grid.di.center, periodic)
+    # the pressure stencil is one-sided at each rank edge
+    isnothing(stokes) || update_halo!(thermal.adiabatic)
 
     iter_count = Int64[]
     norm_ResT = Float64[]
@@ -217,8 +252,7 @@ function _heatdiffusion_PT!(
 
     while err > ϵ && iter < iterMax
         wtime0 += @elapsed begin
-            !isnothing(phase) &&
-                update_pt_thermal_arrays!(pt_thermal, phase, rheology, args, _dt)
+            update_pt_thermal_arrays!(pt_thermal, formulation, thermal, phase, rheology, args, _dt)
 
             @parallel flux_range(ni...) compute_flux!(
                 @qT(thermal)...,
@@ -229,7 +263,8 @@ function _heatdiffusion_PT!(
                 pt_thermal.θr_dτ,
                 grid._di,
                 args,
-                thermal_bc.constant_flux,
+                bc_flux,
+                thermal_bc.periodic,
             )
             update_T(
                 nothing,
@@ -243,6 +278,7 @@ function _heatdiffusion_PT!(
                 _di.vertex,
                 ni,
                 args,
+                formulation,
             )
             thermal_bcs!(thermal, thermal_bc)
             # the flux kernel treats each rank edge as a domain boundary
@@ -252,23 +288,22 @@ function _heatdiffusion_PT!(
         iter += 1
 
         if iter % nout == 0
-            wtime0 += @elapsed begin
-                @parallel residual_range(ni...) check_res!(
-                    thermal.ResT,
-                    thermal.T,
-                    thermal.Told,
-                    @qT2(thermal)...,
-                    thermal.H,
-                    thermal.shear_heating,
-                    thermal.adiabatic,
-                    rheology,
-                    phases,
-                    thermal_bc.dirichlet,
-                    _dt,
-                    _di.vertex,
-                    args,
-                )
-            end
+            wtime0 += @elapsed @parallel (@idx ni...) check_res!(
+                thermal.ResT,
+                thermal.T,
+                thermal.Told,
+                @qT2(thermal)...,
+                thermal.H,
+                thermal.shear_heating,
+                thermal.adiabatic,
+                rheology,
+                phases,
+                thermal_bc.dirichlet,
+                _dt,
+                _di.vertex,
+                args,
+                formulation,
+            )
 
             err = masked_norm_mpi(weightT, thermal.ResT) * _sq_len_RT
 
@@ -290,6 +325,7 @@ function _heatdiffusion_PT!(
     end
 
     @parallel update_ΔT!(thermal.ΔT, thermal.T, thermal.Told)
+    enthalpy && @parallel (@idx ni) update_ΔE!(thermal.ΔE, thermal.T, thermal.Told, rheology, phases, args)
     return (iter_count = iter_count, norm_ResT = norm_ResT)
 end
 
@@ -305,6 +341,23 @@ function _heatdiffusion_PT!(
     ) where {N}
     grid = JustRelax.legacy_uniform_grid(size(thermal.H), di)
     return _heatdiffusion_PT!(thermal, pt_thermal, thermal_bc, rheology, args, dt, grid; kwargs...)
+end
+
+# Prescribed fluxes act on physical boundaries only: a face shared with another MPI rank
+# carries the flux computed from the halo. Computed as a keyword default of
+# `_heatdiffusion_PT!` so the solver body specializes on the resulting face types.
+function physical_boundary_flux(bc_flux, ::Val{N}) where {N}
+    ImplicitGlobalGrid.grid_is_initialized() || return bc_flux
+    neighbors = ImplicitGlobalGrid.global_grid().neighbors
+    side = (; left = 1, right = 2, front = 1, back = 2, bot = 1, top = 2)
+    dim = N == 2 ? (; left = 1, right = 1, front = 3, back = 3, bot = 2, top = 2) :
+        (; left = 1, right = 1, front = 2, back = 2, bot = 3, top = 3)
+    faces = keys(bc_flux)
+    return NamedTuple{faces}(
+        map(faces, values(bc_flux)) do k, v
+            neighbors[side[k], dim[k]] == MPI.PROC_NULL ? v : false
+        end
+    )
 end
 
 @inline flux_range(nx, ny) = @idx (nx + 1, ny + 1)

@@ -203,11 +203,14 @@ end
         )
         @test all(A -> all(isfinite, Array(A)), (stokes.R.Rx, stokes.R.Ry, stokes.R.Rz))
 
+        faces = (left = true, right = true, front = true, back = true, top = true, bot = true)
+        no_dirichlet = VelocityBoundaryConditions(; free_slip = faces, no_slip = map(!, faces)).dirichlet
+
         @parallel (@idx local_ni) JR3K.compute_PH_residual_V!(
             stokes.R.Rx, stokes.R.Ry, stokes.R.Rz,
             stokes.V.Vx, stokes.V.Vy, stokes.V.Vz,
             stokes.P, stokes.ΔPψ, @stress(stokes)..., ρg...,
-            grid._di.center, grid._di.vertex, 0.0,
+            grid._di.center, grid._di.vertex, 0.0, no_dirichlet,
         )
         @test all(A -> all(isfinite, Array(A)), (stokes.R.Rx, stokes.R.Ry, stokes.R.Rz))
 
@@ -240,7 +243,7 @@ end
             dyrel.αVx, dyrel.αVy, dyrel.αVz,
             dyrel.βVx, dyrel.βVy, dyrel.βVz,
             dyrel.dτVx, dyrel.dτVy, dyrel.dτVz,
-            grid._di.center, grid._di.vertex, 0.0,
+            grid._di.center, grid._di.vertex, 0.0, no_dirichlet,
         )
         @test all(A -> all(Array(A) .≈ -1.0), residuals)
         @test all(A -> all(Array(A) .≈ -1.0), dVdτ)
@@ -263,7 +266,7 @@ end
             stokes.R.Rx, stokes.R.Ry, stokes.R.Rz,
             stokes.V.Vx, stokes.V.Vy, stokes.V.Vz,
             stokes.P, stokes.ΔPψ, @stress(stokes)..., ρg...,
-            grid._di.center, grid._di.vertex, 0.5,
+            grid._di.center, grid._di.vertex, 0.5, no_dirichlet,
         )
         expected_correction = 2.0 * grid._di.center[3] * 0.5
         @test Array(stokes.R.Rx) ≈ Array(PH_unstabilized[1])
@@ -281,7 +284,7 @@ end
             dyrel.αVx, dyrel.αVy, dyrel.αVz,
             dyrel.βVx, dyrel.βVy, dyrel.βVz,
             dyrel.dτVx, dyrel.dτVy, dyrel.dτVz,
-            grid._di.center, grid._di.vertex, 0.0,
+            grid._di.center, grid._di.vertex, 0.0, no_dirichlet,
         )
         DR_unstabilized = map(copy, residuals)
         @parallel (@idx local_ni) JR3K.compute_DR_residual_update_V!(
@@ -293,7 +296,7 @@ end
             dyrel.αVx, dyrel.αVy, dyrel.αVz,
             dyrel.βVx, dyrel.βVy, dyrel.βVz,
             dyrel.dτVx, dyrel.dτVy, dyrel.dτVz,
-            grid._di.center, grid._di.vertex, 0.5,
+            grid._di.center, grid._di.vertex, 0.5, no_dirichlet,
         )
         @test Array(stokes.R.Rx) ≈ Array(DR_unstabilized[1])
         @test Array(stokes.R.Ry) ≈ Array(DR_unstabilized[2])
@@ -431,11 +434,17 @@ end
         @test iszero(out[17])
     end
 
-    @testset "Gershgorin shear staggering G=$G" for G in (Inf, 0.2, 5.0)
+    @testset "Gershgorin shear staggering G=$G, stretched=$stretched" for G in (Inf, 0.2, 5.0), stretched in (false, true)
         η_host = [10.0^mod(i + 2j + 3k, 4) for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
         γ_host = [isodd(i + j + k) ? 0.01 : 1000.0 for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
         copyto!(stokes.viscosity.η, η_host)
-        grid = Geometry(ni, (1.7, 2.9, 5.3))
+        # Stretched: irregular widths in every direction, so neighbors of a row differ in size.
+        stretched_nodes(n, l) = l .* cumsum([0.0; [1.0 + 0.9 * isodd(i) + 0.4 * i for i in 1:n]]) ./ sum(1.0 + 0.9 * isodd(i) + 0.4 * i for i in 1:n)
+        grid = if stretched
+            Geometry(PTArray(backend), stretched_nodes.(ni, (1.7, 2.9, 5.3))...; distributed = false)
+        else
+            Geometry(ni, (1.7, 2.9, 5.3))
+        end
         dyrel = JustRelax3D.DYREL(backend, ni; CFL = 0.99)
         copyto!(dyrel.γ_eff, γ_host)
         gersh_rheology = (
@@ -460,7 +469,8 @@ end
         ηxz(i, j, k) = JustRelax.JustRelax3D._ηve_xz(η_host, xz, gersh_rheology, dt, ni, nonperiodic, i, j, k)
         ηxy(i, j, k) = JustRelax.JustRelax3D._ηve_xy(η_host, xy, gersh_rheology, dt, ni, nonperiodic, i, j, k)
         i, j, k = 2, 2, 3
-        _dx, _dy, _dz = grid._di.center
+        # closed-form entries for uniform spacing; the row sums below cover both grids
+        _dx, _dy, _dz = stretched ? (1.0, 1.0, 1.0) : grid._di.center
         _dx2, _dy2, _dz2 = _dx^2, _dy^2, _dz^2
         _dxdy, _dxdz, _dydz = _dx * _dy, _dx * _dz, _dy * _dz
 
@@ -506,12 +516,14 @@ end
 
         D = map(Array, (dyrel.Dx, dyrel.Dy, dyrel.Dz))
         λmax = map(Array, (dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz))
-        @test D[1][i, j, k] ≈ expected_Dx
-        @test D[2][i, j, k] ≈ expected_Dy
-        @test D[3][i, j, k] ≈ expected_Dz
-        @test λmax[1][i, j, k] ≈ expected_Cx / expected_Dx
-        @test λmax[2][i, j, k] ≈ expected_Cy / expected_Dy
-        @test λmax[3][i, j, k] ≈ expected_Cz / expected_Dz
+        if !stretched
+            @test D[1][i, j, k] ≈ expected_Dx
+            @test D[2][i, j, k] ≈ expected_Dy
+            @test D[3][i, j, k] ≈ expected_Dz
+            @test λmax[1][i, j, k] ≈ expected_Cx / expected_Dx
+            @test λmax[2][i, j, k] ≈ expected_Cy / expected_Dy
+            @test λmax[3][i, j, k] ≈ expected_Cz / expected_Dz
+        end
 
         if backend == CPUBackend
             @testset "actual operator row sums" begin

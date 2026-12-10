@@ -60,10 +60,36 @@ bcs = VelocityBoundaryConditions(;
 ```
 
 A face can carry at most one of `no_slip`, `free_slip`, and `periodic`;
-the constructor throws otherwise. A periodic top face is also incompatible with
-`free_surface=true`. Faces where all three are `false` are left untouched by
-`flow_bcs!`, which is how a prescribed velocity or displacement is imposed: the
-caller writes those boundary and ghost values itself.
+the constructor throws otherwise. `free_surface=true` requires a free-slip top
+face, which also rules out a periodic one. Faces where all three are `false` are
+left untouched by `flow_bcs!`, which is how a prescribed velocity or
+displacement is imposed: the caller writes those boundary and ghost values
+itself.
+
+### Free surface at the top boundary
+
+`free_surface=true` makes the top boundary a free surface in `solve_DYREL!`
+(2D and 3D) and in the 2D viscous `solve!`; the other solvers reject the flag,
+and the variational ones carry free surfaces through `RockRatio` instead. The
+top unknowns are eliminated: the surface vertical velocity makes each top cell
+divergence-free, the tangential ghost velocities make the surface free of shear
+stress, and the top-cell pressure is the normal deviatoric stress plus the
+weight of the half cell above its center, `P = τn + ρg (Δz/2 + dt Vn)`, where
+`dt` enters only with the solver's free-surface stabilization. The closure
+therefore treats the top cells as incompressible: it ignores their
+compressibility, thermal expansion, and volume sources, which suits a top layer
+of sticky air. The velocity operator stays symmetric, and DYREL's Gershgorin
+estimates bound it when the penalty in the top cells is at least `8η/3`, which
+the default global penalty meets when the top layer is weak.
+
+With a closed top, the solvers do not fix the absolute pressure: the
+Powell–Hestenes passes keep the volume-weighted mean of the initial pressure, so
+the pressure level is whatever the initial guess sets. This matters for
+pressure-dependent rheology with sticky air, where an initial lithostatic
+pressure measured from the top of the air rather than from the rock surface
+shifts the yield stress everywhere. Either set `free_surface=true`, which pins
+the level at the top of the air, or initialize the pressure from the rock
+surface.
 
 ### Periodic boundaries in the Stokes solvers
 
@@ -92,12 +118,14 @@ For the variational solver the volume fractions have to be periodic too: on the
 periodic direction are the same plane and must carry the same fraction,
 otherwise the reduced space itself is not periodic.
 
-Two further restrictions are checked at solve time: the periodic direction must
-have uniform grid spacing (the seam face spans the wrap, so one spacing value has
-to describe it), and the run must be on a single MPI rank. In particular, do
+Two further restrictions are checked at solve time. A nonuniform grid must be
+built with its periodic directions marked, `Geometry(TA, xv, yv; periodic = (true, false))`,
+so that the velocity ghost nodes are the wrapped boundary cells and the seam
+spacing is the distance between them; the uniform `Geometry(ni, li)` needs
+nothing extra. And the run must be on a single MPI rank. In particular, do
 *not* pass `periodx`/`periody`/`periodz` to `init_global_grid` for these models:
 ImplicitGlobalGrid then reports a global grid shrunk by the halo overlap, which
-is the count the residual norms are normalised by. The periodicity is carried
+does not match the `Geometry` the solver is given. The periodicity is carried
 entirely by the velocity boundary conditions.
 
 For what a periodic direction changes inside the solver — the seam momentum row,
@@ -163,6 +191,30 @@ Also for the displacement formulation it is important that the displacement is c
 displacement2velocity!(stokes, dt) # convert displacement to velocity
 update_halo!(@velocity(stokes)...)
 ```
+
+## Prescribed velocities inside the domain
+
+To hold the velocity fixed inside the domain, for example a block pushed at plate velocity,
+pass a mask per velocity component to `dirichlet`. A mask is sized like its component
+(`(nx+1, ny+2)` for `Vx`, `(nx+2, ny+1)` for `Vy`) and is 1 where the velocity is
+prescribed. Only interior nodes are held; mask entries on the walls and ghost nodes are not
+enforced.
+
+```julia
+flow_bcs = VelocityBoundaryConditions(;
+    free_slip = (left = true, right = true, top = true, bot = true),
+    dirichlet = (;
+        Vx = (; constant = 5.0e-2 / (365.25 * 24 * 3600), mask = mask_x), # 5 cm/yr
+        Vy = (; constant = 0.0, mask = mask_y),
+    ),
+)
+```
+
+Omitted components are unconstrained. For a value that varies in space, pass
+`DirichletBoundaryCondition(value, Mask(mask))`. Interior Dirichlet velocities are supported
+by the 2D `solve_DYREL!` and `solve_VariationalDYREL!`. In the latter, they
+are not imposed at nodes that the rock ratio passed to the solve marks as air, so a box that
+the free surface moves through is held only where it is rock.
 
 # Thermal Boundary Conditions
 
@@ -307,6 +359,11 @@ velocity halos.
 Use `constant_flux` to prescribe flux values in the pseudo-transient heat diffusion
 solver. These values are consumed by the PT `compute_flux!` kernels, not by
 `thermal_bcs!`.
+
+A `constant_flux` face cannot also carry `no_flux` or `constant_value`. Because
+`no_flux.left` defaults to `true`, pass `no_flux` explicitly when prescribing a flux
+on the left face. Under MPI, the prescribed flux is applied only on physical domain
+boundaries, not on faces shared with another rank.
 
 ```julia
 thermal_bc = TemperatureBoundaryConditions(;

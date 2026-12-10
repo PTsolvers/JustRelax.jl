@@ -830,6 +830,10 @@ function maximum_mpi(A)
     return MPI.Allreduce(max_l, MPI.MAX, MPI.COMM_WORLD)
 end
 
+function maximum_mpi(f::F, A, Bs...) where {F <: Function}
+    return MPI.Allreduce(mapreduce(f, max, A, Bs...), MPI.MAX, MPI.COMM_WORLD)
+end
+
 @inline global_grid_size(::Val{2}) = nx_g(), ny_g()
 @inline global_grid_size(::Val{3}) = nx_g(), ny_g(), nz_g()
 @inline global_grid_size(::Val{N}) where {N} = error("Unsupported dimension $N")
@@ -844,3 +848,103 @@ for (f1, f2) in zip(
 end
 masked_norm_mpi(mask, A) = sqrt(sum_mpi((m, a) -> m ? abs2(a) : zero(abs2(a)), mask, A))
 masked_norm_mpi(mask, A, B) = sqrt(sum_mpi((m, a, b) -> m ? abs2(a * b) : zero(abs2(a * b)), mask, A, B))
+
+"""
+    masked_count_mpi(mask, name)
+
+Number of `true` entries of `mask` across all MPI processes. Throws an `ArgumentError` that
+names the residual `name` when the mask selects no entry, since a norm over no entries cannot
+measure convergence.
+"""
+function masked_count_mpi(mask, name)
+    n = sum_mpi(mask)
+    iszero(n) && throw(ArgumentError("the norm of $name includes no entries: its mask is false everywhere in the global domain"))
+    return n
+end
+
+# Count of `free`, the mask `full` without its prescribed velocities. A component whose every row is
+# prescribed has a zero norm, so its count is clamped to one; only an empty `full` is an error.
+function free_count_mpi(full, free, name)
+    masked_count_mpi(full, name)
+    return max(sum_mpi(free), 1)
+end
+
+"""
+    masked_rms_mpi(mask, A, n)
+    masked_rms_mpi(mask, A, B, n)
+
+Root-mean-square value of the entries of `A`, or of `A .* B`, that `mask` selects across all MPI
+processes: the masked L2 norm divided by `√n`, where `n = masked_count_mpi(mask, name)` is the
+number of selected entries. A residual of magnitude `a` at every selected entry has the value `a`,
+independent of the dimension, the resolution, and the number of processes.
+"""
+masked_rms_mpi(mask, A, n) = masked_norm_mpi(mask, A) / √n
+masked_rms_mpi(mask, A, B, n) = masked_norm_mpi(mask, A, B) / √n
+masked_maximum_mpi(mask, A) = maximum_mpi((m, a) -> m ? a : zero(a), mask, A)
+
+@inline function masked_extrema(mask, A)
+    lo = mapreduce((m, a) -> m ? a : typemax(a), min, mask, A)
+    hi = mapreduce((m, a) -> m ? a : typemin(a), max, mask, A)
+    if MPI.Initialized()
+        lo = MPI.Allreduce(lo, MPI.MIN, MPI.COMM_WORLD)
+        hi = MPI.Allreduce(hi, MPI.MAX, MPI.COMM_WORLD)
+    end
+    return lo, hi
+end
+
+@inline function masked_value_span(mask, A)
+    lo, hi = masked_extrema(mask, A)
+    return hi > lo ? hi - lo : zero(eltype(A))
+end
+
+@inline function masked_value_scale(mask, A)
+    lo, hi = masked_extrema(mask, A)
+    return hi > lo ? max(hi - lo, abs(hi), abs(lo)) : zero(eltype(A))
+end
+
+# Views of the velocity unknowns, shaped like `shapes[d]`: momentum row `i` along `d` drives
+# `V[d][i + 1]`, so ghost values are excluded and a periodic seam face is included. The views alias
+# the velocity arrays and stay current for a whole solve.
+velocity_unknowns(V, shapes, dim) = ntuple(
+    d -> @views(V[d][ntuple(k -> k == d ? (2:(1 + size(shapes[d], k))) : (2:(size(V[d], k) - 1)), dim)...]), dim
+)
+
+# Substitutes a unit scale for a pressure field that is identically zero up to roundoff, such as
+# that of a boundary-driven shear problem. The pressure span only sets the floors below.
+@inline nonzero_span(s) = abs(s) ≤ sqrt(eps(typeof(s))) ? one(s) : s
+
+# Stress the momentum residuals are measured against, over the domain length: the deviatoric
+# stress, not the pressure span, which is lithostatic under gravity and would loosen ϵ by
+# Pspan/τII. A field at rest has τII = 0 and a residual of hydrostatic roundoff, `≈ eps·Pspan/dx`;
+# the floor makes that read as `≈ 0.1ϵ`.
+@inline function stress_scale(τII_max, Pspan, lx_dx, ϵ)
+    σ = max(τII_max, min(one(ϵ), 10 * eps(typeof(ϵ)) / ϵ * lx_dx) * Pspan)
+    isfinite(σ) || error("the stress scale of the residual check is $σ: τII or P is not finite")
+    return iszero(σ) ? one(σ) : σ
+end
+
+# Velocity the continuity residual is measured against. A field at rest has no velocity scale;
+# the floor is the velocity a stress of `10eps/ϵ · Pspan` drives through the stiffest material.
+@inline function continuity_velocity_scale(Vscale, Pspan, lx, η_max, ϵ)
+    V = max(Vscale, min(one(Vscale), 10 * eps(typeof(Vscale)) / ϵ) * Pspan * lx / η_max)
+    isfinite(V) || error("the velocity scale of the residual check is $V: V, P, or η is not finite")
+    return iszero(V) ? one(V) : V
+end
+
+# Stress and velocity scales of the dimensionless Stokes errors: a momentum residual times
+# `lx / σ` and a continuity residual times `lx / V`. `weightP` selects the cells and `weightV[d]`
+# the velocity unknowns `Vi[d]`.
+function residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ)
+    Pspan = nonzero_span(masked_value_span(weightP, stokes.P))
+    σ = stress_scale(masked_maximum_mpi(weightP, stokes.τ.II), Pspan, lx_dx, ϵ)
+    V = continuity_velocity_scale(
+        maximum(map(masked_value_scale, weightV, Vi)), Pspan, lx, masked_maximum_mpi(weightP, stokes.viscosity.η), ϵ
+    )
+    return σ, V
+end
+
+# Domain length and its ratio to the smallest grid spacing, which the dimensionless errors use.
+residual_lengths(grid) = (grid.max_li, grid.max_li / minimum(minimum_mpi, grid.di.vertex))
+
+# Dimensionless error of a Stokes check from the RMS residuals `(R1, …, R_dim, RP)`.
+stokes_error(norms, lx, (σ, V)) = max(maximum(Base.front(norms)) * lx / σ, last(norms) * lx / V)

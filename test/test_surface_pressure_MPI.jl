@@ -9,7 +9,7 @@ function load_residual!(stokes, pressure, ϕ, grid)
     ρg = @zeros(ni...), @zeros(ni...)
     @parallel (@idx ni) JR.compute_PH_residual_V!(
         @residuals(stokes.R)..., @velocity(stokes)..., pressure, stokes.ΔPψ,
-        @stress(stokes)..., ρg..., ϕ, grid._di.center, grid._di.vertex, 0.0,
+        @stress(stokes)..., ρg..., ϕ, grid._di.center, grid._di.vertex, 0.0, VelocityBoundaryConditions().dirichlet,
     )
     return map(copy, @residuals(stokes.R))
 end
@@ -50,8 +50,7 @@ end
                 end
             end
             caller_field = copy(prescribed)
-            bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
-            pressure = JR.prepare_surface_pressure(stokes.P, prescribed, ϕ, bcs)
+            pressure = JR.prepare_surface_pressure(stokes.P, prescribed, ϕ)
             actual = load_residual!(stokes, pressure, ϕ, grid)
             @test prescribed == caller_field
             @test actual[1] ≈ reference[1] atol = 1.0e-12

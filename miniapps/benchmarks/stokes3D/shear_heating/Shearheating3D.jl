@@ -121,11 +121,11 @@ function main3D(igg; ar = 8, ny = 16, nx = ny * 8, nz = ny * 8, figdir = "figs3D
         free_slip = (left = true, right = true, top = true, bot = true, front = true, back = true),
         no_slip = (left = false, right = false, top = false, bot = false, front = false, back = false),
     )
-    ## Compression and not extension - fix this
+    # shortening in x and y, balanced by extension in z, so that the boundary velocities are divergence-free
     εbg = 5.0e-14
     stokes.V.Vx .= PTArray(backend)([ -(x - lx / 2) * εbg for x in xvi[1], _ in 1:(ny + 2), _ in 1:(nz + 2)])
     stokes.V.Vy .= PTArray(backend)([ -(y - ly / 2) * εbg for _ in 1:(nx + 2), y in xvi[2], _ in 1:(nz + 2)])
-    stokes.V.Vz .= PTArray(backend)([  (lz - abs(z)) * εbg for _ in 1:(nx + 2), _ in 1:(ny + 2), z in xvi[3]])
+    stokes.V.Vz .= PTArray(backend)([  (lz - abs(z)) * 2 * εbg for _ in 1:(nx + 2), _ in 1:(ny + 2), z in xvi[3]])
     flow_bcs!(stokes, flow_bcs) # apply boundary conditions
     update_halo!(@velocity(stokes)...)
 

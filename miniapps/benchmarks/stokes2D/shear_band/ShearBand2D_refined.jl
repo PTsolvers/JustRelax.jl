@@ -74,7 +74,7 @@ function main(xvi, igg; nx = 64, ny = 64, figdir = "model_figs")
     li = lx, ly       # domain length in x- and y-
     di = @. li / ni   # grid step in x- and -y
     origin = 0.0, 0.0 # origin coordinates
-    grid = Geometry(xvi...)
+    grid = Geometry(PTArray(backend), xvi...)
     # grid = Geometry(ni, li; origin = origin)
     (; xci) = grid # nodes at the center and vertices of the cells
 
@@ -127,7 +127,7 @@ function main(xvi, igg; nx = 64, ny = 64, figdir = "model_figs")
     radius = 0.1
     origin = 0.5, 0.5
     circle = GGU.Circle(origin, radius)
-    init_phases!(phase_ratios, xci, xvi, circle)
+    init_phases!(phase_ratios, xci, grid.xvi, circle)
 
     # STOKES ---------------------------------------------
     # Allocate arrays needed for every Stokes problem
@@ -204,10 +204,10 @@ function main(xvi, igg; nx = 64, ny = 64, figdir = "model_figs")
         ax2 = Axis(fig[2, 1], aspect = 1, title = L"E_{II}", titlesize = 35)
         ax3 = Axis(fig[1, 2], aspect = 1, title = L"\log_{10}(\varepsilon_{II})", titlesize = 35)
         ax4 = Axis(fig[2, 2], aspect = 1)
-        heatmap!(ax1, xci..., Array(stokes.τ.II), colormap = :batlow)
-        # heatmap!(ax2, xci..., Array(log10.(stokes.viscosity.η_vep)) , colormap=:batlow)
-        heatmap!(ax2, xci..., Array(stokes.EII_pl), colormap = :batlow)
-        heatmap!(ax3, xci..., Array(log10.(stokes.ε.II)), colormap = :batlow)
+        heatmap!(ax1, Array.(xci)..., Array(stokes.τ.II), colormap = :batlow)
+        # heatmap!(ax2, Array.(xci)..., Array(log10.(stokes.viscosity.η_vep)) , colormap=:batlow)
+        heatmap!(ax2, Array.(xci)..., Array(stokes.EII_pl), colormap = :batlow)
+        heatmap!(ax3, Array.(xci)..., Array(log10.(stokes.ε.II)), colormap = :batlow)
         lines!(ax2, xunit, yunit, color = :black, linewidth = 5)
         lines!(ax4, ttot, τII, color = :black)
         lines!(ax4, ttot, sol, color = :red)

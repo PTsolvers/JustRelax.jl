@@ -58,7 +58,7 @@ end
 
 # Grid constructor given 1D vertex coordinates arrays
 """
-    Geometry(TA, xvi::Vararg{<:AbstractVector, nDim}; distributed = ImplicitGlobalGrid.grid_is_initialized())
+    Geometry(TA, xvi::Vararg{<:AbstractVector, nDim}; distributed = ImplicitGlobalGrid.grid_is_initialized(), periodic)
     Geometry(xvi::NTuple{nDim, <:AbstractVector})
 
 Build a staggered grid from explicit vertex coordinates along each dimension.
@@ -75,6 +75,13 @@ grids, and the spacings derived from them, lie at the coordinates of the neighbo
 so a refined grid is continuous across ranks. Pass `distributed = false` to build the
 global grid on every rank.
 
+`di.center[d]` (and its inverse `_di.center[d]`) holds one entry per cell: entry `i < n` is
+the distance between the centers of cells `i` and `i + 1`, and entry `n` the distance across
+the seam from cell `n` to cell 1, `(di.vertex[d][1] + di.vertex[d][n]) / 2`. The velocity
+ghost nodes of a direction marked `true` in `periodic` (default: none) lie at the wrapped
+centers of the opposite boundary cells, so the staggered spacings across a periodic seam
+match the interior ones; otherwise they mirror the boundary cell centers.
+
 # Arguments
 - `TA`: Array constructor used to materialize the coordinate arrays, for example `Array`
   or a backend-specific array type.
@@ -83,15 +90,20 @@ global grid on every rank.
 # Keyword Arguments
 - `distributed`: Return the local subdomain of the MPI rank. Default:
   `ImplicitGlobalGrid.grid_is_initialized()`.
+- `periodic`: One `Bool` per dimension marking periodic directions. Default: all `false`.
 """
 function Geometry(
-        TA::Type{A}, xvi::Vararg{T, nDim}; distributed::Bool = ImplicitGlobalGrid.grid_is_initialized()
+        TA::Type{A}, xvi::Vararg{T, nDim};
+        distributed::Bool = ImplicitGlobalGrid.grid_is_initialized(),
+        periodic::NTuple{nDim, Bool} = ntuple(_ -> false, Val(nDim)),
     ) where {nDim, A <: AbstractArray, T <: AbstractVector}
-    grid = _geometry_from_vertices(TA, xvi...)
+    grid = _geometry_from_vertices(TA, xvi...; periodic)
     return distributed ? local_subdomain(grid) : grid
 end
 
-function _geometry_from_vertices(TA::Type{A}, xvi::Vararg{T, nDim}) where {nDim, A <: AbstractArray, T <: AbstractVector}
+function _geometry_from_vertices(
+        TA::Type{A}, xvi::Vararg{T, nDim}; periodic = ntuple(_ -> false, Val(nDim))
+    ) where {nDim, A <: AbstractArray, T <: AbstractVector}
     ni = length.(xvi) .- 1
     xci = ntuple(Val(nDim)) do i
         @views @. (xvi[i][1:(end - 1)] + xvi[i][2:end]) / 2
@@ -101,8 +113,8 @@ function _geometry_from_vertices(TA::Type{A}, xvi::Vararg{T, nDim}) where {nDim,
     max_li = reduce(max, li)
     origin = ntuple(i -> lims[i][1], Val(nDim))
     di_vertex = diff.(xvi)
-    di_center = diff.(xci)
-    xi_vel_cpu = velocity_grids(xci, xvi, di_center)
+    di_center = map((xc, xv) -> vcat(diff(xc), (xc[1] - xv[1]) + (xv[end] - xc[end])), xci, xvi)
+    xi_vel_cpu = velocity_grids(xci, xvi, di_center; periodic)
     xi_vel = ntuple(i -> TA.(xi_vel_cpu[i]), Val(nDim))
     di_vel = ntuple(i -> diff.(xi_vel[i]), Val(nDim))
     di = (; center = TA.(di_center), vertex = TA.(di_vertex), velocity = di_vel)

@@ -35,6 +35,19 @@ end
             @test @views T[1, 2:(end - 1)] == 2 .- T0[2, 2:(end - 1)]
             @test @views T[end, 2:(end - 1)] == 2 .- T0[end - 1, 2:(end - 1)]
 
+            # a prescribed temperature of zero is applied, not treated as an inactive face
+            T = reshape(collect(Float64, 1:(6 * 7)), 6, 7)
+            T0 = copy(T)
+            thermal_bcs!(
+                T,
+                TemperatureBoundaryConditions(;
+                    no_flux = (left = false, right = false, top = false, bot = false),
+                    constant_value = (top = 0.0,),
+                ),
+            )
+            @test @views T[:, end] == -T0[:, end - 1]
+            @test @views T[:, 1:(end - 1)] == T0[:, 1:(end - 1)]
+
             T = reshape(collect(Float64, 1:(6 * 7)), 6, 7)
             T0 = copy(T)
             thermal_bcs!(
@@ -63,6 +76,16 @@ end
                 no_flux = inactive,
                 constant_flux = (left = false, right = 1.0, top = false, bot = false),
                 periodic = (left = true, right = true, top = false, bot = false),
+            )
+
+            # a prescribed flux excludes the other conditions on the same face
+            @test_throws "Incompatible boundary conditions on the left boundary" TemperatureBoundaryConditions(;
+                constant_flux = (left = 0.1,),
+            )
+            @test_throws "Incompatible boundary conditions on the top boundary" TemperatureBoundaryConditions(;
+                no_flux = inactive,
+                constant_flux = (top = 0.0,),
+                constant_value = (top = 273.0,),
             )
 
             # only 4-face (2D) and 6-face (3D) boundary tuples are accepted
@@ -159,6 +182,11 @@ end
                     free_slip = (left = true, right = false, top = false, bot = false),
                     periodic = (left = true, right = true, top = false, bot = false),
                 )
+                @test_throws "free_surface requires free_slip on the top" VelocityBoundaryConditions(;
+                    no_slip = (left = false, right = false, top = true, bot = false),
+                    free_slip = (left = false, right = false, top = false, bot = false),
+                    free_surface = true,
+                )
                 @test_throws "top can't be both periodic and free_surface" VelocityBoundaryConditions(;
                     no_slip = (left = false, right = false, top = false, bot = false),
                     free_slip = (left = false, right = false, top = false, bot = false),
@@ -214,28 +242,42 @@ end
                 @test @views stokes.V.Vx[:, 1] == -stokes.V.Vx[:, 2]
                 @test @views stokes.V.Vx[:, end] == -stokes.V.Vx[:, end - 1]
 
-                # traction-free top boundary on a non-unit grid
-                ni = (4, 3)
-                dx, dy = 2.0, 3.0
+                # free surface on a nonuniform grid; spacings come from the coordinates, not from `di`
+                grid = Geometry(Array, [0.0, 2.0, 4.5, 7.5, 9.0], [0.0, 3.0, 5.0, 9.0])
+                ni = grid.ni
+                di = grid.di
+                xv, yv = grid.xvi
+                yvx, xvy = grid.xi_vel[1][2], grid.xi_vel[2][1]
                 stokes = StokesArrays(backend, ni)
-                ηeff = fill(5.0, size(stokes.P))
-                stokes.P[:, end] .= 10.0
+                stokes.τ.yy[:, end] .= -100.0
+                stokes.R.RP .= 1.0
                 stokes.V.Vy[:, end - 1] .= 7.0
                 for i in axes(stokes.V.Vx, 1)
-                    stokes.V.Vx[i, end - 1] = 4.0 * (i - 1) * dx
+                    stokes.V.Vx[i, end - 1] = (i - 1)^2 * 2.0
                 end
+                ρg = (nothing, fill(2.0, ni))
+                dt = 0.5
                 flow_bcs = VelocityBoundaryConditions(;
                     no_slip = (left = false, right = false, top = false, bot = false),
                     free_slip = (left = false, right = false, top = true, bot = false),
                     free_surface = true,
                 )
-                JustRelax2D.free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
-                JustRelax2D.free_surface_bcs!(
-                    stokes, flow_bcs, ηeff, (dx, dy), (dx, dy), Val(2)
-                )
-                @test stokes.τ.yy[:, end] == stokes.P[:, end]
-                @test stokes.V.Vy[2:(end - 1), end] ≈
-                    fill(7.0 + (4.0 / 2 + 3 * 10.0 / (4 * 5.0)) * dy, ni[1])
+                JustRelax2D.free_surface_bcs!(stokes, flow_bcs, di, Val(2))
+                JustRelax2D.free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt, Val(2))
+                Vx, Vy = stokes.V.Vx, stokes.V.Vy
+                nx, ny = ni
+                dytop = yv[end] - yv[end - 1]
+                @test [
+                    (Vx[i + 1, ny + 1] - Vx[i, ny + 1]) / (xv[i + 1] - xv[i]) +
+                        (Vy[i + 1, ny + 1] - Vy[i + 1, ny]) / dytop for i in 1:nx
+                ] ≈ zeros(nx) atol = 1.0e-12
+                @test [
+                    (Vx[k, end] - Vx[k, end - 1]) / (yvx[end] - yvx[end - 1]) +
+                        (Vy[k + 1, end] - Vy[k, end]) / (xvy[k + 1] - xvy[k]) for k in 2:nx
+                ] ≈ zeros(nx - 1) atol = 1.0e-12
+                @test stokes.P[:, end] ≈ -100.0 .+ 2.0 .* (dytop / 2 .+ dt .* Vy[2:(end - 1), end])
+                @test all(iszero, stokes.R.RP[:, end])
+                @test all(isone, stokes.R.RP[:, 1:(end - 1)])
             else
                 @test true === true
             end

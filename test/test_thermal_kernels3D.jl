@@ -138,7 +138,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         thermal = thermal_with(; T = Tlin, Told = Tlin)
         @parallel (@idx ni .+ 1) JR3K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(fill(k0, ni)),
-            to_device(fill(0.6, ni)), _di, no_flux_bc,
+            to_device(fill(0.6, ni)), _di, no_flux_bc, (left = false, right = false, front = false, back = false, top = false, bot = false),
         )
         for d in 1:3
             @test all(Array(@qT2(thermal)[d]) .≈ -k0 * g[d])
@@ -159,7 +159,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
             )
             thermal = thermal_with()
             @parallel (@idx ni .+ 1) JR3K.compute_flux!(
-                @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(Kh), to_device(θh), _di, bc
+                @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(Kh), to_device(θh), _di, bc, (left = false, right = false, front = false, back = false, top = false, bot = false)
             )
             q, _ = reference_flux(Th, Kh, θh, q0, di, bc)
             for d in 1:3
@@ -245,7 +245,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
             pc = phase_ratios.center
             @parallel (@idx ni .+ 1) JR3K.compute_flux!(
                 @qT(thermal)..., @qT2(thermal)..., thermal.T, rheology, pc, pc, pc,
-                to_device(θh), _di, args, bc,
+                to_device(θh), _di, args, bc, (left = false, right = false, front = false, back = false, top = false, bot = false),
             )
             q, _ = reference_flux(Th, Kmix, θh, q0, di, bc)
             for d in 1:3
@@ -278,7 +278,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         thermal = thermal_with()
         @parallel (@idx ni .+ 1) JR3K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, rheology, phase_ratios.Vx, phase_ratios.Vy, phase_ratios.Vz,
-            to_device(θh), _di, args, no_flux_bc,
+            to_device(θh), _di, args, no_flux_bc, (left = false, right = false, front = false, back = false, top = false, bot = false),
         )
         @test Array(thermal.qTx2) ≈ qx_ref
         @test Array(thermal.qTy2) ≈ qy_ref
@@ -290,6 +290,25 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         @test all(==(k[2]), Kz_ref[:, :, k0])
     end
 
+    @testset "flux reads args at the cells it joins, as the update does" begin
+        # No cell-sized array in args: cell (i, j, k) reads the vertex pressure at (i + 1, j + 1, k + 1).
+        d = 0.05
+        rheo_k = SetMaterialParams(; Phase = 1, Conductivity = TP_Conductivity(; a = 1.0, b = 0.0, c = 1.0, d))
+        Pv = [0.3 * i + 0.7 * j^2 - 0.2 * k for i in 1:(nx + 1), j in 1:(ny + 1), k in 1:(nz + 1)]
+        Kc = [1 + d * Pv[i + 1, j + 1, k + 1] for i in 1:nx, j in 1:ny, k in 1:nz]
+        thermal = thermal_with()
+        args_v = (; T = thermal.T, P = to_device(Pv))
+        @parallel (@idx ni .+ 1) JR3K.compute_flux!(
+            @qT(thermal)..., @qT2(thermal)..., thermal.T, rheo_k, nothing, nothing, nothing,
+            to_device(θh), _di, args_v, no_flux_bc,
+            (left = false, right = false, front = false, back = false, top = false, bot = false),
+        )
+        _, q2 = reference_flux(Th, Kc, θh, q0, di, no_flux_bc)
+        for d in 1:3
+            @test Array(@qT2(thermal)[d]) ≈ q2[d]
+        end
+    end
+
     @testset "phase-ratio update and residual" begin
         ρCp_ref = ρCp_mix(Th)
         Hsrc = Hh .+ Hr_mix .+ Ah .* interior(Th)
@@ -299,7 +318,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         @parallel (@idx ni) JR3K.check_res!(
             thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., to_device(Hh), to_device(SHh),
             thermal.adiabatic, rheology, phase_ratios.center, JustRelax.DirichletBoundaryCondition(),
-            inv(dt), _di_v, args,
+            inv(dt), _di_v, args, Val(false),
         )
         @test Array(thermal.ResT) ≈ reference_residual(Th, Toldh, q0, Hsrc, SHh, ρCp_ref, dt, di)
 
@@ -320,11 +339,104 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         @test interior(Array(thermal.T)) ≈ expected
     end
 
-    @testset "adiabatic heating term α (P - P0) / Δt" begin
+    # Enthalpy formulation: ΔE = ρ(T_old, P) [Cp (T - T_old) + Q_L Δϕ], and the update divides
+    # by max(ΔE / (T - T_old), ∂E/∂T).
+    melt = MeltingParam_Quadratic(; T_s = 1.0, T_l = 1.4)
+    Q_L, Cp_L = 0.8, 1.5
+    rheo_L = SetMaterialParams(;
+        Phase = 1,
+        Density = PT_Density(; ρ0 = ρ0[1], α = α[1], β = β[1], T0 = 0.0, P0 = 0.0),
+        HeatCapacity = Latent_HeatCapacity(; Cp = ConstantHeatCapacity(; Cp = Cp_L), Q_L),
+        Conductivity = ConstantConductivity(; k = k[1]),
+        Melting = melt,
+    )
+    ϕ(T) = clamp(compute_meltfraction(melt, (; T)), 0, 1)
+    Tc, Toldc = interior(Th), interior(Toldh)
+    ΔE_latent = [ρ(1, Toldc[I], Ph[I]) * (Cp_L * (Tc[I] - Toldc[I]) + Q_L * (ϕ(Tc[I]) - ϕ(Toldc[I]))) for I in CartesianIndices(ni)]
+    tangent_latent = [ρ(1, Toldc[I], Ph[I]) * (Cp_L + Q_L * compute_dϕdT(melt, (; T = Tc[I]))) for I in CartesianIndices(ni)]
+    enthalpy_cases = (
+        ("phase ratios, constant Cp", rheology, phase_ratios.center, ρCp_mix(Toldh) .* (Tc .- Toldc), ρCp_mix(Toldh), Hh .+ Hr_mix .+ Ah .* Tc),
+        ("single phase, latent heat", rheo_L, nothing, ΔE_latent, tangent_latent, Hh .+ Ah .* Tc),
+    )
+    @testset "enthalpy update and residual with $name" for (name, rheo, phase, ΔE, tangent, Hsrc) in enthalpy_cases
+        @test minimum(abs, Tc .- Toldc) > 1.0e-6
+        secant = ΔE ./ (Tc .- Toldc)
+        c = max.(secant, tangent)
+        R = reference_residual(Th, Toldh, q0, Hsrc, SHh, secant, dt, di)
+        expected = Tc .+ dτh .* R ./ (1 .+ dτh .* c ./ dt)
+
+        thermal = thermal_with(; Told = Toldh, q2 = q0)
+        copyto!(thermal.H, Hh)
+        copyto!(thermal.shear_heating, SHh)
+        copyto!(thermal.adiabatic, Ah)
+        @parallel (@idx ni) JR3K.check_res!(
+            thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., thermal.H, thermal.shear_heating,
+            thermal.adiabatic, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, args,
+            Val(true),
+        )
+        @test Array(thermal.ResT) ≈ R
+        copyto!(thermal.ΔE, ΔE)
+        copyto!(thermal.capacity, c)
+        Dv = zeros(ni .+ 2)
+        Dv[3, 2, 3] = 4.0
+        for dirichlet in (JustRelax.DirichletBoundaryCondition(), JustRelax.DirichletBoundaryCondition(to_device(Dv)))
+            copyto!(thermal.T, Th)
+            JR3K.update_T(
+                nothing, nothing, thermal, rheo, phase, (; dτ_ρ = to_device(dτh)),
+                dirichlet, inv(dt), _di_v, ni, args, Val(true),
+            )
+            expected_d = copy(expected)
+            isnothing(dirichlet.mask) || (expected_d[2, 1, 2] = 4.0)
+            @test interior(Array(thermal.T)) ≈ expected_d
+        end
+    end
+
+    @testset "adiabatic heating term α ((P - P0) / Δt + u·∇P)" begin
+        α_mix = φ1 .* α[1] .+ (1 .- φ1) .* α[2]
+        # P is linear, so its centered and one-sided differences are exact on any grid
+        a = (0.7, -1.3, 2.1)
+        vertices_nu = ([0.0, 0.2, 0.5, 0.6, 1.0, 1.3], [0.0, 0.1, 0.35, 0.45, 0.7], [0.0, 0.3, 0.4, 0.8])
+        Vh = (
+            [0.4 + 0.1 * sin(i + 2j - k) for i in 1:(nx + 1), j in 1:(ny + 2), k in 1:(nz + 2)],
+            [-0.9 + 0.2 * cos(2i - j + k) for i in 1:(nx + 2), j in 1:(ny + 1), k in 1:(nz + 2)],
+            [0.3 + 0.15 * sin(i - j + 2k) for i in 1:(nx + 2), j in 1:(ny + 2), k in 1:(nz + 1)],
+        )
+        # cell-center velocity: mean of the two faces; each component carries transverse ghost layers
+        uc = ntuple(3) do d
+            e = ntuple(==(d), 3)
+            [0.5 * (Vh[d][(Tuple(I) .+ 1 .- e)...] + Vh[d][(Tuple(I) .+ 1)...]) for I in CartesianIndices(ni)]
+        end
+        u∇P = sum(a .* uc)
+        for g in (grid, Geometry(PTArray(backend), vertices_nu...))
+            xc = Array.(g.xci)
+            Pl = [sum(a[d] * xc[d][I[d]] for d in 1:3) for I in CartesianIndices(ni)]
+            stokes = StokesArrays(backend, ni)
+            copyto!(stokes.P, Pl)
+            foreach(copyto!, (stokes.V.Vx, stokes.V.Vy, stokes.V.Vz), Vh)
+            thermal = ThermalArrays(backend, ni)
+            # steady rise: with P0 = P, only the advective part remains
+            copyto!(stokes.P0, Pl)
+            JR3K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false, false))
+            @test Array(thermal.adiabatic) ≈ α_mix .* u∇P
+            P0h = Pl .- [0.1 * cos(i * j - k) for i in 1:nx, j in 1:ny, k in 1:nz]
+            copyto!(stokes.P0, P0h)
+            JR3K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false, false))
+            @test Array(thermal.adiabatic) ≈ α_mix .* ((Pl .- P0h) ./ dt .+ u∇P)
+            # P is quadratic: the three-point difference is exact away from the boundary
+            c = (1.0, -2.0, 0.5)
+            Pq = [sum(c[d] * xc[d][I[d]]^2 for d in 1:3) for I in CartesianIndices(ni)]
+            copyto!(stokes.P, Pq)
+            copyto!(stokes.P0, Pq)
+            JR3K.adiabatic_heating!(thermal, stokes, rheology, phase_ratios.center, inv(dt), g.di.center, (false, false, false))
+            u∇Pq = [sum(2 * c[d] * xc[d][I[d]] * uc[d][I] for d in 1:3) for I in CartesianIndices(ni)]
+            inner = CartesianIndices(map(n -> 2:(n - 1), ni))
+            @test Array(thermal.adiabatic)[inner] ≈ (α_mix .* u∇Pq)[inner]
+        end
+        # without Stokes arrays there is no pressure change to heat from
         thermal = ThermalArrays(backend, ni)
-        P0h = Ph .- [0.1 * cos(i * j - k) for i in 1:nx, j in 1:ny, k in 1:nz]
-        JR3K.adiabatic_heating!(thermal, (; P = to_device(Ph), P0 = to_device(P0h)), rheology, phase_ratios.center, inv(dt))
-        @test Array(thermal.adiabatic) ≈ (Ph .- P0h) .* (φ1 .* α[1] .+ (1 .- φ1) .* α[2]) ./ dt
+        copyto!(thermal.adiabatic, Ah)
+        JR3K.adiabatic_heating!(thermal, nothing, rheology, phase_ratios.center, inv(dt), grid.di.center, (false, false, false))
+        @test Array(thermal.adiabatic) == Ah
     end
 
     @testset "shear heating Χ τij (εij - εij_el)" begin
@@ -384,7 +496,7 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         thermal = thermal_with(; T = [1.0 + g[1] * x + g[2] * y + g[3] * z for x in xgn[1], y in xgn[2], z in xgn[3]])
         @parallel (@idx ni .+ 1) JR3K.compute_flux!(
             @qT(thermal)..., @qT2(thermal)..., thermal.T, to_device(fill(k0, ni)),
-            to_device(fill(0.5, ni)), grid_nu._di, no_flux_bc,
+            to_device(fill(0.5, ni)), grid_nu._di, no_flux_bc, (left = false, right = false, front = false, back = false, top = false, bot = false),
         )
         # Boundary ghost temperatures are reflected about the physical boundary, as in
         # thermal_bcs!, so their distance to the adjacent center is the boundary cell width.

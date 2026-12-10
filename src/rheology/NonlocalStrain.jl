@@ -1,11 +1,18 @@
 """
-    regularize_strain!(A, ℓ, grid, igg; ϕ = nothing, rtol = 1e-6, maxiter = 100_000)
+    regularize_strain!(A, ℓ, grid, igg; ϕ = nothing, m = 1, rtol = 1e-6, maxiter = 100_000)
 
 Overwrite the cell-centered field `A` with its implicit-gradient average `Ā`, the solution of
 
     Ā - ℓ² ∇⋅(w ∇Ā) = A
 
-with zero flux across the domain boundary, after Peerlings et al. (1996). Applied to the
+with zero flux across the domain boundary, after Peerlings et al. (1996). With `m ≠ 1`, `A`
+is instead overwritten with the over-nonlocal blend
+
+    max(m Ā + (1 - m) A, 0)
+
+of Vermeer & Brinkgreve (1994), which Jirásek & Rolshoven (2003) show is needed for `m > 1`
+to keep the plastic strain itself, and not only the softening it controls, from localizing
+into a single cell. Applied to the
 accumulated plastic strain `stokes.EII_pl` before the Stokes solve, it gives strain
 softening an internal length scale: a softened band is about `4ℓ` wide whatever the cell
 size, provided `ℓ` spans at least one cell.
@@ -27,6 +34,9 @@ regularization" and "Regularizing strain softening".
 # Keyword Arguments
 - `ϕ`: [`RockRatio`](@ref) whose face fractions are the weights `w`, so rock–air faces carry
   no flux and air cells keep their value. `nothing` sets `w = 1`. Default: `nothing`.
+- `m`: over-nonlocal factor, `m ≥ 1`. `m = 1` returns the plain average `Ā`; `m > 1`
+  (typically `2`) subtracts part of the local field. The blend is clipped at zero, which
+  softening reads as no softening. Default: `1`.
 - `rtol`: the iteration stops when `maximum(abs, residual) ≤ rtol * maximum(abs, A)`.
   Default: `1e-6`.
 - `maxiter`: an error is thrown if `rtol` is not reached within this many iterations.
@@ -40,8 +50,9 @@ function regularize_strain!(::CPUBackendTrait, A, ℓ, grid, igg; kwargs...)
     return _regularize_strain!(A, ℓ, grid, igg; kwargs...)
 end
 
-function _regularize_strain!(A, ℓ, grid, igg; ϕ = nothing, rtol = 1.0e-6, maxiter = 100_000)
+function _regularize_strain!(A, ℓ, grid, igg; ϕ = nothing, m = 1, rtol = 1.0e-6, maxiter = 100_000)
     ℓ ≥ 0 || throw(ArgumentError("regularization length ℓ must be non-negative, got $ℓ"))
+    m ≥ 1 || throw(ArgumentError("over-nonlocal factor m must be ≥ 1, got $m"))
     iszero(ℓ) && return nothing
     faces = rock_faces(ϕ)
     check_rock_faces(faces, A)
@@ -72,11 +83,19 @@ function _regularize_strain!(A, ℓ, grid, igg; ϕ = nothing, rtol = 1.0e-6, max
             err = maximum_mpi(abs, R)
             if err ≤ tol
                 x === A || copyto!(A, x)
+                # f still holds the local field; both are halo-consistent, so the blend is too
+                isone(m) || @parallel (@idx ni) over_nonlocal!(A, f, m)
                 return nothing
             end
         end
     end
     error("regularize_strain!: residual $err > $tol after $maxiter iterations (ℓ = $ℓ)")
+end
+
+# `A ← max(m Ā + (1 - m) A_local, 0)`, with `Ā` in `A` and the local field in `A_local`
+@parallel_indices (I...) function over_nonlocal!(A, A_local, m)
+    A[I...] = max(m * A[I...] + (1 - m) * A_local[I...], zero(eltype(A)))
+    return nothing
 end
 
 rock_faces(::Nothing) = nothing

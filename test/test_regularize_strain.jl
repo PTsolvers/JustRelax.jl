@@ -35,6 +35,24 @@ device(A) = JustRelax.PTArray(backend)(A)
         @test Array(A) ≈ damping .* A0 atol = 1.0e-10
     end
 
+    @testset "over-nonlocal blend" begin
+        ℓ = 3dx
+        A0 = zeros(nx, ny)
+        A0[nx ÷ 2, :] .= 1.0 # a band one cell wide
+        Ā = device(A0)
+        regularize_strain!(Ā, ℓ, grid, igg; rtol = 1.0e-12)
+        A1 = device(A0)
+        regularize_strain!(A1, ℓ, grid, igg; m = 1, rtol = 1.0e-12)
+        @test Array(A1) == Array(Ā)
+        A2 = device(A0)
+        regularize_strain!(A2, ℓ, grid, igg; m = 2, rtol = 1.0e-12)
+        expected = max.(2 .* Array(Ā) .- A0, 0)
+        @test Array(A2) ≈ expected atol = 1.0e-10
+        @test minimum(Array(A2)) ≥ 0
+        @test Array(A2)[nx ÷ 2, 1] == 0 # the local peak exceeds twice its average and is clipped
+        @test_throws "must be ≥ 1" regularize_strain!(device(A0), ℓ, grid, igg; m = 0.5)
+    end
+
     @testset "constant preserved, ℓ = 0 identity, ℓ < 0 rejected" begin
         A = device(fill(0.7, nx, ny))
         regularize_strain!(A, 0.2, grid, igg)

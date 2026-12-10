@@ -681,10 +681,12 @@ do_vtk = true # set to true to generate VTK files for ParaView
 
 # Low resolution for debugging. Ly = Lx / 2 and ny = nx / 2; nz gives cells about as
 # tall as they are wide.
-nx = 2 * 48
-ny = 2 * nx ÷ 2
-nz = 2 * 24
+# nx = 2 * 48
+# ny = 2 * nx ÷ 2
+# nz = 2 * 24
 
+ni = (225, 226 ÷ 2, 100) #.* 2
+nx, ny, nz = ni
 h_air = 15.0 # sticky air above the initial surface [km]
 
 # domain extent and origin [km]: x centered on the rift, y centered on the section,
@@ -695,6 +697,7 @@ origin_km = (-lx / 2, -lx / 4, -ZWAAN_GEOMETRY.depth)
 
 # output directory; set RIFT_FIGDIR to write somewhere else
 figdir = get(ENV, "RIFT_FIGDIR", "output_Rift3D/Rift3D_Zwaan_$(nx)x$(ny)x$(nz)_reversal")
+figdir = "/ritom/scratch/cscs/ademonts//Rift3D_Zwaan_$(nx)x$(ny)x$(nz)_reversal_fast"
 
 igg = if !(JustRelax.MPI.Initialized()) # initialize (or not) MPI grid
     IGG(init_global_grid(nx, ny, nz; init_MPI = true)...)
@@ -703,4 +706,4 @@ else
 end
 
 # series A: 5 Myr of rifting at 5 mm/yr on each side
-main(li_km, origin_km, (nx, ny, nz), igg; v_plate = 5.0, t_rift = 15.0, t_reverse_Myr = 1.0, figdir = figdir, do_vtk = do_vtk, nout = 5)
+main(li_km, origin_km, (nx, ny, nz), igg; v_plate = 10.0, t_rift = 15.0, t_reverse_Myr = 4.0, figdir = figdir, do_vtk = do_vtk, nout = 5)

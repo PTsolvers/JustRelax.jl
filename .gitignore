@@ -13,6 +13,8 @@ LocalPreferences.toml
 *.jl.cov
 *.jl.*.cov
 *.jl.mem
+*.e
+*.o
 
 # documentation
 docs/build/

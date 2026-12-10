@@ -139,6 +139,20 @@ solution is the convolution of $E$ with $\exp(-|x|/\ell)/(2\ell)$, so a regulari
 band is about $4\ell$ wide whatever the cell size. The zero-flux condition conserves
 $\int E \, \mathrm{d}V$, and a uniform $E$ is left unchanged.
 
+Averaging only the softening variable does not always stop the plastic strain itself
+from localizing: [Jirásek & Rolshoven (2003)](https://doi.org/10.1016/S0020-7225(03)00027-2)
+show that the plastic zone keeps a finite width only for the over-nonlocal variable of
+Vermeer & Brinkgreve (1994),
+
+$\begin{align}
+\hat E = \max\left( m \bar E + (1 - m) E,\ 0 \right), \qquad m > 1.
+\end{align}$
+
+Where the local strain is concentrated in a band narrower than $\ell$, $\hat E < \bar E$,
+so the band softens less than its surroundings and plastic flow spreads over the
+neighboring cells. $m = 1$ recovers $\bar E$; $m = 2$ is a common choice. The clip at zero
+reads as no softening and keeps the field a valid accumulated strain.
+
 The weight $w$ is 1, or, with a [`RockRatio`](@ref JustRelax.JustRelax2D.RockRatio), the rock fraction of each cell
 face. Faces between rock and air then carry no flux: air cells keep their value and
 rock does not exchange strain with the air.

@@ -204,12 +204,15 @@ implicit-gradient average over a length `ℓ`; see
 [Nonlocal regularization](@ref "Nonlocal regularization") for the equations.
 
 ```julia
-regularize_strain!(stokes.EII_pl, ℓ, grid, igg; ϕ = nothing, rtol = 1e-6, maxiter = 100_000)
+regularize_strain!(stokes.EII_pl, ℓ, grid, igg; ϕ = nothing, m = 1, rtol = 1e-6, maxiter = 100_000)
 ```
 
 `stokes.EII_pl` is overwritten. `ℓ` is in the units of `grid`, so nondimensionalize it
 together with the coordinates; `ℓ = 0` leaves the field unchanged. Pass the model's
 [`RockRatio`](@ref JustRelax.JustRelax2D.RockRatio) as `ϕ` to keep strain from leaking into the sticky air.
+Set `m > 1` (e.g. `m = 2`) for the over-nonlocal variant, which also keeps the plastic
+strain itself from collapsing into one cell; see
+[Nonlocal regularization](@ref "Nonlocal regularization").
 
 ### With particles
 
@@ -234,6 +237,8 @@ call, and the effective length grows with time.
 ### Choosing `ℓ`
 
 - A regularized band is about `4ℓ` wide.
+- With `m = 1`, check the width of the local strain carried by the particles as well: if
+  it still narrows with the cell size, use `m > 1`.
 - `ℓ` must span at least one cell in the coarsest direction crossed by the bands, so
   that a band covers 4 or more cells.
 - Keep `ℓ` fixed in physical units when changing resolution: band width should then

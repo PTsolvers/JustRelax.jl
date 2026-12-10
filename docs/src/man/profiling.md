@@ -63,17 +63,17 @@ The report of three 2D DYREL solves (64 × 64 cells, CPU, four threads) after a 
 
 ```
 SolverTimer: 1 MPI ranks, CPU backend, mode :solve
-Time to solution: 1.7044e-02 s (min 7.5057e-03, max 3.5473e-02) over 3 converged calls; max/min over ranks 1.000, rank average 1.7044e-02 s, 116.7 iterations per call
+Time to solution: 1.6856e-02 s (min 7.5027e-03, max 3.5324e-02) over 3 converged calls; max/min over ranks 1.000, rank average 1.6856e-02 s, 116.7 iterations per call
 Unconverged calls: 0
-Section                                              Calls  Max time [s]  Max/min   Share
-solve_DYREL!                                             3    5.1123e-02    1.000  100.0%
-  material update                                        3    1.6942e-04    1.000    0.3%
-  pseudo-time-step update                                3    2.6713e-04    1.000    0.5%
-  PH iteration                                           6    5.0144e-02    1.000   98.1%
+Section                                              Calls  Max time [s]  Max/min   Share    Max alloc
+solve_DYREL!                                             3    5.0561e-02    1.000  100.0%      35.9MiB
+  material update                                        3    1.6762e-04    1.000    0.3%      24.6KiB
+  pseudo-time-step update                                3    2.3100e-04    1.000    0.5%       134KiB
+  PH iteration                                           6    4.9643e-02    1.000   98.2%      35.1MiB
     ...
-    DR iteration                                       350    4.8352e-02    1.000   94.6%
-      strain rate and pressure residual                350    4.3553e-03    1.000    8.5%
-      stress                                           350    2.8206e-02    1.000   55.2%
+    DR iteration                                       350    4.8138e-02    1.000   95.2%      32.5MiB
+      strain rate and pressure residual                350    4.3770e-03    1.000    8.7%       815KiB
+      stress                                           350    2.8429e-02    1.000   56.2%      1.39MiB
       ...
 ```
 
@@ -82,7 +82,9 @@ maximum over ranks; it also gives the smallest and largest call, the mean max/mi
 ranks, the mean of the rank-averaged time, and the mean iteration count. Calls that stop
 without reaching their tolerance are counted and listed on the next line and never enter these
 statistics. In the section table, each row gives the call count, the maximum time over ranks,
-the max/min ratio over ranks, and the share of the total time. A section that appears twice in
+the max/min ratio over ranks, the share of the total time, and the host memory allocated
+inside the section over all its calls (children included, maximum over ranks). Device
+allocations on CUDA and AMDGPU do not appear in this column. A section that appears twice in
 one iteration, such as the stress and velocity halo exchanges, is one row with twice the calls.
 [`reduce_ranks`](@ref) returns the same rows as a vector of named tuples, which any Tables.jl
 sink accepts on rank 0; on every other rank it returns `nothing`:

@@ -33,7 +33,11 @@ function reduce_ranks(timer::SolverTimer{S, <:TimerOutput}) where {S}
     bypath = [Dict(r.path => r for r in rows) for rows in ranks]
     rows = map(first(ranks)) do r
         t = [d[r.path].time_ns for d in bypath] ./ 1.0e9
-        (; r.path, ncalls = maximum(d[r.path].ncalls for d in bypath), time = maximum(t), imbalance = iszero(maximum(t)) ? 1.0 : maximum(t) / minimum(t))
+        (;
+            r.path, ncalls = maximum(d[r.path].ncalls for d in bypath), time = maximum(t),
+            imbalance = iszero(maximum(t)) ? 1.0 : maximum(t) / minimum(t),
+            allocated_bytes = maximum(d[r.path].allocated_bytes for d in bypath),
+        )
     end
     total = sum(r.time for (r, s) in zip(rows, first(ranks)) if s.depth == 0; init = 0.0)
     return [(; r..., share = r.time / total) for r in rows]
@@ -47,11 +51,11 @@ function print_sections(io, timer::SolverTimer{S}, rows) where {S}
     elseif timer.backend != "CPU"
         println(io, "Inner sections measure host time: on this backend they show kernel launches, not their execution. Use mode = :sections for a kernel breakdown.")
     end
-    @printf(io, "%-48s %9s %13s %8s %7s\n", "Section", "Calls", "Max time [s]", "Max/min", "Share")
+    @printf(io, "%-48s %9s %13s %8s %7s %12s\n", "Section", "Calls", "Max time [s]", "Max/min", "Share", "Max alloc")
     for r in rows
         depth = count('/', r.path)
         name = "  "^depth * last(split(r.path, '/'))
-        @printf(io, "%-48s %9d %13.4e %8.3f %6.1f%%\n", name, r.ncalls, r.time, r.imbalance, 100 * r.share)
+        @printf(io, "%-48s %9d %13.4e %8.3f %6.1f%% %12s\n", name, r.ncalls, r.time, r.imbalance, 100 * r.share, TimerOutputs.prettymemory(r.allocated_bytes))
     end
     return nothing
 end

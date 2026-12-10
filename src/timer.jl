@@ -154,8 +154,9 @@ print_sections(io, ::SolverTimer, ::Nothing) = nothing
 Section table of a timer that holds a `TimerOutputs.TimerOutput`, reduced over all MPI ranks.
 Collective over `MPI.COMM_WORLD`. Returns, on rank 0, a vector of `NamedTuple` rows (a
 Tables.jl source), one per section path: `path`, `ncalls`, `time` (maximum over ranks, in
-seconds), `imbalance` (max/min over ranks, `1` for a section that took no time) and `share` (fraction of the total of the top-level
-sections); returns `nothing` on other ranks. Throws if the ranks recorded different sections.
+seconds), `imbalance` (max/min over ranks, `1` for a section that took no time), `share`
+(fraction of the total of the top-level sections) and `allocated_bytes` (host bytes allocated
+inside the section, children included, maximum over ranks); returns `nothing` on other ranks. Throws if the ranks recorded different sections.
 Requires TimerOutputs.jl.
 """
 function reduce_ranks end

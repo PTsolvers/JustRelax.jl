@@ -24,6 +24,13 @@ function mock_solve!(A, timer; converged = true, iter = 10, fail = false)
     return A
 end
 
+function alloc_solve!(timer)
+    s = solve_begin!(timer, "solve", () -> @synchronize, zeros(1))
+    x = @timed_section timer "alloc" zeros(1000)
+    solve_end!(timer, s, () -> @synchronize, true, 1)
+    return x
+end
+
 timed_fill!(A, timer) = (@timed_section timer "fill" fill!(A, 1.0); A)
 plain_fill!(A, timer) = (fill!(A, 1.0); A)
 
@@ -101,8 +108,15 @@ end
             cols = TimerOutputs.Tables.columntable(rows)
             @test cols.time == [r.time for r in rows]
             for r in rows
-                @test occursin(@sprintf("%9d %13.4e %8.3f %6.1f%%", r.ncalls, r.time, r.imbalance, 100 * r.share), out)
+                @test occursin(@sprintf("%9d %13.4e %8.3f %6.1f%% %12s", r.ncalls, r.time, r.imbalance, 100 * r.share, TimerOutputs.prettymemory(r.allocated_bytes)), out)
             end
+            # `fill!` allocates nothing; a parent's bytes include its children's.
+            @test rows[3].allocated_bytes == rows[5].allocated_bytes == 0
+            @test rows[1].allocated_bytes >= rows[2].allocated_bytes + rows[4].allocated_bytes
         end
+        timer = SolverTimer(TimerOutput())
+        alloc_solve!(timer)
+        alloc_solve!(timer)
+        @test reduce_ranks(timer)[2].allocated_bytes >= 2 * sizeof(zeros(1000))
     end
 end

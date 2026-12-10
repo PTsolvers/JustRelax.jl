@@ -77,3 +77,4 @@ _pubbot/.cache
 !/src/
 !/test/
 /*.jl
+.claude/settings.json

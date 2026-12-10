@@ -117,32 +117,12 @@ function compute_stress_sensitivities!(
     )
     names = keys(gradients)
     parameters = map(material -> _resolve_parameter_paths(material, names, _stress_parameter_paths), rheology)
-    stress_args = (
-        (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c) => (adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c),
-        (stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy) => (adjoint.τ.xx_v, adjoint.τ.yy_v, adjoint.τ.xy),
-        (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.xy_c) => nothing,
-        (stokes.τ_o.xx_v, stokes.τ_o.yy_v, stokes.τ_o.xy) => nothing,
-        stokes.τ.II => adjoint.τ.II,
-        (stokes.ε.xx, stokes.ε.yy, stokes.ε.xy) => (adjoint.ε.xx, adjoint.ε.yy, adjoint.ε.xy),
-        (stokes.ε_pl.xx, stokes.ε_pl.yy, stokes.ε_pl.xy) => nothing,
-        stokes.EII_pl => nothing,
-        stokes.ε_vol_pl => nothing,
-        stokes.P => adjoint.P,
-        fluid_pressure(args, stokes.P) => nothing,
-        stokes.λ => nothing,
-        stokes.λv => nothing,
-        stokes.viscosity.η => adjoint.viscosity.η,
-        nothing => nothing, # η_inv: the vertex viscosity is formed from η
-        stokes.viscosity.η_vep => nothing,
-        stokes.ΔPψ => adjoint.θ,
-        ϕ => nothing,
-        rheology => Enzyme.Active,
-        phases.center => nothing,
-        phases.vertex => nothing,
-        λ_relaxation => nothing,
-        dt => nothing,
-        periodic => nothing,
-        Val(true) => nothing, # diagnostics: the adjoint reads every output
+    stress_args = stress_point_args(
+        stokes, rheology, phases, ϕ, λ_relaxation, dt, args;
+        τ = (adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c),
+        τ_v = (adjoint.τ.xx_v, adjoint.τ.yy_v, adjoint.τ.xy), τII = adjoint.τ.II,
+        ε = (adjoint.ε.xx, adjoint.ε.yy, adjoint.ε.xy), P = adjoint.P,
+        η = adjoint.viscosity.η, ΔPψ = adjoint.θ, rheology_bar = Enzyme.Active,
     )
     differentiate_pointwise_material_kernel!(
         compute_stress_DYREL_vertex!, size(phases.vertex),

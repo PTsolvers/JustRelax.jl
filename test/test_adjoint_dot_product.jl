@@ -391,6 +391,39 @@ end
         )
         @test Jv_w ≈ v_JTw rtol = 1.0e-6
     end
+    # The stress pullback of every sweep, through the local Jacobian recorded once per solve,
+    # equals the full reverse of the stress kernel, and leaves the forward state unchanged.
+    power_law = ntuple(2) do phase
+        creep = DislocationCreep(; n = 3.0, r = 0.0, A = 1.0 / phase, E = 0.0, V = 8.3145)
+        material(phase; plasticity = (creep,))
+    end
+    @testset "frozen stress pullback, $(air ? "sticky air" : "rock only"), $rheology_name, $name" for air in (false, true),
+            (rheology_name, rheology) in pairs(merge(rheologies, (; power_law))), (name, bcs) in pairs(flow_bcs_cases)
+        s = setup((7, 6), bcs, rheology; air)
+        (; stokes, adjoint, phase_ratios, dt, args, ϕ) = s
+        JR2K.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt)
+        arrays = state_arrays(stokes)
+        saved = map(copy, arrays)
+        law = JR2K.local_tangent(stokes, rheology, phase_ratios, ϕ, 1.0, dt, args)
+        seeds = (
+            adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c, adjoint.τ.xx_v, adjoint.τ.yy_v,
+            adjoint.τ.xy, adjoint.τ.II, adjoint.θ,
+        )
+        derivatives = (adjoint.ε.xx, adjoint.ε.yy, adjoint.ε.xy, adjoint.P, adjoint.viscosity.η)
+        function pullback(stress)
+            foreach(A -> fill!(A, 0), state_arrays(adjoint))
+            foreach((A, k) -> copyto!(A, TA(pseudo_random(size(A), 300 + k))), seeds, Tuple(eachindex(seeds)))
+            JR2K.enzyme_compute_stress_DYREL!(stokes, adjoint, stress, phase_ratios, ϕ, 1.0, dt, args)
+            return map(Array, derivatives)
+        end
+        frozen = pullback(law)
+        @test all(map((A, B) -> Array(A) == Array(B), arrays, saved))
+        full = pullback(rheology)
+        @test any(A -> !iszero(A), full)
+        for (a, b) in zip(frozen, full)
+            @test a ≈ b rtol = 1.0e-10 atol = 1.0e-12 * maximum(abs, b)
+        end
+    end
     # The per-iteration reset (`reset_adjoint_residuals!`) zeroes only P and V: one reverse sweep
     # must consume every stress, strain-rate and residual seed.
     @testset "sweep consumes its seeds, $(air ? "sticky air" : "rock only"), $rheology_name, $name" for air in (false, true),

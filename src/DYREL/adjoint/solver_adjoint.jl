@@ -106,6 +106,9 @@ function solve_VariationalDYREL_adjoint!(
         viscosity_cutoff; air_phase,
     )
 
+    # the local stress update is differentiated once here, not in every sweep
+    stress_law = local_tangent(stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args)
+
     observation = observation_mask(stokes_ad, grid, observation)
     check_observation_mask(observation, maskV, maskP)
 
@@ -115,7 +118,7 @@ function solve_VariationalDYREL_adjoint!(
     sweep!() = variational_adjoint_residual!(
         stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, _di, ni, dt,
         λ_relaxation, free_surface, air_phase, maskP, constitutive_scratch, viscosity_cutoff;
-        ρg_tangent,
+        ρg_tangent, stress_law,
     )
     # Adjoint residuals r_V (in `stokes_ad.V`) and r_P (in `stokes_ad.P`) at (λV_at, λP_at).
     # `seed` adds the objective as −∂J/∂y, or the right-hand side `rhs[]` (momentum rows, λP)
@@ -296,6 +299,7 @@ function variational_adjoint_residual!(
         λ_relaxation, free_surface, air_phase, maskP, constitutive_scratch,
         viscosity_cutoff;
         ρg_tangent = buoyancy_pressure_tangent(ρg, phase_ratios, rheology, args, ni; air_phase),
+        stress_law = rheology,
     )
     enzyme_compute_PH_residual_V!(
         stokes, stokes_ad, ρg, ϕ, _di, ni, rheology, phase_ratios, args;
@@ -303,7 +307,7 @@ function variational_adjoint_residual!(
     )
     enzyme_compute_stress_DYREL!(
         stokes, stokes_ad, rheology, phase_ratios, ϕ, λ_relaxation, dt, args,
-        viscosity_cutoff, constitutive_scratch; air_phase,
+        viscosity_cutoff, constitutive_scratch; air_phase, stress_law,
     )
     enzyme_compute_∇V_strain_rate_RP!(stokes, stokes_ad, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, args)
     enzyme_flow_bcs!(stokes, stokes_ad, flow_bcs)

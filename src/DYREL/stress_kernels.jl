@@ -1108,6 +1108,11 @@ end
 @inline variational_vertex_viscosity(η, ::Nothing, Ic...) = harm_clamped(η, Ic...)
 @inline variational_vertex_viscosity(η, η_inv, Ic...) = harm_inv_clamped(η_inv, Ic...)
 
+# Local update at a vertex or center `I` of the variational kernel. The adjoint passes its
+# linearization in place of the rheology (`LocalTangent`).
+@inline local_stress(rheology, location, I, εij, τij_o, η, P, λ, λ_relaxation, ratio, dt, EII, Pf) =
+    compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, ratio, dt, EII, Pf)
+
 # Pointwise form of the variational kernel, shared by the forward solver and the adjoint.
 @inline function compute_stress_DYREL_point!(
         τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, Pf, λ, λv, η, η_inv,
@@ -1147,7 +1152,7 @@ end
         ratio = phase_ratios_vertex[I...]
 
         # compute local stress
-        τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, _, λ_I, _, _, _ = compute_local_stress(εij, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIvij, Pfij)
+        τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, _, λ_I, _, _, _ = local_stress(rheology, Val(:vertex), I, εij, τij_o, ηij, Pij, λvij, λ_relaxation, ratio, dt, EIIvij, Pfij)
 
         # update arrays
         τ_v[1][I...], τ_v[2][I...], τ_v[3][I...] = τxx_I, τyy_I, τxy_I
@@ -1178,7 +1183,7 @@ end
 
         # compute local stress
         τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, τII_I, λ_I, ΔPψ_I, ηvep_I, ε_vol_pl_I =
-            compute_local_stress(εij, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EIIij, Pfij)
+            local_stress(rheology, Val(:center), I, εij, τij_o, ηij, Pij, λij, λ_relaxation, ratio, dt, EIIij, Pfij)
         # update arrays
         τ[1][I...], τ[2][I...], τ[3][I...] = τxx_I, τyy_I, τxy_I
         if stores_diagnostics(diagnostics)

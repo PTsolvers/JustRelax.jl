@@ -381,6 +381,39 @@ end
         4 / 3 * (η[i, j + 1] / dv[2][j + 1] + η[i, j] / dv[2][j]) / dc[2][j]
 end
 
+@testset "Variational DYREL stress mask keeps vertices independent of cells" begin
+    # A masked cell must not clear the plastic strain rate of a valid vertex that
+    # shares its index.
+    ni = (4, 4)
+    el = ConstantElasticity(; G = 1.0, Kb = 5.0)
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1,
+            Density = ConstantDensity(; ρ = 1.0),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el, DruckerPrager_regularised(; C = 0.1, ϕ = 30, η_vp = 0.1))),
+            Elasticity = el,
+        ),
+    )
+    phase_ratios = PhaseRatios(JustPIC.CPU, 1, ni)
+    @parallel (@idx ni) _fill_phase!(phase_ratios.center)
+    @parallel (@idx ni .+ 1) _fill_phase!(phase_ratios.vertex)
+
+    εxy_pl = map((false, true)) do masked
+        ϕ = RockRatio(CPUBackend, ni)
+        foreach(f -> fill!(getfield(ϕ, f), 1.0), (:center, :vertex, :Vx, :Vy))
+        masked && (ϕ.center[2, 2] = 0.0)
+        @test JustRelax2D.isvalid_v(ϕ, 2, 2)
+        stokes = StokesArrays(CPUBackend, ni)
+        stokes.viscosity.η .= 1.0
+        stokes.ε.xy .= 1.0
+        JustRelax2D.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, 1.0)
+        masked && @test stokes.τ.xy_c[2, 2] == 0.0
+        stokes.ε_pl.xy[2, 2]
+    end
+    @test εxy_pl[1] > 0
+    @test εxy_pl[2] == εxy_pl[1]
+end
+
 @testset "Variational DYREL cut-cell convergence rate" begin
     # From a cold start the cut cell must not be the slow mode: a thin sliver of rock
     # has to reach the same pressure in the same order of iterations as a nearly full

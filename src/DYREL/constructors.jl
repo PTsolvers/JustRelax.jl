@@ -195,7 +195,7 @@ end
 
 """
     DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, di, dt; CFL=dyrel.CFL, γfact=dyrel.γfact)
-    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, di, dt, ρgy = nothing; CFL=dyrel.CFL, γfact=dyrel.γfact)
+    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, di, dt, ρgy = nothing; CFL=dyrel.CFL, γfact=dyrel.γfact, air_phase=0)
 
 Updates the fields of the `DYREL` struct in-place for the current time step.
 
@@ -214,6 +214,7 @@ This function recomputes:
 - `ρgy`: y body force for the free-surface diagonal; `nothing` omits it (variational method only).
 - `CFL`: Courant number (default: the value stored in `dyrel`).
 - `γfact`: Penalty factor (default: the value stored in `dyrel`).
+- `air_phase`: Phase index excluded from the bulk modulus average; `0` disables the correction (variational method only).
 
 Returns `nothing`.
 """
@@ -233,9 +234,9 @@ function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology
 end
 
 # variational version
-function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, ϕ, di, dt, ρgy = nothing; CFL = dyrel.CFL, γfact = dyrel.γfact)
+function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, ϕ, di, dt, ρgy = nothing; CFL = dyrel.CFL, γfact = dyrel.γfact, air_phase::Integer = 0)
     # compute bulk viscosity and penalty parameter
-    compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt)
+    compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt, air_phase)
     if ndims(stokes.P) == 3 && ImplicitGlobalGrid.grid_is_initialized()
         update_halo!(stokes.viscosity.η, dyrel.γ_eff)
     end
@@ -306,11 +307,11 @@ end
 
 # variational version
 
-function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt)
+function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt, air_phase)
     ni = size(stokes.P)
     η = stokes.viscosity.η
     η_mean = mean_penalty_viscosity(η)
-    @parallel (@idx ni) compute_bulk_viscosity_and_penalty!(dyrel.ηb, dyrel.γ_eff, rheology, phase_ratios.center, η, ϕ, η_mean, γfact, dt, dyrel.global_penalty)
+    @parallel (@idx ni) compute_bulk_viscosity_and_penalty!(dyrel.ηb, dyrel.γ_eff, rheology, phase_ratios.center, η, ϕ, air_phase, η_mean, γfact, dt, dyrel.global_penalty)
     return nothing
 end
 
@@ -328,10 +329,10 @@ end
 # fraction back in (`γ_eff * RP` and the single center-fraction factor used by the
 # Gershgorin bound), so no second volume-fraction factor is introduced; `isvalid_c`
 # guarantees the divisor is positive.
-@parallel_indices (I...) function compute_bulk_viscosity_and_penalty!(ηb, γ_eff, rheology, phase_ratios_center, η, ϕ::JustRelax.RockRatio, η_mean, γfact, dt, global_penalty)
+@parallel_indices (I...) function compute_bulk_viscosity_and_penalty!(ηb, γ_eff, rheology, phase_ratios_center, η, ϕ::JustRelax.RockRatio, air_phase, η_mean, γfact, dt, global_penalty)
 
     if isvalid_c(ϕ, I...)
-        ratios = @cell phase_ratios_center[I...]
+        ratios = viscosity_phase_ratio(air_phase, @cell(phase_ratios_center[I...]))
         Kbdt = fn_ratio(get_bulk_modulus, rheology, ratios) * dt
         ηb[I...] = Kbdt
 

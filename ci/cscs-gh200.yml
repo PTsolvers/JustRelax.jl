@@ -37,8 +37,9 @@ unit_tests:
     SLURM_TIMELIMIT: "00:30:00"
 
 # A/A trial: compares the checkout against itself to measure the queue time, run time, and
-# noise of benchmarks on one GH200 node. The tables are printed to the job log only.
-benchmarks:
+# noise of benchmarks on one GH200 node. The tables are printed to the job log only. Each
+# backend is a separate job so that both fit the 30-minute limit of the debug queue.
+.benchmarks:
   extends: .baremetal-runner-daint-gh200
   allow_failure: true
   script:
@@ -46,14 +47,20 @@ benchmarks:
     - export JULIA_PKG_PRECOMPILE_AUTO=0
     - srun -n 1 --uenv julia/26.3:v1 --view=juliaup julia --project=benchmarking -e 'using Pkg; Pkg.add(name="OpenSSL_jll", version="3.0.16");'
     - srun -n 1 --uenv julia/26.3:v1 --view=juliaup julia --project=benchmarking benchmarking/setup.jl
-    - srun -n 1 --uenv julia/26.3:v1 --view=juliaup julia --project=benchmarking -e 'using CUDA; CUDA.versioninfo()'
-    - echo "CUDA comparison (A/A)"
-    - srun -n 1 -c 72 --uenv julia/26.3:v1 --view=juliaup julia --project=benchmarking --threads=16 --startup-file=no benchmarking/compare.jl --rev=HEAD --rounds=3 --samples=4 --backend=CUDA
-    - echo "Grace CPU comparison (A/A)"
-    - srun -n 1 -c 72 --uenv julia/26.3:v1 --view=juliaup julia --project=benchmarking --threads=16 --startup-file=no benchmarking/compare.jl --rev=HEAD --rounds=3 --samples=4
+    - srun -n 1 -c 72 --uenv julia/26.3:v1 --view=juliaup julia --project=benchmarking --threads=16 --startup-file=no benchmarking/compare.jl --rev=HEAD --rounds=3 --samples=4 $BENCHMARK_ARGS
   variables:
     SLURM_JOB_NUM_NODES: 1
     SLURM_NTASKS: 1 # with --cpus-per-task, Slurm requires a task count for --gpus-per-task
     SLURM_CPUS_PER_TASK: 72
     SLURM_GPUS_PER_TASK: 1
-    SLURM_TIMELIMIT: "01:30:00"
+    SLURM_TIMELIMIT: "00:30:00"
+
+benchmarks CUDA:
+  extends: .benchmarks
+  variables:
+    BENCHMARK_ARGS: --backend=CUDA
+
+benchmarks CPU:
+  extends: .benchmarks
+  variables:
+    BENCHMARK_ARGS: ""

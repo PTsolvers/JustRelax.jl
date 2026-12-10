@@ -611,7 +611,9 @@ end
 @inline function correct_phase_ratio(air_phase, ratio::SVector{N, T}) where {N, T}
     if iszero(air_phase)
         return ratio
-    elseif ratio[air_phase] ≈ 1
+    # No indexing by `air_phase`: its bounds check can throw, and throw paths break GPU
+    # compilation of Enzyme-differentiated kernels (Enzyme.jl#4154).
+    elseif sum(ntuple(i -> ifelse(i == air_phase, ratio[i], zero(T)), Val(N))) ≈ 1
         return zeros(SVector{N, T})
     else
         mask = ntuple(i -> (i !== air_phase), Val(N))

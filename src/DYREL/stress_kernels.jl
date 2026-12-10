@@ -3,11 +3,11 @@ compute_stress_DYREL!(stokes, rheology, phase_ratios, λ_relaxation, dt; Pf = no
 
 compute_stress_viscosity_DYREL!(
     stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-    η_inv = nothing, diagnostics = Val(true),
-) =
+    η_inv = nothing, diagnostics = Val(true), viscosity_fn::F = compute_viscosity_εII,
+) where {F} =
     compute_stress_viscosity_DYREL!(
     Val(ndims(stokes.P)), stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-    η_inv, diagnostics,
+    η_inv, diagnostics, viscosity_fn,
 )
 
 # Reciprocal center viscosity read by the harmonic means at vertices and edges. The solvers keep a
@@ -144,8 +144,8 @@ end
 function compute_stress_viscosity_DYREL!(
         ::Val{2},
         stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-        η_inv = nothing, diagnostics = Val(true),
-    )
+        η_inv = nothing, diagnostics = Val(true), viscosity_fn::F = compute_viscosity_εII,
+    ) where {F}
     ni = size(phase_ratios.vertex)
     @parallel_async (@idx ni) compute_stress_viscosity_DYREL!(
         (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c),          # centers
@@ -167,25 +167,32 @@ function compute_stress_viscosity_DYREL!(
         stokes.ΔPψ,
         θc, stokes.R.RP, γ_eff,                             # small pressure correction θc = γ_eff·RP + ΔPψ
         rheology, phase_ratios.center, phase_ratios.vertex, λ_relaxation, dt,
-        viscosity_relaxation, args, viscosity_cutoff, linear_viscosity,
+        viscosity_relaxation, args, viscosity_cutoff, linear_viscosity, viscosity_fn,
         periodic_dims(stokes), diagnostics,
     )
     return nothing
 end
 
-# local τII-based creep viscosity, mirroring compute_viscosity_kernel! (τII path, air_phase = 0)
-@inline function _update_τII_viscosity(τxx, τyy, τxy, ratio, rheology, args_ij, η_old, ν, cutoff)
-    AII_0 = allzero(τxx, τyy, τxy) * eps()
-    τII = second_invariant(τxx + AII_0, τyy - AII_0, τxy)
-    ηi = compute_phase_viscosity(rheology, ratio, τII, compute_viscosity_τII, args_ij)
+# local creep viscosity from the in-register strain rate `ε` or stress `τ`, as selected by
+# `viscosity_fn`, mirroring compute_viscosity_kernel! (air_phase = 0)
+@inline _update_viscosity(viscosity_fn::F, ε, τ, args...) where {F} =
+    _viscosity_from_tensor(viscosity_fn, viscosity_tensor(viscosity_fn, ε, τ), args...)
+
+@inline viscosity_tensor(::typeof(compute_viscosity_εII), ε, τ) = ε
+@inline viscosity_tensor(::typeof(compute_viscosity_τII), ε, τ) = τ
+
+@inline function _viscosity_from_tensor(viscosity_fn::F, (Axx, Ayy, Axy)::NTuple{3}, ratio, rheology, args_ij, η_old, ν, cutoff) where {F}
+    AII_0 = allzero(Axx, Ayy, Axy) * eps()
+    AII = second_invariant(Axx + AII_0, Ayy - AII_0, Axy)
+    ηi = compute_phase_viscosity(rheology, ratio, AII, viscosity_fn, args_ij)
     ηi = continuation_log(ηi, η_old, ν)
     return clamp(ηi, cutoff...)
 end
 
-@inline function _update_τII_viscosity(τxx, τyy, τzz, τyz, τxz, τxy, ratio, rheology, args_ij, η_old, ν, cutoff)
-    AII_0 = allzero(τxx, τyy, τzz, τyz, τxz, τxy) * eps()
-    τII = second_invariant(τxx + AII_0, τyy - AII_0, τzz, τyz, τxz, τxy)
-    ηi = compute_phase_viscosity(rheology, ratio, τII, compute_viscosity_τII, args_ij)
+@inline function _viscosity_from_tensor(viscosity_fn::F, (Axx, Ayy, Azz, Ayz, Axz, Axy)::NTuple{6}, ratio, rheology, args_ij, η_old, ν, cutoff) where {F}
+    AII_0 = allzero(Axx, Ayy, Azz, Ayz, Axz, Axy) * eps()
+    AII = second_invariant(Axx + AII_0, Ayy - AII_0, Azz, Ayz, Axz, Axy)
+    ηi = compute_phase_viscosity(rheology, ratio, AII, viscosity_fn, args_ij)
     ηi = continuation_log(ηi, η_old, ν)
     return clamp(ηi, cutoff...)
 end
@@ -210,7 +217,7 @@ end
         ΔPψ,
         θc, RP, γ_eff,
         rheology, phase_ratios_center, phase_ratios_vertex, λ_relaxation, dt,
-        ν, visc_args, cutoff, linear_viscosity,
+        ν, visc_args, cutoff, linear_viscosity, viscosity_fn,
         periodic, diagnostics,
     )
 
@@ -239,9 +246,9 @@ end
         stores_diagnostics(diagnostics) && (ε_pl[3][I...] = εxy_pl)
         λv[I...] = λ_I
 
-        # fused τII-viscosity update at the vertex (reuses in-register stress)
+        # fused viscosity update at the vertex (reuses in-register strain rate / stress)
         if !linear_viscosity
-            ηv[I...] = _update_τII_viscosity(τxx_I, τyy_I, τxy_I, ratio, rheology, local_viscosity_args_vertex(visc_args, I...), ηij, ν, cutoff)
+            ηv[I...] = _update_viscosity(viscosity_fn, εij, (τxx_I, τyy_I, τxy_I), ratio, rheology, local_viscosity_args_vertex(visc_args, I...), ηij, ν, cutoff)
         end
 
         ## CENTER CALCULATION
@@ -275,9 +282,9 @@ end
             # stencil from three pressure reads (P, P_num, ΔPψ) to two (P, θc).
             θc[I...] = γ_eff[I...] * RP[I...] + ΔPψ_I
 
-            # fused τII-viscosity update at the center (reuses in-register stress)
+            # fused viscosity update at the center (reuses in-register strain rate / stress)
             if !linear_viscosity
-                η[I...] = _update_τII_viscosity(τxx_I, τyy_I, τxy_I, ratio, rheology, local_viscosity_args(visc_args, I...), ηij, ν, cutoff)
+                η[I...] = _update_viscosity(viscosity_fn, εij, (τxx_I, τyy_I, τxy_I), ratio, rheology, local_viscosity_args(visc_args, I...), ηij, ν, cutoff)
             end
         end
     end
@@ -647,7 +654,8 @@ function compute_stress_viscosity_DYREL!(
         linear_viscosity;
         η_inv = nothing,
         diagnostics = Val(true),
-    )
+        viscosity_fn::F = compute_viscosity_εII,
+    ) where {F}
 
     ni = size(phase_ratios.vertex)
     η_inv = inverse_viscosity(stokes.viscosity.η, η_inv)
@@ -688,6 +696,7 @@ function compute_stress_viscosity_DYREL!(
         args,
         viscosity_cutoff,
         linear_viscosity,
+        viscosity_fn,
         periodic_dims(stokes),
         diagnostics,
     )
@@ -729,6 +738,7 @@ end
         visc_args,
         cutoff,
         linear_viscosity,
+        viscosity_fn,
         periodic,
         diagnostics,
     )
@@ -881,8 +891,8 @@ end
 
             # the edges above read η_inv, never η, so the center can overwrite η in place
             if !linear_viscosity
-                η[I...] = _update_τII_viscosity(
-                    τxx_I, τyy_I, τzz_I, τyz_I, τxz_I, τxy_I, ratio, rheology, local_viscosity_args(visc_args, I...), ηij, ν, cutoff
+                η[I...] = _update_viscosity(
+                    viscosity_fn, ε, (τxx_I, τyy_I, τzz_I, τyz_I, τxz_I, τxy_I), ratio, rheology, local_viscosity_args(visc_args, I...), ηij, ν, cutoff
                 )
             end
         end

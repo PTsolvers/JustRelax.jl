@@ -73,6 +73,7 @@ function _compute_viscosity!(
         return _compute_viscosity!(stokes, ν, phase_ratios, args, rheology, air_phase, cutoff, fn_viscosity)
     end
     ni = size(stokes.viscosity.η)
+    interpolate_viscosity_tensor!(stokes, fn_viscosity)
     # centered viscosity
     @parallel (@idx ni) compute_viscosity_kernel!(
         stokes.viscosity.η,

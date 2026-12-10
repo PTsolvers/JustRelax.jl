@@ -29,6 +29,9 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `nout = 500`: check convergence every `nout` iterations.
 - `viscosity_cutoff = (-Inf, Inf)`: clamp bounds for the effective viscosity.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
+- `viscosity_fn = compute_viscosity_εII`: GeoParams function the nonlinear viscosity is
+  evaluated with: `compute_viscosity_εII` (strain-rate invariant) or `compute_viscosity_τII`
+  (deviatoric-stress invariant).
 - `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `strain_increment = false`: accumulate strain increments instead of overwriting.
 - `free_surface = false`: enable free-surface stabilization.
@@ -216,13 +219,14 @@ function _solve!(
         igg::IGG;
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_εII,
         iterMax = 10.0e3,
         nout = 500,
         b_width = (4, 4, 0),
         verbose = true,
         free_surface = false,
         kwargs...,
-    )
+    ) where {F}
 
     di = grid.di
     _di = grid._di
@@ -288,8 +292,8 @@ function _solve!(
             _di.velocity[2],
         )
 
-        compute_viscosity_τII!(
-            stokes, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation
+        update_viscosity!(
+            stokes, args, rheology, viscosity_cutoff, viscosity_fn; relaxation = viscosity_relaxation
         )
 
         compute_maxloc!(ητ, η; window = (1, 1))
@@ -441,6 +445,7 @@ function _solve!(
         strain_increment = false,
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_εII,
         λ_relaxation = 1,
         iterMax = 50.0e3,
         iterMin = 1.0e2,
@@ -449,7 +454,7 @@ function _solve!(
         b_width = (4, 4, 0),
         verbose = true,
         kwargs...,
-    )
+    ) where {F}
 
     di = grid.di
     _di = grid._di
@@ -606,12 +611,14 @@ function _solve!(
         update_halo!(stokes.τ.xy)
         free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt * free_surface, Val(2))
 
-        update_viscosity_τII!(
+        update_viscosity!(
             stokes,
             phase_ratios,
             args,
             rheology,
-            viscosity_cutoff;
+            0,
+            viscosity_cutoff,
+            viscosity_fn;
             relaxation = viscosity_relaxation,
         )
 

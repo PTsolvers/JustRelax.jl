@@ -27,6 +27,9 @@ connectivity rule the weights encode.
 - `air_phase`: Phase index excluded from material averages; `0` disables the correction. Default: `0`.
 - `viscosity_cutoff`: Limits for viscosity `(min, max)`. Default: `(-Inf, Inf)`.
 - `viscosity_relaxation`: Relaxation factor for viscosity updates. Default: `1.0e-2`.
+- `viscosity_fn`: GeoParams function the nonlinear viscosity is evaluated with:
+  `compute_viscosity_εII` (strain-rate invariant) or `compute_viscosity_τII` (deviatoric-stress
+  invariant). Default: `compute_viscosity_εII`.
 - `λ_relaxation`: Relaxation factor for the plastic multiplier; `1` means no relaxation. Default: `1`.
 - `iterMax`: Maximum number of pseudo-transient iterations. Default: `10.0e3`.
 - `nout`: Output frequency for residuals. Default: `500`.
@@ -71,12 +74,13 @@ function _solve_VS!(
         b_width = (4, 4, 4),
         verbose = true,
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_εII,
         λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         free_surface = false,
         surface_pressure = nothing,
         kwargs...,
-    ) where {N}
+    ) where {N, F}
 
     (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve_VariationalStokes!`")
@@ -155,13 +159,14 @@ function _solve_VS!(
 
             update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 
-            update_viscosity_τII!(
+            update_viscosity!(
                 stokes,
                 phase_ratios,
                 args,
                 rheology,
-                viscosity_cutoff;
                 air_phase,
+                viscosity_cutoff,
+                viscosity_fn;
                 relaxation = viscosity_relaxation,
             )
 

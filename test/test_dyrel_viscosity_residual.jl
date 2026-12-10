@@ -53,7 +53,7 @@ end
 # started from a homogeneous shear with uniform η. The stress of that start balances exactly, so
 # the momentum and continuity residuals vanish although η is far from the viscosity its stress
 # implies; the solve must not stop there. Returns the converged η and the viscosity h(τ(η)).
-function powerlaw_inclusion(igg; variational, n = 1 / 3, viscosity_relaxation = 0.5)
+function powerlaw_inclusion(igg; variational, n = 1 / 3, viscosity_relaxation = 0.5, viscosity_fn = compute_viscosity_εII)
     ni = (16, 16)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
     dt = 0.25
@@ -88,7 +88,7 @@ function powerlaw_inclusion(igg; variational, n = 1 / 3, viscosity_relaxation = 
 
     solver_kwargs = (;
         verbose_PH = false, verbose_DR = false, iterMax = 2.0e5, total_iterMax = 4.0e5,
-        nout = 100, rel_drop = 1.0e-2, linear_viscosity = false, viscosity_relaxation,
+        nout = 100, rel_drop = 1.0e-2, linear_viscosity = false, viscosity_relaxation, viscosity_fn,
         viscosity_cutoff = cutoff,
     )
     if variational
@@ -111,10 +111,11 @@ function powerlaw_inclusion(igg; variational, n = 1 / 3, viscosity_relaxation = 
     for τ_o in (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.xy_c, stokes.τ_o.xx_v, stokes.τ_o.yy_v, stokes.τ_o.xy)
         fill!(τ_o, 0.0)
     end
-    # stress from η and h(τ) from that stress, unrelaxed
+    # stress from η and h(ε) or h(τ), unrelaxed
     η = Array(stokes.viscosity.η)
     JR2K.compute_stress_viscosity_DYREL!(
-        stokes, @zeros(ni...), @zeros(ni...), rheology, phase_ratios, 1.0, dt, 1.0, args, cutoff, false,
+        stokes, @zeros(ni...), @zeros(ni...), rheology, phase_ratios, 1.0, dt, 1.0, args, cutoff, false;
+        viscosity_fn,
     )
     return η, Array(stokes.viscosity.η)
 end
@@ -127,9 +128,15 @@ end
         @test maximum(abs.(h .- η) ./ η) < 1.0e-6
     end
     # With n > 1 the viscosity rises during the solve and outgrows the Gershgorin bound on the
-    # pseudo-time step unless that bound is refreshed.
+    # pseudo-time step unless that bound is refreshed. The εII-based shear-thinning update
+    # diverges in the inner solve at ν = 0.5.
     @testset "$(variational ? "variational" : "standard") solver, rising viscosity" for variational in (false, true)
-        η, h = @suppress powerlaw_inclusion(igg; variational, n = 3.0)
+        η, h = @suppress powerlaw_inclusion(igg; variational, n = 3.0, viscosity_relaxation = 0.1)
+        @test maximum(abs.(h .- η) ./ η) < 1.0e-6
+    end
+    # the stress-based update, selected with `viscosity_fn`, converges at ν = 0.5
+    @testset "$(variational ? "variational" : "standard") solver, τII viscosity" for variational in (false, true)
+        η, h = @suppress powerlaw_inclusion(igg; variational, n = 3.0, viscosity_fn = compute_viscosity_τII)
         @test maximum(abs.(h .- η) ./ η) < 1.0e-6
     end
     finalize_global_grid(; finalize_MPI = false)

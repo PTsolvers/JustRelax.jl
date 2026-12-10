@@ -62,6 +62,10 @@ end
 # second invariant of a plane-strain deviatoric tensor, with εzz = -(εxx + εyy)
 invariant(xx, yy, xy) = sqrt(0.5 * (xx^2 + yy^2 + (xx + yy)^2) + xy^2)
 vertex_average(A) = [0.25 * (A[i, j] + A[i + 1, j] + A[i, j + 1] + A[i + 1, j + 1]) for i in 1:(size(A, 1) - 1), j in 1:(size(A, 2) - 1)]
+clamped_vertex_average(A) = [
+    0.25 * sum(A[clamp(i + a, 1, size(A, 1)), clamp(j + b, 1, size(A, 2))] for a in (-1, 0), b in (-1, 0))
+        for i in 1:(size(A, 1) + 1), j in 1:(size(A, 2) + 1)
+]
 # second invariant using the mean of squares of the 4 vertices around cell (i, j),
 # not the square of their mean
 gather4(A, i, j) = (A[i, j], A[i + 1, j], A[i, j + 1], A[i + 1, j + 1])
@@ -88,8 +92,9 @@ const powerlaw = (η0 = 2.0, n = 3.0, ε0 = 1.0)
     εxx = [0.3 + 0.2 * sin(i + 0.5j) for i in 1:nx, j in 1:ny]
     εyy = [-0.1 + 0.15 * cos(0.6i - j) for i in 1:nx, j in 1:ny]
     εxy = [0.25 * sin(0.8i + 0.3j) + 0.1 for i in 1:(nx + 1), j in 1:(ny + 1)]
-    εxx_v = [0.2 + 0.1 * cos(i - 0.4j) for i in 1:(nx + 1), j in 1:(ny + 1)]
-    εyy_v = [-0.3 + 0.2 * sin(0.3i * j) for i in 1:(nx + 1), j in 1:(ny + 1)]
+    # the εII phase-ratio path refills ε.xx_v/ε.yy_v as these one-sided-at-the-edge cell averages
+    εxx_v = clamped_vertex_average(εxx)
+    εyy_v = clamped_vertex_average(εyy)
     τ_scale = 1.7
     function stokes_with_fields(η_old)
         stokes = StokesArrays(backend, ni)

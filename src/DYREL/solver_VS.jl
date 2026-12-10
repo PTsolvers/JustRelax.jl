@@ -18,6 +18,7 @@ function _solve_VariationalDYREL!(
         air_phase::Integer = 0,
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_εII,
         λ_relaxation_DR = 1,
         λ_relaxation_PH = 1,
         pressure_relaxation = 1,
@@ -34,7 +35,7 @@ function _solve_VariationalDYREL!(
         free_surface = false,
         surface_pressure = nothing,
         kwargs...,
-    ) where {N}
+    ) where {N, F}
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
     reject_free_surface_bcs(flow_bcs, "solve_VariationalDYREL!")
@@ -154,14 +155,14 @@ function _solve_VariationalDYREL!(
         # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
         compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
 
-        # deviatoric stress, then a separate τII-viscosity refresh. The stress kernel derives the
+        # deviatoric stress, then a separate εII-viscosity refresh. The stress kernel derives the
         # vertex viscosity as harm_clamped(η) — the same convention as the APT variational stress
         # kernel; a stored ηv would disagree at the free-surface interface and under-move it.
         compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_PH, dt; Pf = fluid_pressure(args, stokes.P), stress_buffers, η_inv)
         errη = zero(ϵ)
         if !linear_viscosity
             copyto!(η_previous, stokes.viscosity.η)
-            update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
+            compute_viscosity!(backend(stokes), stokes, viscosity_relaxation, phase_ratios, ϕ, args, rheology, air_phase, viscosity_cutoff, viscosity_fn)
             # only the rock viscosity is part of the solution
             errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
         end
@@ -247,7 +248,7 @@ function _solve_VariationalDYREL!(
             # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
             compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
 
-            # deviatoric stress (vertex viscosity via harm_clamped(η)) + separate τII-viscosity
+            # deviatoric stress (vertex viscosity via harm_clamped(η)) + separate εII-viscosity
             # refresh, then assemble the small pressure correction θc = γ_eff·RP + ΔPψ. `err_vel`
             # changes only on residual checks, so the loop can only end on one of those or on its
             # last iteration; the diagnostics are stored there. Two calls with a literal `Val` keep
@@ -259,7 +260,7 @@ function _solve_VariationalDYREL!(
                 compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(false))
             end
             if !linear_viscosity
-                update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
+                compute_viscosity!(backend(stokes), stokes, viscosity_relaxation, phase_ratios, ϕ, args, rheology, air_phase, viscosity_cutoff, viscosity_fn)
             end
             # exchange vertex-stress halos (+ vertex viscosity, refreshed above) before the momentum
             # kernel reads them, matching the non-variational solver

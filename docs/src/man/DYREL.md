@@ -75,6 +75,7 @@ where the solver keyword arguments are:
 - `verbose_PH` $\rightarrow$ print solver metrics during the inner Powell--Hestenes loop.
 - `verbose_DR` $\rightarrow$ print solver metrics during the inner Dynamic Relaxation loop.
 - `viscosity_relaxation` $\rightarrow$ relaxation coefficient $\nu$ for the viscosity, applied in log space: $\eta \leftarrow \eta_{old}^{1-\nu}\,\eta_{new}^{\nu}$, so stiffening and weakening by the same factor relax equally fast. `viscosity_relaxation=1` means no relaxation.
+- `viscosity_fn` $\rightarrow$ GeoParams function the nonlinear viscosity is evaluated with: `compute_viscosity_εII` (default) from the deviatoric strain-rate invariant, or `compute_viscosity_τII` from the deviatoric stress invariant.
 - `linear_viscosity` $\rightarrow$ if the rheology is linear (viscosity will not be updated during the solver iterations).
 - `viscosity_cutoff` $\rightarrow$ viscosity is clamped so that $\text{viscosity_cutoff}_1 \leq \eta \leq \text{viscosity_cutoff}_2$.
 - `free_surface` $\rightarrow$ include the density-gradient free-surface stabilization in both the momentum residual and the self-tuned vertical pseudo-transient coefficients. The default is `false`.

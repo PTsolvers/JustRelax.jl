@@ -305,6 +305,7 @@ function _compute_viscosity!(
         fn_viscosity::F
     ) where {F}
     ni = size(stokes.viscosity.η)
+    interpolate_viscosity_tensor!(stokes, fn_viscosity)
     # centered viscosity
     @parallel (@idx ni) compute_viscosity_kernel!(
         stokes.viscosity.η,
@@ -339,6 +340,27 @@ end
 
 for fn in (:select_tensor_center, :select_tensor_vertex)
     @eval @inline $fn(stokes, fn_viscosity) = $fn(stokes, fn_viscosity, JustRelax.static_dims(stokes))
+end
+
+# The 2D phase-ratio kernels read the averaged εxy_c, εxx_v and εyy_v, which the solvers do not
+# keep current inside their iterations; the stress kernels fill the τ counterparts themselves.
+@inline interpolate_viscosity_tensor!(stokes, fn_viscosity) =
+    interpolate_viscosity_tensor!(stokes, fn_viscosity, JustRelax.static_dims(stokes))
+@inline interpolate_viscosity_tensor!(stokes, ::typeof(compute_viscosity_τII), ::Val) = nothing
+@inline interpolate_viscosity_tensor!(stokes, ::typeof(compute_viscosity_εII), ::Val{3}) = nothing
+function interpolate_viscosity_tensor!(stokes, ::typeof(compute_viscosity_εII), ::Val{2})
+    interpolate_shear_ε_to_centers(stokes, Val(2))
+    (; xx, yy, xx_v, yy_v) = stokes.ε
+    @parallel (@idx size(xx_v)) center2vertex_clamped!(xx_v, yy_v, xx, yy, periodic_dims(stokes))
+    return nothing
+end
+
+# vertex average of the surrounding cells, one-sided at an edge and wrapped across a periodic seam
+@parallel_indices (I...) function center2vertex_clamped!(Av, Bv, A, B, periodic)
+    Ic = clamped_indices(size(A), periodic, I...)
+    @inbounds Av[I...] = av_clamped(A, Ic...)
+    @inbounds Bv[I...] = av_clamped(B, Ic...)
+    return nothing
 end
 
 # for 2D, we compute viscosity using the tensor defined at the cell centers or vertices, depending on the viscosity function

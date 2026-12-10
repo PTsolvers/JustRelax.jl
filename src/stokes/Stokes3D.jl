@@ -43,6 +43,9 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `iterMax = 10e3`: maximum pseudo-transient iterations.
 - `nout = 500`: check convergence every `nout` iterations.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
+- `viscosity_fn = compute_viscosity_εII`: GeoParams function the nonlinear viscosity is
+  evaluated with: `compute_viscosity_εII` (strain-rate invariant) or `compute_viscosity_τII`
+  (deviatoric-stress invariant).
 - `viscosity_cutoff = (-Inf, Inf)`: clamp bounds for the effective viscosity.
 - `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `b_width = (4, 4, 4)`: halo width used when overlapping communication and computation.
@@ -255,10 +258,11 @@ function _solve!(
         nout = 500,
         b_width = (4, 4, 4),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_εII,
         viscosity_cutoff = (-Inf, Inf),
         verbose = true,
         kwargs...,
-    )
+    ) where {F}
 
     (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve!`")
@@ -325,11 +329,12 @@ function _solve!(
 
             update_ρg!(ρg, rheology, args)
 
-            update_viscosity_τII!(
+            update_viscosity!(
                 stokes,
                 args,
                 rheology,
-                viscosity_cutoff;
+                viscosity_cutoff,
+                viscosity_fn;
                 relaxation = viscosity_relaxation,
             )
 
@@ -473,10 +478,11 @@ function _solve!(
         b_width = (4, 4, 4),
         verbose = true,
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_εII,
         λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         kwargs...,
-    ) where {N}
+    ) where {N, F}
 
     (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve!`")
@@ -546,12 +552,14 @@ function _solve!(
 
             update_ρg!(ρg, phase_ratios, rheology, args)
 
-            update_viscosity_τII!(
+            update_viscosity!(
                 stokes,
                 phase_ratios,
                 args,
                 rheology,
-                viscosity_cutoff;
+                0,
+                viscosity_cutoff,
+                viscosity_fn;
                 relaxation = viscosity_relaxation,
             )
 

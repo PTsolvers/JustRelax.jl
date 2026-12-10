@@ -207,7 +207,7 @@ function _solve_DYREL!(
     # recompute all the DYREL variables
     if update_material
         compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff)
-        compute_ρg!(ρg[end], phase_ratios, rheology, args)
+        compute_ρg!(ρg, phase_ratios, rheology, args)
     end
     DYREL!(dyrel, stokes, rheology, phase_ratios, grid.di, dt; CFL = dyrel.CFL)
     if free_surface

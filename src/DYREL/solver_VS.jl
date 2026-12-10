@@ -143,7 +143,9 @@ function _solve_VariationalDYREL!(
 
     # recompute all the DYREL variables
     compute_viscosity!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; air_phase)
-    compute_ρg!(ρg[end], phase_ratios, rheology, args; air_phase)
+    # `ρg` holds one field per spatial component: a directional gravity drives the horizontal
+    # one too, and the scalar `ρg[end]` path cannot evaluate a vector gravity
+    compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
     DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
     # reciprocal viscosity for the harmonic means of the stress kernel, refreshed with η
     η_inv = inv.(stokes.viscosity.η)

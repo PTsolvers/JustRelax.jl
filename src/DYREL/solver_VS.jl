@@ -138,7 +138,7 @@ function _solve_VariationalDYREL!(
     # `ρg` holds one field per spatial component: a directional gravity drives the horizontal
     # one too, and the scalar `ρg[end]` path cannot evaluate a vector gravity
     compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
-    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end]; air_phase)
     # reciprocal viscosity for the harmonic means of the stress kernel, refreshed with η
     η_inv = inv.(stokes.viscosity.η)
 
@@ -152,7 +152,7 @@ function _solve_VariationalDYREL!(
         update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 
         # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
-        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
+        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args..., air_phase)
 
         # deviatoric stress, then a separate τII-viscosity refresh. The stress kernel derives the
         # vertex viscosity as harm_clamped(η) — the same convention as the APT variational stress
@@ -245,7 +245,7 @@ function _solve_VariationalDYREL!(
             iszero(iter % nout) && foreach(copyto!, residuals0, residuals)
 
             # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
-            compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
+            compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args..., air_phase)
 
             # deviatoric stress (vertex viscosity via harm_clamped(η)) + separate τII-viscosity
             # refresh, then assemble the small pressure correction θc = γ_eff·RP + ΔPψ. `err_vel`
@@ -336,7 +336,7 @@ function _solve_VariationalDYREL!(
 
         # update pressure — refresh RP from the final velocity first (do_strain_rate = false leaves
         # the strain-rate arrays untouched), otherwise the pressure correction lags one velocity update
-        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args...)
+        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args..., air_phase)
         isnothing(anderson) || copyto!(anderson.f, stokes.P)
         @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
         # The uniform volumetric mode is fitted to what the local update above left behind, so RP
@@ -344,7 +344,7 @@ function _solve_VariationalDYREL!(
         # Both the refresh and the relaxation are skipped where the mode carries no correction.
         compliance = volumetric_mode ? volumetric_compliance_total(dyrel.ηb, ϕ, maskPi) : zero(eltype(dyrel.ηb))
         if !iszero(compliance)
-            compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args...)
+            compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args..., air_phase)
             relax_volumetric_mode!(stokes.P, stokes.R.RP, dyrel.ηb, maskP, pressure_relaxation, compliance; weight = maskPi)
         end
         # Anderson mixes the whole update of the pass, volumetric mode included

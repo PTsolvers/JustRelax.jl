@@ -6,7 +6,7 @@ elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
     import CUDA
 end
 
-using Test, Suppressor
+using Test, Suppressor, TimerOutputs
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil, ParallelStencil.FiniteDifferences2D
 
@@ -227,6 +227,43 @@ end
         (left = false, right = false, top = true, bot = true),
         (left = true, right = true, top = false, bot = false),
     )
+    finalize_global_grid(; finalize_MPI = false)
+end
+
+@testset "heatdiffusion_PT! timer" begin
+    ni = (4, 4)
+    li = (1.0, 1.0)
+    di = li ./ ni
+    dt = 1.0
+    igg = IGG(init_global_grid(ni..., 1; init_MPI = !JustRelax.MPI.Initialized(), quiet = true)...)
+    bc = TemperatureBoundaryConditions(; no_flux = (left = true, right = true, top = true, bot = true))
+    K, ρCp = @ones(ni...), @ones(ni...)
+    rheology = SetMaterialParams(;
+        Phase = 1,
+        Density = ConstantDensity(; ρ = 1.0),
+        HeatCapacity = ConstantHeatCapacity(; Cp = 1.0),
+        Conductivity = ConstantConductivity(; k = 1.0),
+    )
+    function solve(properties; kwargs...)
+        thermal = ThermalArrays(backend, ni)
+        thermal.T .= PTArray(backend)([Float64(i + j) for i in 1:size(thermal.T, 1), j in 1:size(thermal.T, 2)])
+        pt = PTThermalCoeffs(backend, K, ρCp, dt, di, li)
+        props = properties === :rheology ? (rheology, (; P = @zeros(ni...), T = thermal.T)) : (K, ρCp)
+        heatdiffusion_PT!(
+            thermal, pt, bc, props..., dt, Geometry(ni, li);
+            kwargs = (; igg, iterMax = 3, nout = 1, verbose = false, kwargs...),
+        )
+        return Array(thermal.T)
+    end
+    ref = @suppress solve(:rheology)
+    @test @suppress(solve(:rheology; timer = nothing)) == ref
+    timer = SolverTimer(TimerOutput())
+    @test @suppress(solve(:rheology; timer)) == ref
+    @test length(timer.calls) == 1 && 1 ≤ timer.calls[1].iter ≤ 3
+    pt = ["pseudo-time-step update", "heat flux", "temperature update", "boundary conditions", "halo exchange", "convergence check"]
+    paths = Set([["heatdiffusion_PT!", "heatdiffusion_PT!/adiabatic heating", "heatdiffusion_PT!/PT iteration"]; "heatdiffusion_PT!/PT iteration/" .* pt])
+    @test Set(r.path for r in TimerOutputs.Tables.rows(timer.sections)) == paths
+    @test_throws "precomputed `K` and `ρCp` arrays does not support timing" solve(:arrays; timer = SolverTimer())
     finalize_global_grid(; finalize_MPI = false)
 end
 

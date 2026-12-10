@@ -354,9 +354,10 @@ The prescribed array is copied and its halos synchronized at the start of each
 solve; changing it during the solve does not change the applied load. Update
 the load and `RockRatio` before each subsequent solve as the surface moves.
 
-Set `flow_bcs.free_surface = false` for this embedded-interface treatment.
-Combining `surface_pressure` with the zero-traction box-top condition
-`flow_bcs.free_surface = true` raises an `ArgumentError`. The solver keyword
+The variational solvers represent free surfaces through the `RockRatio`
+interface, so the top boundary lies in the removed void: `solve_VariationalStokes!`
+and `solve_VariationalDYREL!` raise an `ArgumentError` for
+`flow_bcs.free_surface = true`. The solver keyword
 `free_surface = true` independently enables density-gradient stabilization and
 can be used with surface loading.
 

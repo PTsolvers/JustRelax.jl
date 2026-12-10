@@ -103,7 +103,8 @@ function _solve_VS!(
     (; ϵ_rel, ϵ_abs, r, θ_dτ, ηdτ) = pt_stokes
     (; η, η_vep) = stokes.viscosity
     ni = size(stokes.P)
-    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
+    reject_free_surface_bcs(flow_bcs, "solve_VariationalStokes!")
+    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ)
 
     # ~preconditioner
     ητ = deepcopy(η)
@@ -268,7 +269,6 @@ function _solve_VS!(
         end
 
         update_halo!(stokes.τ.xy)
-        free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
 
         @parallel (@idx ni .+ 1) compute_V!(
             @velocity(stokes)...,
@@ -286,7 +286,6 @@ function _solve_VS!(
         )
         velocity2displacement!(stokes, dt)
         flow_bcs!(stokes, flow_bcs)
-        free_surface_bcs!(stokes, flow_bcs, η_vep, di.velocity..., Val(2))
         update_halo!(@velocity(stokes)...)
 
         iter += 1

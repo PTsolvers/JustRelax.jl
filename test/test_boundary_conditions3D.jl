@@ -164,39 +164,51 @@ end
             @test @views Vz[1, :, :] == -Vz[2, :, :]
             @test @views Vz[end, :, :] == -Vz[end - 1, :, :]
 
-            # traction-free top boundary uses τzz and physical grid spacing
-            ni = (3, 3, 3)
-            dx, dy, dz = 2.0, 3.0, 4.0
+            # free surface on a nonuniform grid; spacings come from the coordinates, not from `di`
+            grid = Geometry(Array, [0.0, 2.0, 4.5, 7.5], [0.0, 3.0, 5.0, 9.0], [0.0, 4.0, 5.5, 8.0])
+            ni = grid.ni
+            di = grid.di
+            xv, yv, zv = grid.xvi
+            zvx, xvz = grid.xi_vel[1][3], grid.xi_vel[3][1]
+            zvy, yvz = grid.xi_vel[2][3], grid.xi_vel[3][2]
             stokes = StokesArrays(backend, ni)
-            ηeff = fill(5.0, size(stokes.P))
-            stokes.P[:, :, end] .= 10.0
-            stokes.τ.yy[:, :, end] .= -100.0
+            stokes.τ.zz[:, :, end] .= -100.0
+            stokes.R.RP .= 1.0
             stokes.V.Vz[:, :, end - 1] .= 7.0
             for j in axes(stokes.V.Vx, 2), i in axes(stokes.V.Vx, 1)
-                stokes.V.Vx[i, j, end - 1] = 4.0 * (i - 1) * dx
+                stokes.V.Vx[i, j, end - 1] = (i - 1)^2 * 2.0 + j
             end
             for j in axes(stokes.V.Vy, 2), i in axes(stokes.V.Vy, 1)
-                stokes.V.Vy[i, j, end - 1] = 6.0 * (j - 1) * dy
+                stokes.V.Vy[i, j, end - 1] = (j - 1)^2 * 3.0 + i
             end
+            ρg = (nothing, nothing, fill(2.0, ni))
+            dt = 0.5
             flow_bcs = VelocityBoundaryConditions(;
                 no_slip = (left = false, right = false, front = false, back = false, top = false, bot = false),
                 free_slip = (left = false, right = false, front = false, back = false, top = true, bot = false),
                 free_surface = true,
             )
-            JustRelax3D.free_surface_stress_bcs!(stokes, flow_bcs, Val(3))
-            JustRelax3D.free_surface_bcs!(
-                stokes,
-                flow_bcs,
-                ηeff,
-                (dx, dy, dz),
-                (dx, dy, dz),
-                (dx, dy, dz),
-                Val(3),
-            )
-            @test stokes.τ.zz[:, :, end] == stokes.P[:, :, end]
-            @test stokes.τ.yy[:, :, end] == fill(-100.0, ni[1:2])
-            @test stokes.V.Vz[2:(end - 1), 2:(end - 1), end] ≈
-                fill(7.0 + ((4.0 + 6.0) / 2 + 3 * 10.0 / (4 * 5.0)) * dz, ni[1:2])
+            JustRelax3D.free_surface_bcs!(stokes, flow_bcs, di, Val(3))
+            JustRelax3D.free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt, Val(3))
+            Vx, Vy, Vz = stokes.V.Vx, stokes.V.Vy, stokes.V.Vz
+            nx, ny, nz = ni
+            dztop = zv[end] - zv[end - 1]
+            @test [
+                (Vx[i + 1, j + 1, nz + 1] - Vx[i, j + 1, nz + 1]) / (xv[i + 1] - xv[i]) +
+                    (Vy[i + 1, j + 1, nz + 1] - Vy[i + 1, j, nz + 1]) / (yv[j + 1] - yv[j]) +
+                    (Vz[i + 1, j + 1, nz + 1] - Vz[i + 1, j + 1, nz]) / dztop for i in 1:nx, j in 1:ny
+            ] ≈ zeros(nx, ny) atol = 1.0e-12
+            @test [
+                (Vx[i, j + 1, end] - Vx[i, j + 1, end - 1]) / (zvx[end] - zvx[end - 1]) +
+                    (Vz[i + 1, j + 1, end] - Vz[i, j + 1, end]) / (xvz[i + 1] - xvz[i]) for i in 2:nx, j in 1:ny
+            ] ≈ zeros(nx - 1, ny) atol = 1.0e-12
+            @test [
+                (Vy[i + 1, j, end] - Vy[i + 1, j, end - 1]) / (zvy[end] - zvy[end - 1]) +
+                    (Vz[i + 1, j + 1, end] - Vz[i + 1, j, end]) / (yvz[j + 1] - yvz[j]) for i in 1:nx, j in 2:ny
+            ] ≈ zeros(nx, ny - 1) atol = 1.0e-12
+            @test stokes.P[:, :, end] ≈ -100.0 .+ 2.0 .* (dztop / 2 .+ dt .* Vz[2:(end - 1), 2:(end - 1), end])
+            @test all(iszero, stokes.R.RP[:, :, end])
+            @test all(isone, stokes.R.RP[:, :, 1:(end - 1)])
         else
             @test true === true
         end
@@ -562,6 +574,9 @@ end
             @test_throws "Incompatible boundary conditions on the bot boundary" VelocityBoundaryConditions(;
                 no_slip = inactive, free_slip = merge(inactive, (; bot = true)),
                 periodic = merge(inactive, (; bot = true, top = true)),
+            )
+            @test_throws "free_surface requires free_slip on the top" VelocityBoundaryConditions(;
+                no_slip = merge(inactive, (; top = true)), free_slip = inactive, free_surface = true,
             )
             @test_throws "top can't be both periodic and free_surface" VelocityBoundaryConditions(;
                 no_slip = inactive, free_slip = inactive,

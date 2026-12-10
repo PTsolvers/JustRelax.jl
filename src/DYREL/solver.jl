@@ -242,7 +242,7 @@ function _solve_DYREL!(
                 viscosity_residual(stokes.viscosity.ηv, η_previous[2], viscosity_relaxation),
             )
         update_stress_halo!(stokes, dim, linear_viscosity)
-        free_surface_stress_bcs!(stokes, flow_bcs, dim)
+        free_surface_pressure_bcs!(stokes, flow_bcs, ρg, grid.di, dt * free_surface, dim, θc)
 
         @parallel (@idx ni) compute_PH_residual_V!(
             residuals...,
@@ -314,15 +314,15 @@ function _solve_DYREL!(
 
             # Deviatoric stress, τII viscosity refresh, and θc = γ_eff·RP + ΔPψ assembly in one pass.
             # `err_vel` changes only on residual checks, so the loop can only end on one of those or on
-            # its last iteration; the diagnostics (and η_vep for the free surface) are stored there.
+            # its last iteration; the diagnostics are stored there.
             # Two calls with a literal `Val` keep the keyword call statically dispatched.
-            if iszero(iter % nout) || itPT > iterMax_DR || flow_bcs.free_surface
+            if iszero(iter % nout) || itPT > iterMax_DR
                 compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(true))
             else
                 compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(false))
             end
             update_stress_halo!(stokes, dim, linear_viscosity)
-            free_surface_stress_bcs!(stokes, flow_bcs, dim)
+            free_surface_pressure_bcs!(stokes, flow_bcs, ρg, grid.di, dt * free_surface, dim, θc)
             if !linear_viscosity && viscosity_outgrew_bound((stokes.viscosity.η, stokes.viscosity.ηv), η_bound)
                 Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
                 free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
@@ -350,9 +350,7 @@ function _solve_DYREL!(
                 dirichlet,
             )
             _flow_bcs!(flow_bcs, @velocity(stokes), true)
-            free_surface_bcs!(
-                stokes, flow_bcs, stokes.viscosity.η_vep, grid.di.velocity..., dim
-            )
+            free_surface_bcs!(stokes, flow_bcs, grid.di, dim)
             update_halo_synced!(@velocity(stokes)...)
 
             # Residual check
@@ -569,11 +567,10 @@ function volumetric_compliance_total(ηb, mask)
 end
 
 # The uniform volumetric correction assumes a uniform pressure shift exerts no force, which holds
-# only in a closed domain. A traction-free surface, at the box top or at an embedded rock–void
-# interface, is pushed by the shift, so there the mode couples to the velocities and the
-# correction δ = ΣRP / compliance drives the pressure without bound.
-function volumetric_mode_closed(ϕ::JustRelax.RockRatio, flow_bcs)
-    flow_bcs.free_surface && return false
+# only in a closed domain. A traction-free rock–void interface is pushed by the shift, so there
+# the mode couples to the velocities and the correction δ = ΣRP / compliance drives the pressure
+# without bound.
+function volumetric_mode_closed(ϕ::JustRelax.RockRatio)
     return iszero(sum_mpi(x -> x < 1, ϕ.center))
 end
 

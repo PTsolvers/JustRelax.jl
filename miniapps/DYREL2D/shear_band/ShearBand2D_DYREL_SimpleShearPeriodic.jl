@@ -246,10 +246,7 @@ ny = n
 figdir = "ShearBands2D_DYREL_SimpleShearPeriodic"
 # NOTE: the global grid is deliberately *not* declared periodic. The x-periodicity of this model
 # is carried entirely by the velocity boundary conditions, which give the seam face its own
-# momentum row. Passing `periodx` to `init_global_grid` instead makes ImplicitGlobalGrid report a
-# global grid shrunk by the halo overlap (`nx_g() == nx - 2`), which is what `velocity_dofs` and
-# `pressure_dof` normalise the residual norms by - so the reported convergence is measured against
-# the wrong number of unknowns. This miniapp runs on a single rank.
+# momentum row. This miniapp runs on a single rank.
 igg = if !(JustRelax.MPI.Initialized())
     IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
 else

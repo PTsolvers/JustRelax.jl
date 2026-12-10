@@ -162,7 +162,7 @@ function _solve_VariationalDYREL!(
         errη = zero(ϵ)
         if !linear_viscosity
             copyto!(η_previous, stokes.viscosity.η)
-            compute_viscosity!(backend(stokes), stokes, viscosity_relaxation, phase_ratios, ϕ, args, rheology, air_phase, viscosity_cutoff, viscosity_fn)
+            compute_viscosity!(backend(stokes), stokes, viscosity_relaxation, phase_ratios, ϕ, args, rheology, air_phase, viscosity_cutoff, iteration_viscosity_fn(viscosity_fn))
             # only the rock viscosity is part of the solution
             errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
         end
@@ -260,7 +260,7 @@ function _solve_VariationalDYREL!(
                 compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(false))
             end
             if !linear_viscosity
-                compute_viscosity!(backend(stokes), stokes, viscosity_relaxation, phase_ratios, ϕ, args, rheology, air_phase, viscosity_cutoff, viscosity_fn)
+                compute_viscosity!(backend(stokes), stokes, viscosity_relaxation, phase_ratios, ϕ, args, rheology, air_phase, viscosity_cutoff, iteration_viscosity_fn(viscosity_fn))
             end
             # exchange vertex-stress halos (+ vertex viscosity, refreshed above) before the momentum
             # kernel reads them, matching the non-variational solver

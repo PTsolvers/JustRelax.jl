@@ -30,8 +30,9 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `viscosity_cutoff = (-Inf, Inf)`: clamp bounds for the effective viscosity.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
 - `viscosity_fn = compute_viscosity_εII`: GeoParams function the nonlinear viscosity is
-  evaluated with: `compute_viscosity_εII` (strain-rate invariant) or `compute_viscosity_τII`
-  (deviatoric-stress invariant).
+  evaluated with: `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η`
+  (excluding elastic and plastic strain rates), or `compute_viscosity_τII` at the
+  deviatoric-stress invariant.
 - `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `strain_increment = false`: accumulate strain increments instead of overwriting.
 - `free_surface = false`: enable free-surface stabilization.
@@ -293,7 +294,7 @@ function _solve!(
         )
 
         update_viscosity!(
-            stokes, args, rheology, viscosity_cutoff, viscosity_fn; relaxation = viscosity_relaxation
+            stokes, args, rheology, viscosity_cutoff, iteration_viscosity_fn(viscosity_fn); relaxation = viscosity_relaxation
         )
 
         compute_maxloc!(ητ, η; window = (1, 1))
@@ -618,7 +619,7 @@ function _solve!(
             rheology,
             0,
             viscosity_cutoff,
-            viscosity_fn;
+            iteration_viscosity_fn(viscosity_fn);
             relaxation = viscosity_relaxation,
         )
 

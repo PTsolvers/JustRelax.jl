@@ -46,8 +46,9 @@ instability.
 - `viscosity_cutoff`: Limits for viscosity `(min, max)`. Default: `(-Inf, Inf)`.
 - `viscosity_relaxation`: Relaxation factor for viscosity updates. Default: `1.0e-2`.
 - `viscosity_fn`: GeoParams function the nonlinear viscosity is evaluated with:
-  `compute_viscosity_εII` (strain-rate invariant) or `compute_viscosity_τII` (deviatoric-stress
-  invariant). Default: `compute_viscosity_εII`.
+  `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η` (excluding elastic and
+  plastic strain rates), or `compute_viscosity_τII` at the deviatoric-stress invariant.
+  Default: `compute_viscosity_εII`.
 - `λ_relaxation`: Relaxation factor for the plastic multiplier; `1` means no relaxation. Default: `1`.
 - `strain_increment`: Solve for displacement increments alongside velocity. Default: `false`.
 - `iterMax`: Maximum number of pseudo-transient iterations. Default: `50.0e3`.
@@ -214,7 +215,7 @@ function _solve_VS!(
             rheology,
             air_phase,
             viscosity_cutoff,
-            viscosity_fn;
+            iteration_viscosity_fn(viscosity_fn);
             relaxation = viscosity_relaxation,
         )
 

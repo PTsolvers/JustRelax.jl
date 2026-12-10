@@ -174,7 +174,7 @@ function compute_∇V_strain_rate_RP!(
         do_strain_rate
     )
     # NB: no vertex→center shear-strain interpolation here — ε.*_c is not read inside the DYREL
-    # loop (stress reads ε.xy at vertices; the εII viscosity refresh interpolates its own). The center strain arrays
+    # loop (stress reads ε.xy at vertices; the viscosity refresh reads τ.xy_c). The center strain arrays
     # are re-derived once after the loop by shear2center!(stokes.ε).
     return nothing
 end

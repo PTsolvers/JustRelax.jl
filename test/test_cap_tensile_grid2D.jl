@@ -201,6 +201,44 @@ end
     end
 end
 
+# Variational DYREL: a cell mixing rock and air particles. Air lies outside the rock domain, so
+# with `air_phase` set the stress is the rock's own return mapping and stays on its yield surface;
+# mixed in, the air keeps its unreturned trial stress and drags the cell state past that surface.
+# Trial states: tension past the cap, and shear past the cone.
+@testset "Variational DYREL excludes air from the return mapping ($(nameof(typeof(pl))))" for (pl, P0, ε0) in (
+        (DruckerPragerCap(; C = 1.0, ϕ = 30.0, η_vp = 1.0e-3, Ψ = 0.0, pT = pT), -2.0, 1.0),
+        (DruckerPrager_regularised(; C = 1.0, ϕ = 30.0, η_vp = 1.0e-3, Ψ = 0.0), 0.0, 20.0),
+    )
+    ni = (4, 4)
+    dt = 1 / 8
+    el = ConstantElasticity(; G = 1.0, Kb = 4.0)
+    rock = SetMaterialParams(; Phase = 1, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el, pl)), Elasticity = el)
+    air = SetMaterialParams(; Phase = 2, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)))
+    rheology = (rock, air)
+
+    phase_ratios = PhaseRatios(backend_JP, 2, ni)
+    fill!(phase_ratios.center.data, 0.5)
+    fill!(phase_ratios.vertex.data, 0.5)
+    ϕ = RockRatio(backend, ni)
+    update_rock_ratio!(ϕ, phase_ratios, 0)
+
+    # largest Perzyna-consistent yield function F - η_vp λ over the cell centers
+    function overstress(air_phase)
+        stokes = StokesArrays(backend, ni)
+        fill!(stokes.viscosity.η, 1.0)
+        fill!(stokes.P, P0)
+        fill!(stokes.ε.xx, ε0)
+        fill!(stokes.ε.yy, -ε0)
+        JustRelax2D.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt; air_phase)
+        P = Array(stokes.P .+ stokes.ΔPψ)
+        F = map((p, s) -> GeoParams.compute_yieldfunction(pl; P = p, τII = s), P, Array(stokes.τ.II))
+        return maximum(F .- 1.0e-3 .* Array(stokes.λ))
+    end
+
+    @test abs(overstress(2)) < 1.0e-8
+    @test overstress(0) > 0.1
+end
+
 @testset "Incompressible tensile cap is rejected" begin
     rheology = incompressible_cap_rheology()
     for solver in (JustRelax.JustRelax2D.solve!, JustRelax.JustRelax2D.solve_VariationalStokes!)

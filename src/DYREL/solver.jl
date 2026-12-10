@@ -169,11 +169,12 @@ function _solve_DYREL!(
 
     residuals = @residuals(stokes.R)
     fields = dyrel_fields(dyrel, dim)
-    # the residual norms and the Rayleigh quotient count each overlap entry on its owner only, and
-    # no prescribed velocity; the velocity scale includes prescribed velocities
+    # the residual norms (viscosity included) and the Rayleigh quotient count each overlap entry on
+    # its owner only, and no prescribed velocity; the velocity scale includes prescribed velocities
     weightV = map(owned_cells, residuals)
     weightR = map(JustRelax.exclude_dirichlet, weightV, residuals, values(dirichlet))
     weightP = owned_cells(stokes.R.RP)
+    weightη = owned_cells.((stokes.viscosity.η, stokes.viscosity.ηv))
     nR = ntuple(d -> free_count_mpi(weightV[d], weightR[d], ("Rx", "Ry", "Rz")[d]), dim)
     nP = masked_count_mpi(weightP, "RP")
     Vi = velocity_unknowns(@velocity(stokes), residuals, dim)
@@ -238,8 +239,8 @@ function _solve_DYREL!(
         linear_viscosity || foreach(copyto!, η_previous, (stokes.viscosity.η, stokes.viscosity.ηv))
         compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_PH, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv)
         errη = linear_viscosity ? zero(ϵ) : max(
-                viscosity_residual(stokes.viscosity.η, η_previous[1], viscosity_relaxation),
-                viscosity_residual(stokes.viscosity.ηv, η_previous[2], viscosity_relaxation),
+                viscosity_residual(stokes.viscosity.η, η_previous[1], viscosity_relaxation, weightη[1]),
+                viscosity_residual(stokes.viscosity.ηv, η_previous[2], viscosity_relaxation, weightη[2]),
             )
         update_stress_halo!(stokes, dim, linear_viscosity)
         free_surface_pressure_bcs!(stokes, flow_bcs, ρg, grid.di, dt * free_surface, dim, θc)
@@ -600,15 +601,11 @@ function masked_λminV(dV::NTuple{N}, residuals::NTuple{N}, residuals0::NTuple{N
     return rayleigh_quotient(numerator, denominator)
 end
 
-# Viscosity residual of a nonlinear rheology: the RMS of |log(h(τ) / η)| over the selected points,
-# recovered from the relaxed update log η_new = log η + ν log(h(τ) / η). The momentum and continuity
-# residuals use the stress of the previous viscosity, so they alone can be small while η is
-# still far from the viscosity its stress implies.
-function viscosity_residual(η_new, η_old, ν)
-    sum_sq = sum_mpi((a, b) -> abs2(log(a / b)), η_new, η_old)
-    return sqrt(sum_sq / sum_mpi(_ -> 1.0, η_old)) / ν
-end
-
+# Viscosity residual of a nonlinear rheology: the RMS of |log(h(τ) / η)| over the points `mask`
+# selects, recovered from the relaxed update log η_new = log η + ν log(h(τ) / η). The momentum and
+# continuity residuals use the stress of the previous viscosity, so they alone can be small while η
+# is still far from the viscosity its stress implies. `mask` must select each overlap entry on one
+# rank only, as `owned_cells` does, or the value depends on the number of ranks.
 function viscosity_residual(η_new, η_old, ν, mask)
     sum_sq = sum_mpi((m, a, b) -> m ? abs2(log(a / b)) : zero(a), mask, η_new, η_old)
     return sqrt(sum_sq / max(sum_mpi(m -> m ? 1.0 : 0.0, mask), 1)) / ν

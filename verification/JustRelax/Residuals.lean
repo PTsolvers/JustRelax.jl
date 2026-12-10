@@ -166,9 +166,9 @@ theorem held_sum_double [DecidableEq ι] (A B : Finset ι) (f : ι → ℝ) :
   (Finset.sum_union_inter).symm
 
 /-- Property 4 holds for `viscosity_residual` (`solver.jl:610-618`) only with a mask restricted
-to `owned_cells`. A sum over all held entries (the unmasked method, or `maskP` in
-`solver_VS.jl:165`, which is not intersected with `owned_cells`) fails: global log-ratios `(0, 1, 0)` on cells `{0, 1, 2}`, held as `{0, 1}` and `{1, 2}` by two ranks,
-give mean square `1/2` instead of the single-rank `1/3`. -/
+to `owned_cells`. A mask that selects every held entry fails: global log-ratios `(0, 1, 0)` on
+cells `{0, 1, 2}`, held as `{0, 1}` and `{1, 2}` by two ranks, give mean square `1/2` instead of
+the single-rank `1/3`. -/
 theorem viscosity_residual_decomposition :
     let f : ℕ → ℝ := fun i => if i = 1 then 1 else 0
     (sumSq {0, 1} f + sumSq {1, 2} f) / (((({0, 1} : Finset ℕ)).card : ℝ) + ({1, 2} : Finset ℕ).card) ≠

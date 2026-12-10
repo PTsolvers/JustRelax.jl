@@ -163,7 +163,7 @@ function _solve_VariationalDYREL!(
             copyto!(η_previous, stokes.viscosity.η)
             update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
             # only the rock viscosity is part of the solution
-            errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
+            errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskPi)
         end
         N == 3 && update_variational_stress_halo!(stokes, dim, linear_viscosity)
         linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))

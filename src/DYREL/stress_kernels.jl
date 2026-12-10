@@ -649,7 +649,7 @@ end
     εij_eff = @. εij + τij_o * inv_2Gdt
 
     # early return if there is no deformation
-    all(iszero, εij_eff) && !has_tensile_cap(rheology.CompositeRheology[1].elements) &&
+    reduce(&, map(iszero, εij_eff)) && !has_tensile_cap(rheology.CompositeRheology[1].elements) &&
         return (zero_tuple(εij)..., zero_tuple(εij)..., 0.0, 0.0, 0.0, η, 0.0)
 
     # trial stress

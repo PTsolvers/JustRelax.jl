@@ -341,6 +341,31 @@ with the neighbors held fixed, not the coupled iteration. `test_enthalpy_formula
 `test_enthalpy_formulation3D` check the production solver for energy conservation and for
 agreement with the temperature formulation.
 
+## Residual norms and stopping tests
+
+`Residuals.lean` and `DyrelStop.lean` model the residual norms and stopping tests of the Stokes
+solvers after the unification of their residuals (`src/Utils.jl`, `src/DYREL/solver.jl`,
+`src/DYREL/solver_VS.jl`, `src/stokes/Stokes2D.jl`). Residuals are vectors over a finite index set,
+masks are finite sets, and the stencils are abstract. Several theorems are counterexamples: they
+show where the implemented test does not have the intended property.
+
+| Theorem | Guarantee or counterexample |
+| --- | --- |
+| `rms_eq_zero_iff`, `dyrelConverged_mono`, `dyrelConverged_eq_zero_iff` | A masked RMS norm is zero exactly when its residual vanishes on the counted entries; the combined DYREL test is monotone and zero exactly when every norm is. |
+| `rms_congr`, `sumSq_union_zero`, `rms_empty_clamped`, `rms_const`, `rms_global_count` | Masked-out entries are ignored, and a uniform residual reads the same at any count or rock fraction. |
+| `errV_invariant`, `errPt_invariant`, `viscRes_invariant` | The momentum, continuity and viscosity measures are invariant under a consistent change of units. |
+| `owned_sum`, `rms_partition`, `owned_ranges_abut` | Owned-cell sums equal the single-rank value for any partition into ranks. |
+| `preconditioned_raw`, `rms_preconditioned`, `inner_outer_gap` | `D·R` is the unpreconditioned residual; the inner residual equals the outer one only for `pressure_relaxation = 1`. |
+| `dyrel_eq_stokesError` | APT and DYREL measure the same normalized quantities. |
+| `pressure_error`, `dt_branch_admits`, `dt_branch_resolution` | Counterexample: the `RP·dt` branch admits a grid-independent pressure error, and with an advective step it loosens as `ϵ n / C`. |
+| `nonzeroSpan_not_homogeneous`, `nonzeroSpan_inflates` | Counterexample: the absolute `√eps` threshold of `nonzero_span` breaks unit invariance. |
+| `valueScale_uniform` | Counterexample: `masked_value_scale` of a uniform field is zero, so a rigid translation gets the at-rest velocity scale. |
+| `held_sum_double`, `viscosity_residual_decomposition` | Counterexample: the viscosity residual counts overlap cells on every rank holding them. |
+| `norm_trim_tiles_iff` | `norm_trim` tiles the domain across ranks only for an overlap of 2. |
+| `apt_relative_accepts_any` | Counterexample: APT's relative branch accepts any absolute error once the first check is large. |
+
+No Julia test ties these theorems to the production functions yet.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

@@ -464,10 +464,10 @@ end
         phases = map(to_cpu, (phase_ratios.center, phase_ratios.yz, phase_ratios.xz, phase_ratios.xy))
         nonperiodic = (false, false, false)
         center, yz, xz, xy = phases
-        ηc(i, j, k) = JustRelax.JustRelax3D._ηve_center(η_host, center, gersh_rheology, dt, i, j, k)
-        ηyz(i, j, k) = JustRelax.JustRelax3D._ηve_yz(η_host, yz, gersh_rheology, dt, ni, nonperiodic, i, j, k)
-        ηxz(i, j, k) = JustRelax.JustRelax3D._ηve_xz(η_host, xz, gersh_rheology, dt, ni, nonperiodic, i, j, k)
-        ηxy(i, j, k) = JustRelax.JustRelax3D._ηve_xy(η_host, xy, gersh_rheology, dt, ni, nonperiodic, i, j, k)
+        ηc(i, j, k) = JustRelax.JustRelax3D._ηve_center(η_host, center, 0, gersh_rheology, dt, i, j, k)
+        ηyz(i, j, k) = JustRelax.JustRelax3D._ηve_yz(η_host, yz, 0, gersh_rheology, dt, ni, nonperiodic, i, j, k)
+        ηxz(i, j, k) = JustRelax.JustRelax3D._ηve_xz(η_host, xz, 0, gersh_rheology, dt, ni, nonperiodic, i, j, k)
+        ηxy(i, j, k) = JustRelax.JustRelax3D._ηve_xy(η_host, xy, 0, gersh_rheology, dt, ni, nonperiodic, i, j, k)
         i, j, k = 2, 2, 3
         # closed-form entries for uniform spacing; the row sums below cover both grids
         _dx, _dy, _dz = stretched ? (1.0, 1.0, 1.0) : grid._di.center

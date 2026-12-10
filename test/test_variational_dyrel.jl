@@ -173,6 +173,18 @@ end
     @test all(isinf, ηb)
     @test all(≈(α * ΔT0 / 2dt), RP)
 
+    # Gershgorin bound: without air the mixed grid is a pure-rock grid; mixed in, the air's G = Inf
+    # drops the rock's elasticity from the viscoelastic viscosity the bound is built on
+    rock_only = PhaseRatios(JustPIC.CPU, 2, ni)
+    @parallel (@idx ni) _fill_phase!(rock_only.center)
+    @parallel (@idx ni .+ 1) _fill_phase!(rock_only.vertex)
+    function bound(ratios, air_phase)
+        JustRelax2D.DYREL!(dyrel, stokes, rheology, ratios, ϕ, grid.di, dt; air_phase)
+        return copy(dyrel.Dx), copy(dyrel.Dy), copy(dyrel.λmaxVx), copy(dyrel.λmaxVy)
+    end
+    @test all(map(≈, bound(phase_ratios, 2), bound(rock_only, 0)))
+    @test !all(map(≈, bound(phase_ratios, 0), bound(rock_only, 0)))
+
     # PT: continuity residual of a unit pressure change, -(P - P0) / (Kb dt)
     function pt_residual(air_phase)
         stokes.P .= 1.0

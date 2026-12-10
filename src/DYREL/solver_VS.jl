@@ -233,7 +233,7 @@ function _solve_VariationalDYREL!(
         # velocity updates would drive the free-surface-stabilization residual term against
         # a dτ tuned for the plain viscous operator and diverge.
         if !iszero(free_surface)
-            Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end])
+            Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end]; air_phase)
             update_dτV_α_β!(dyrel)
             linear_viscosity || copyto!(η_bound, stokes.viscosity.η)
         end
@@ -266,7 +266,7 @@ function _solve_VariationalDYREL!(
             update_variational_stress_halo!(stokes, dim, linear_viscosity)
             linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
             if !linear_viscosity && viscosity_outgrew_bound(stokes.viscosity.η, η_bound)
-                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end]; air_phase)
                 update_dτV_α_β!(dyrel)
                 copyto!(η_bound, stokes.viscosity.η)
             end
@@ -323,7 +323,7 @@ function _solve_VariationalDYREL!(
                 @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
 
                 # Optimal pseudo-time steps - can be replaced by AD
-                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
+                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end]; air_phase)
                 linear_viscosity || copyto!(η_bound, stokes.viscosity.η)
 
                 # Select dτ

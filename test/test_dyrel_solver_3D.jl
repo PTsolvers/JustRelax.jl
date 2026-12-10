@@ -154,7 +154,7 @@ end
         @test out.iter > 0
         @test all(isfinite, out.err_evo_tot)
         @test last(out.err_evo_tot) < first(out.err_evo_tot)
-        @test last(out.err_evo_tot) < dyrel.ϵ
+        @test out.converged
         @test maximum(abs, Array(stokes.V.Vx)) < 1.0e-4
         @test maximum(abs, Array(stokes.V.Vy)) < 1.0e-4
         @test maximum(abs, Array(stokes.V.Vz)) < 1.0e-4

@@ -10,6 +10,7 @@ using Test
 using GeoParams
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
+using StaticArrays
 
 const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     @init_parallel_stencil(AMDGPU, Float64, 2)
@@ -415,8 +416,243 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         @parallel (@idx ni) JR2K.check_res!(
             thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., to_device(Hh), to_device(SHh),
             thermal.adiabatic, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, args,
+            Val(false),
         )
         @test Array(thermal.ResT) ≈ reference_residual(Th, Toldh, qx0, qy0, Hsrc, SHh, ρCp_ref, dt, dx, dy)
+    end
+
+    @testset "update and residual read args at the same cell" begin
+        # No cell-sized array in args: the vertex pressure is offset by one, like a ghosted field.
+        # Without sources, the residual at the updated T is (T_new - T) / dτ only if both
+        # kernels evaluate ρCp at the same pressure.
+        rheo_P = SetMaterialParams(;
+            Phase = 1,
+            Density = PT_Density(; ρ0 = 2.0, α = 0.0, β = 0.05, T0 = 0.0),
+            HeatCapacity = ConstantHeatCapacity(; Cp = 1.5),
+            Conductivity = ConstantConductivity(; k = 1.0),
+        )
+        thermal = ThermalArrays(backend, ni)
+        copyto!(thermal.T, Th)
+        copyto!(thermal.Told, Toldh)
+        foreach(q -> copyto!(q, qx0), (thermal.qTx, thermal.qTx2))
+        foreach(q -> copyto!(q, qy0), (thermal.qTy, thermal.qTy2))
+        args_v = (; T = thermal.T, P = to_device([0.3 * i + 0.7 * j^2 for i in 1:(nx + 1), j in 1:(ny + 1)]))
+        dirichlet = JustRelax.DirichletBoundaryCondition()
+        JR2K.update_T(
+            nothing, nothing, thermal, rheo_P, nothing, (; dτ_ρ = to_device(dτh)), dirichlet, inv(dt), _di_v, ni,
+            args_v,
+        )
+        @parallel (@idx ni) JR2K.check_res!(
+            thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., thermal.H, thermal.shear_heating,
+            thermal.adiabatic, rheo_P, nothing, dirichlet, inv(dt), _di_v, args_v, Val(false),
+        )
+        @test Array(thermal.ResT) ≈ (Array(thermal.T) .- Th)[2:(end - 1), 2:(end - 1)] ./ dτh
+    end
+
+    @testset "flux reads args at the cells it joins, as the update does" begin
+        # No cell-sized array in args: cell (i, j) reads the vertex pressure at (i + 1, j + 1).
+        d = 0.05
+        rheo_k = SetMaterialParams(; Phase = 1, Conductivity = TP_Conductivity(; a = 1.0, b = 0.0, c = 1.0, d))
+        Pv = [0.3 * i + 0.7 * j^2 for i in 1:(nx + 1), j in 1:(ny + 1)]
+        Kc = [1 + d * Pv[i + 1, j + 1] for i in 1:nx, j in 1:ny]
+        thermal = ThermalArrays(backend, ni)
+        copyto!(thermal.T, Th)
+        args_v = (; T = thermal.T, P = to_device(Pv))
+        @parallel (@idx ni .+ 1) JR2K.compute_flux!(
+            @qT(thermal)..., @qT2(thermal)..., thermal.T, rheo_k, nothing, nothing,
+            to_device(θh), _di, args_v, no_flux_bc, (left = false, right = false, top = false, bot = false),
+        )
+        _, _, qx2, qy2 = reference_flux(Th, Kc, θh, qx0, qy0, dx, dy, no_flux_bc)
+        @test Array(thermal.qTx2) ≈ qx2
+        @test Array(thermal.qTy2) ≈ qy2
+    end
+
+    @testset "enthalpy change and capacity of one cell" begin
+        melt = MeltingParam_Quadratic(; T_s = 1.0, T_l = 1.4)
+        sensible = SetMaterialParams(;
+            Phase = 1, Density = ConstantDensity(; ρ = 2.0), HeatCapacity = ConstantHeatCapacity(; Cp = 3.0),
+        )
+        latent = SetMaterialParams(;
+            Phase = 2, Density = ConstantDensity(; ρ = 2.0), Melting = melt,
+            HeatCapacity = Latent_HeatCapacity(; Cp = ConstantHeatCapacity(; Cp = 0.0), Q_L = 100.0),
+        )
+        ϕ(T) = clamp(compute_meltfraction(melt, (; T)), 0, 1)
+        @test JR2K.latent_heat_from_Cp(sensible) == 0
+        @test JR2K.latent_heat_from_Cp(latent) == 100.0
+
+        a = (; T = 1.3, Told = 0.9)
+        @test JR2K.enthalpy_change_and_capacity(sensible, nothing, a)[1] ≈ 2.0 * 3.0 * 0.4
+        # Cp = 0 isolates the latent part, ρ Q_L Δϕ with ϕ(Told) clamped to zero
+        @test JR2K.enthalpy_change_and_capacity(latent, nothing, a)[1] ≈ 2.0 * 100.0 * (ϕ(1.3) - 0.0)
+        @test JR2K.enthalpy_change_and_capacity(latent, nothing, (; T = 1.6, Told = 0.9))[1] ≈ 2.0 * 100.0
+        # the secant capacity tends to the tangent ρ Q_L dϕ/dT as ΔT → 0
+        tangent = 2.0 * 100.0 * compute_dϕdT(melt, (; T = 1.2))
+        for ΔT in (1.0e-3, 1.0e-6, 1.0e-12)
+            c = JR2K.enthalpy_change_and_capacity(latent, nothing, (; T = 1.2 + ΔT, Told = 1.2))[2]
+            @test c ≈ tangent rtol = 10ΔT + 1.0e-7
+        end
+        ΔE0, c0 = JR2K.enthalpy_change_and_capacity(latent, nothing, (; T = 1.2, Told = 1.2))
+        @test ΔE0 == 0
+        @test c0 ≈ tangent
+        # a cell that has just entered the melting interval: the secant is mostly sensible
+        # heat, so the tangent bounds the capacity from below
+        a_in = (; T = 1.05, Told = 0.9)
+        ΔE_in, c_in = JR2K.enthalpy_change_and_capacity(latent, nothing, a_in)
+        tangent_in = 2.0 * 100.0 * compute_dϕdT(melt, (; T = 1.05))
+        @test ΔE_in / 0.15 < tangent_in
+        @test c_in ≈ tangent_in
+        # phase index and phase ratios
+        rheo2 = (sensible, latent)
+        @test JR2K.enthalpy_change_and_capacity(rheo2, 2, a) == JR2K.enthalpy_change_and_capacity(latent, nothing, a)
+        @test_throws "phase not found" JR2K.enthalpy_change_and_capacity(rheo2, 3, a)
+        mix = JR2K.enthalpy_change_and_capacity(rheo2, SA[0.25, 0.75], a)
+        @test mix[1] ≈ 0.25 * 2.4 + 0.75 * 200.0 * ϕ(1.3)
+        @test mix[2] ≈ mix[1] / 0.4
+    end
+
+    # Enthalpy formulation with constant Cp: ΔE = ρ(T_old, P) Cp (T - T_old), so the
+    # residual and the secant capacity both use ρCp evaluated at the old temperature.
+    @testset "enthalpy update and residual with $name" for (name, phase, _, ρCp_fn, Hr_field) in all_cases
+        rheo = isnothing(phase) ? rheology[1] : rheology
+        ρCp_old = [ρCp_fn(Toldh[i + 1, j + 1], Ph[i, j], i, j) for i in 1:nx, j in 1:ny]
+        _, Hsrc = rheology_reference_inputs(Th, ρCp_fn, Hr_field)
+        R = reference_residual(Th, Toldh, qx0, qy0, Hsrc, SHh, ρCp_old, dt, dx, dy)
+        expected = Th[2:(end - 1), 2:(end - 1)] .+ dτh .* R ./ (1 .+ dτh .* ρCp_old ./ dt)
+
+        thermal = ThermalArrays(backend, ni)
+        copyto!(thermal.T, Th)
+        copyto!(thermal.Told, Toldh)
+        copyto!(thermal.qTx, qx0)
+        copyto!(thermal.qTy, qy0)
+        copyto!(thermal.H, Hh)
+        copyto!(thermal.shear_heating, SHh)
+        copyto!(thermal.adiabatic, Ah)
+        copyto!(thermal.ΔE, ρCp_old .* (Th .- Toldh)[2:(end - 1), 2:(end - 1)])
+        copyto!(thermal.capacity, ρCp_old)
+        JR2K.update_T(
+            nothing, nothing, thermal, rheo, phase, (; dτ_ρ = to_device(dτh)),
+            JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, ni, args, Val(true),
+        )
+        @test Array(thermal.T)[2:(end - 1), 2:(end - 1)] ≈ expected
+
+        copyto!(thermal.T, Th)
+        copyto!(thermal.qTx2, qx0)
+        copyto!(thermal.qTy2, qy0)
+        @parallel (@idx ni) JR2K.check_res!(
+            thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., thermal.H, thermal.shear_heating,
+            thermal.adiabatic, rheo, phase, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, args,
+            Val(true),
+        )
+        @test Array(thermal.ResT) ≈ R
+    end
+
+    @testset "enthalpy update and residual with latent heat" begin
+        melt = MeltingParam_Quadratic(; T_s = 1.0, T_l = 1.4)
+        Q_L, Cp_L = 0.8, 1.5
+        rheo_L = SetMaterialParams(;
+            Phase = 1,
+            Density = PT_Density(; ρ0 = ρ0[1], α = α[1], β = β[1], T0 = 0.0, P0 = 0.0),
+            HeatCapacity = Latent_HeatCapacity(; Cp = ConstantHeatCapacity(; Cp = Cp_L), Q_L),
+            Conductivity = ConstantConductivity(; k = k[1]),
+            Melting = melt,
+        )
+        ϕ(T) = clamp(compute_meltfraction(melt, (; T)), 0, 1)
+        Tc, Toldc = Th[2:(end - 1), 2:(end - 1)], Toldh[2:(end - 1), 2:(end - 1)]
+        # the fields cross the melting interval, so both the clamp and Δϕ ≠ 0 are exercised
+        @test any(<(1.0), Tc) && any(>(1.4), Tc) && any(x -> 1.0 < x < 1.4, Tc)
+        @test minimum(abs, Tc .- Toldc) > 1.0e-6
+        ΔE = [ρ(1, Toldc[I], Ph[I]) * (Cp_L * (Tc[I] - Toldc[I]) + Q_L * (ϕ(Tc[I]) - ϕ(Toldc[I]))) for I in CartesianIndices(ni)]
+        tangent = [ρ(1, Toldc[I], Ph[I]) * (Cp_L + Q_L * compute_dϕdT(melt, (; T = Tc[I]))) for I in CartesianIndices(ni)]
+        c = max.(ΔE ./ (Tc .- Toldc), tangent)
+        @test any(tangent .> ΔE ./ (Tc .- Toldc)) # both branches of the max are exercised
+        divq = [(qx0[i + 1, j] - qx0[i, j]) / dx + (qy0[i, j + 1] - qy0[i, j]) / dy for i in 1:nx, j in 1:ny]
+        R = -ΔE ./ dt .- divq .+ Hh .+ SHh
+        expected = Tc .+ dτh .* R ./ (1 .+ dτh .* c ./ dt)
+
+        # a dϕdT field in args is ignored by the enthalpy formulation
+        for args_L in (args, (; args..., dϕdT = to_device(fill(3.0, ni))))
+            thermal = ThermalArrays(backend, ni)
+            copyto!(thermal.T, Th)
+            copyto!(thermal.Told, Toldh)
+            copyto!(thermal.qTx, qx0)
+            copyto!(thermal.qTy, qy0)
+            copyto!(thermal.qTx2, qx0)
+            copyto!(thermal.qTy2, qy0)
+            copyto!(thermal.H, Hh)
+            copyto!(thermal.shear_heating, SHh)
+            @parallel (@idx ni) JR2K.check_res!(
+                thermal.ResT, thermal.T, thermal.Told, @qT2(thermal)..., thermal.H, thermal.shear_heating,
+                thermal.adiabatic, rheo_L, nothing, JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v,
+                args_L, Val(true),
+            )
+            @test Array(thermal.ResT) ≈ R
+            copyto!(thermal.ΔE, ΔE)
+            copyto!(thermal.capacity, c)
+            JR2K.update_T(
+                nothing, nothing, thermal, rheo_L, nothing, (; dτ_ρ = to_device(dτh)),
+                JustRelax.DirichletBoundaryCondition(), inv(dt), _di_v, ni, args_L, Val(true),
+            )
+            @test Array(thermal.T)[2:(end - 1), 2:(end - 1)] ≈ expected
+        end
+    end
+
+    # dt₀ = c / (2 K Σ dxi⁻²): c = ρCp in the temperature formulation and ∂E/∂T at T in the
+    # enthalpy formulation.
+    @testset "subgrid relaxation time" begin
+        melt = MeltingParam_Quadratic(; T_s = 1.0, T_l = 1.4)
+        ρ_L, Cp_L, k_L = 2.0, 1.5, 3.0
+        material(Q_L) = (
+            SetMaterialParams(;
+                Phase = 1,
+                Density = ConstantDensity(; ρ = ρ_L),
+                HeatCapacity = Latent_HeatCapacity(; Cp = ConstantHeatCapacity(; Cp = Cp_L), Q_L),
+                Conductivity = ConstantConductivity(; k = k_L),
+                Melting = melt,
+            ),
+        )
+        thermal = ThermalArrays(backend, ni)
+        copyto!(thermal.T, Th)
+        copyto!(thermal.Told, Toldh)
+        stokes = StokesArrays(backend, ni)
+        phases = to_device(ones(Int, ni))
+        function dt₀(rheology; kwargs...)
+            A = @zeros(ni .+ 2...)
+            JR2K.subgrid_characteristic_time!(nothing, nothing, A, phases, rheology, thermal, stokes, (dx, dy); kwargs...)
+            return Array(A)[2:(end - 1), 2:(end - 1)]
+        end
+
+        _2KΣ = 2 * k_L * (inv(dx)^2 + inv(dy)^2)
+        @test dt₀(material(0.8)) ≈ fill(ρ_L * Cp_L / _2KΣ, ni)
+        @test dt₀(material(0.8); enthalpy = false) == dt₀(material(0.8))
+        @test dt₀(material(0.0); enthalpy = true) ≈ dt₀(material(0.0))
+
+        Q_L = 0.8
+        Tc = Th[2:(end - 1), 2:(end - 1)]
+        tangent = [ρ_L * (Cp_L + Q_L * compute_dϕdT(melt, (; T))) for T in Tc]
+        dt₀_E = dt₀(material(Q_L); enthalpy = true)
+        @test dt₀_E ≈ tangent ./ _2KΣ
+        # latent heat lengthens the relaxation inside the melting interval only
+        inside = 1.0 .< Tc .< 1.4
+        @test any(inside) && any(.!inside)
+        @test all(dt₀_E[inside] .> ρ_L * Cp_L / _2KΣ)
+        @test dt₀_E[.!inside] ≈ fill(ρ_L * Cp_L / _2KΣ, count(.!inside))
+
+        # the tangent takes its density at thermal.T, not at thermal.Told (zero before a solve)
+        ρ_T = PT_Density(; ρ0 = ρ_L, α = 0.1, β = 0.0, T0 = 0.0)
+        material_T = (
+            SetMaterialParams(;
+                Phase = 1,
+                Density = ρ_T,
+                HeatCapacity = Latent_HeatCapacity(; Cp = ConstantHeatCapacity(; Cp = Cp_L), Q_L),
+                Conductivity = ConstantConductivity(; k = k_L),
+                Melting = melt,
+            ),
+        )
+        fill!(thermal.Told, 0.0)
+        tangent_T = [
+            compute_density(ρ_T, (; T, P = 0.0)) * (Cp_L + Q_L * compute_dϕdT(melt, (; T))) for T in Tc
+        ]
+        @test dt₀(material_T; enthalpy = true) ≈ tangent_T ./ _2KΣ
     end
 
     @testset "pseudo-transient coefficients" begin
@@ -456,6 +692,35 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         JR2K.update_thermal_coeffs!(pt1, rheology[1], args_T, dtc)
         JR2K.update_thermal_coeffs!(pt1, rheology[1], nothing, args_T, dt2)
         @test Array(pt1.θr_dτ) ≈ L ./ (Vpdτ .* Re2.(ρCp_1, k[1]))
+
+        # Enthalpy formulation: rebuilt on every call, with or without phase ratios, from the
+        # capacity ρ(T_old) Cp, where the secant and the tangent coincide. ΔE and the capacity
+        # are stored for the update kernel.
+        thermal = ThermalArrays(backend, ni)
+        copyto!(thermal.T, Th)
+        copyto!(thermal.Told, Toldh)
+        Told_c = Toldh[2:(end - 1), 2:(end - 1)]
+        ΔT_c = (Th .- Toldh)[2:(end - 1), 2:(end - 1)]
+        c_mix = [φ1[I] * ρ(1, Told_c[I], Ph[I]) * Cp[1] + (1 - φ1[I]) * ρ(2, Told_c[I], Ph[I]) * Cp[2] for I in CartesianIndices(ni)]
+        c_1 = [ρ(1, Told_c[I], Ph[I]) * Cp[1] for I in CartesianIndices(ni)]
+        @test all(iszero, Array(thermal.capacity))
+        JR2K.update_pt_thermal_arrays!(pt, Val(true), thermal, phase_ratios, rheology, args_T, inv(dtc))
+        @test Array(pt.θr_dτ) ≈ θr.(c_mix, Kmix)
+        @test Array(pt.dτ_ρ) ≈ dτρ.(c_mix, Kmix)
+        @test Array(thermal.capacity) ≈ c_mix
+        @test Array(thermal.ΔE) ≈ c_mix .* ΔT_c
+        # the capacity of a cell never decreases within a solve
+        copyto!(thermal.capacity, 2 .* c_mix)
+        JR2K.update_pt_thermal_arrays!(pt, Val(true), thermal, phase_ratios, rheology, args_T, inv(dtc))
+        @test Array(thermal.capacity) ≈ 2 .* c_mix
+        @test Array(pt.dτ_ρ) ≈ dτρ.(2 .* c_mix, Kmix)
+        @test Array(thermal.ΔE) ≈ c_mix .* ΔT_c
+        fill!(thermal.capacity, 0)
+        JR2K.update_pt_thermal_arrays!(pt1, Val(true), thermal, nothing, rheology[1], args_T, inv(dtc))
+        @test Array(pt1.dτ_ρ) ≈ dτρ.(c_1, k[1])
+        # the temperature formulation leaves the arrays alone when no phases are given
+        JR2K.update_pt_thermal_arrays!(pt1, Val(false), thermal, nothing, rheology[1], args_T, inv(dt2))
+        @test Array(pt1.dτ_ρ) ≈ dτρ.(c_1, k[1])
     end
 
     @testset "adiabatic heating term α ((P - P0) / Δt + u·∇P)" begin

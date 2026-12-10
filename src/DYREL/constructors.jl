@@ -10,7 +10,7 @@ Creates a new `DYREL` struct with fields initialized to zero.
   off the containers instead, so the two cannot disagree.
 
 # Keyword arguments
-- `ϵ`: General convergence tolerance. Default: `1.0e-6`.
+- `ϵ`: Convergence tolerance on dimensionless errors: the root-mean-square momentum residual times the domain length over the maximum deviatoric stress, and the root-mean-square continuity residual times the domain length over the velocity scale. It does not depend on the units of the model. Default: `1.0e-6`.
 - `ϵ_vel`: Velocity convergence tolerance. Default: `1.0e-6`.
 - `CFL`: Courant-Friedrichs-Lewy number. Default: `0.99`.
 - `c_fact`: Damping scaling factor. Default: `0.5`.
@@ -159,7 +159,7 @@ This function:
 - `dt`: Time step.
 
 # Keyword arguments
-- `ϵ`: General convergence tolerance. Default: `1.0e-6`.
+- `ϵ`: Convergence tolerance on dimensionless errors: the root-mean-square momentum residual times the domain length over the maximum deviatoric stress, and the root-mean-square continuity residual times the domain length over the velocity scale. It does not depend on the units of the model. Default: `1.0e-6`.
 - `ϵ_vel`: Velocity convergence tolerance. Default: `1.0e-6`.
 - `CFL`: Courant-Friedrichs-Lewy number. Default: `0.99`.
 - `c_fact`: Damping scaling factor. Default: `0.5`.

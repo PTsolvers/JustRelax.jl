@@ -19,18 +19,21 @@ end
     return nothing
 end
 
-function full_volume_dyrel(igg; variational, hydrostatic = false, partial = false, plastic = false, legacy_grid = false, friction = 0.0, Pf = nothing, anderson_PH = 0, free_surface = false)
+function full_volume_dyrel(igg; variational, hydrostatic = false, partial = false, plastic = false, legacy_grid = false, friction = 0.0, Pf = nothing, anderson_PH = 0, free_surface = false, dipping_gravity = false)
     ni = (8, 8)
     grid = Geometry(ni, (1.0, 1.0))
     creep = LinearViscous(; η = 1.0)
     composite = plastic ?
         CompositeRheology((creep, DruckerPrager_regularised(; C = 0.5, ϕ = friction, η_vp = 0.1, Ψ = 0.0))) :
         CompositeRheology((creep,))
+    gravity = dipping_gravity ?
+        DippingGravity(; g = 1.0, gx = inv(sqrt(2)), gy = 0.0, gz = inv(sqrt(2))) :
+        ConstantGravity(; g = hydrostatic ? 1.0 : 0.0)
     rheology = (
         SetMaterialParams(;
             Phase = 1,
             Density = ConstantDensity(; ρ = hydrostatic ? 1.0 : 0.0),
-            Gravity = ConstantGravity(; g = hydrostatic ? 1.0 : 0.0),
+            Gravity = gravity,
             CompositeRheology = composite,
         ),
     )
@@ -161,6 +164,64 @@ end
     @test all(isfinite, stokes_variational.P)
     @test diff(stokes_variational.P; dims = 2) ≈ diff(stokes.P; dims = 2) rtol = 1.0e-4 atol = 1.0e-6
 
+end
+
+# Gravity tilted by 45° in the x-z plane: both buoyancy components drive the solve, so the
+# fluid at rest carries a hydrostatic pressure that changes along x as well as along y.
+function _test_directional_hydrostatics(stokes; atol_V = 1.0e-5)
+    @test all(isfinite, stokes.P)
+    @test maximum(abs, stokes.V.Vx) < atol_V
+    @test maximum(abs, stokes.V.Vy) < atol_V
+    # ρ gx dx = 1 · (1/√2) · (1/8) ≈ 0.088 per cell
+    @test maximum(abs, diff(stokes.P; dims = 1)) ≈ inv(sqrt(2)) / 8 rtol = 0.05
+    return nothing
+end
+
+@testset "DYREL directional gravity (variational = $variational)" for variational in (false, true)
+    stokes, result, _ = full_volume_dyrel(
+        TEST_IGG; variational, hydrostatic = true, dipping_gravity = true
+    )
+    @test result.converged
+    _test_directional_hydrostatics(stokes)
+end
+
+@testset "Pseudo-transient Stokes directional gravity (variational = $variational)" for variational in (false, true)
+    ni, li = (8, 8), (1.0, 1.0)
+    grid = Geometry(ni, li)
+    el = ConstantElasticity(; G = 1.0, Kb = Inf)
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1,
+            Density = ConstantDensity(; ρ = 1.0),
+            Gravity = DippingGravity(; g = 1.0, gx = inv(sqrt(2)), gy = 0.0, gz = inv(sqrt(2))),
+            # the pseudo-transient solvers take their damping from the shear modulus
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el)),
+            Elasticity = el,
+        ),
+    )
+    stokes = StokesArrays(CPUBackend, ni)
+    pt_stokes = PTStokesCoeffs(li, li ./ ni; ϵ_abs = 1.0e-10, ϵ_rel = 1.0e-10, Re = 3π, r = 0.7, CFL = 0.9 / √2.1)
+    ρg = @zeros(ni...), @zeros(ni...)
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = 1.0)
+    flow_bcs = VelocityBoundaryConditions(;
+        free_slip = (left = true, right = true, top = true, bot = true),
+    )
+    kwargs = (; iterMax = 50_000, nout = 1_000, verbose = false)
+    if variational
+        phase_ratios = PhaseRatios(JustPIC.CPU, 1, ni)
+        @parallel (@idx ni) _fill_phase!(phase_ratios.center)
+        @parallel (@idx ni .+ 1) _fill_phase!(phase_ratios.vertex)
+        ϕ = RockRatio(CPUBackend, ni)
+        update_rock_ratio!(ϕ, phase_ratios, 0)
+        solve_VariationalStokes!(
+            stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, ϕ, rheology, args, 1.0, TEST_IGG;
+            kwargs...
+        )
+    else
+        # the solver without phase ratios takes a single material
+        solve!(stokes, pt_stokes, grid, flow_bcs, ρg, rheology[1], args, 1.0, TEST_IGG; kwargs)
+    end
+    _test_directional_hydrostatics(stokes)
 end
 
 @testset "Variational DYREL partial-volume rows" begin

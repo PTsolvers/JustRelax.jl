@@ -323,9 +323,9 @@ end
             @test iters.converged
             @test iters_vs.converged
             @test all(isfinite, Array(stokes.P)) && all(isfinite, Array(stokes_vs.P))
-            @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.00010315674748001426 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes.V.Vy)) ≈ 6.045868650922067e-5 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes.P)) ≈ 0.10001155920216592 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.00010315565533694463 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes.V.Vy)) ≈ 6.0458451374566985e-5 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes.P)) ≈ 0.0997980411875893 rtol = 1.0e-6
             @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.000105434676741088 rtol = 1.0e-6
             @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 6.162915680233704e-5 rtol = 1.0e-6
             @test maximum(abs, Array(stokes_vs.P)) ≈ 0.1029917627786186 rtol = 1.0e-6

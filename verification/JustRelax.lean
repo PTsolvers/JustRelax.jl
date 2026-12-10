@@ -18,3 +18,4 @@ public import JustRelax.Adiabatic
 public import JustRelax.FreeSurface
 public import JustRelax.Stokes3D
 public import JustRelax.FreeSurface3D
+public import JustRelax.Enthalpy

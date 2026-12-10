@@ -317,6 +317,30 @@ by the entry `src/DYREL/Gershgorin.jl` computes for that position (`normal_entry
 given: that the kernels compute the stresses `closure_pairing` assumes from the velocities, and
 the identification of the grid energy with the matrix `A` of `dyrel_nodes_stable`.
 
+## Enthalpy formulation
+
+`Enthalpy.lean` models one cell of the enthalpy formulation of `heatdiffusion_PT!`
+(`src/thermal_diffusion/`): the stored energy `ΔE` of `enthalpy_change`, the capacity
+`max(secant, tangent, previous)` of `compute_pt_thermal_arrays!`, and the step
+`T + dτ R / (1 + dτ c / Δt)` of the enthalpy `update_T!`.
+
+| Theorem | Guarantee |
+| --- | --- |
+| `update_fixed_iff` | The update leaves `T` unchanged exactly when the residual vanishes. |
+| `update_error`, `gain_mem` | In a cell with fixed fluxes and sources, the update multiplies the error by a gain in `[0, 1]` when the capacity bounds the secant slope `m` of `ΔE` toward the solution. |
+| `no_overshoot` | Under that bound the update moves toward the solution without crossing it, for every pseudo-time step. |
+| `contracts_iff` | The linearized update contracts for every pseudo-time step if and only if `m ≤ 2c`. |
+| `capacity_contracts` | The `max` capacity always meets that condition with `m = ∂E/∂T`. |
+| `secant_const`, `capacity_const`, `updates_agree` | With constant `ρ`, `Cp` and no latent heat, the capacity is `ρCp` and the enthalpy update equals the temperature-formulation `update_T!`. |
+| `converged_budget` | When every residual vanishes, `Σ width · ΔE / Δt = Σ width · S` minus the net boundary flux. |
+| `enthalpy_telescopes` | With constant `ρ`, the enthalpy changes of successive steps sum to the change over all of them, for any `h` and `ϕ`. |
+| `tempStorage_path_dependent` | The temperature-formulation storage with `ρCp(T)` is not a function of state. |
+
+The fluxes of a cell depend on its neighbors, so the cell-local theorems describe the update
+with the neighbors held fixed, not the coupled iteration. `test_enthalpy_formulation2D` and
+`test_enthalpy_formulation3D` check the production solver for energy conservation and for
+agreement with the temperature formulation.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

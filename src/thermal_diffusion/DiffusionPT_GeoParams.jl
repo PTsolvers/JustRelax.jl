@@ -36,12 +36,56 @@ function update_pt_thermal_arrays!(
     return nothing
 end
 
-@inline function compute_phase(fn::F, rheology, phase::Int, args) where {F}
-    return fn(rheology, phase, args)
+"""
+    update_pt_thermal_arrays!(pt_thermal, formulation, thermal, phase, rheology, args, _dt)
+
+Recompute the pseudo-transient coefficient arrays for the given thermal formulation.
+
+In the temperature formulation the arrays are rebuilt from `ρCp` only when `phase` is
+given. In the enthalpy formulation they are rebuilt on every call, with or without `phase`:
+the kernel writes the enthalpy change between `thermal.Told` and the current `thermal.T` to
+`thermal.ΔE` and the capacity of `enthalpy_change_and_capacity` to `thermal.capacity`, never
+lowering a value already there, and builds the pseudo-time step from that capacity.
+"""
+function update_pt_thermal_arrays!(
+        pt_thermal, ::Val{false}, thermal, phase, rheology, args, _dt
+    )
+    !isnothing(phase) && update_pt_thermal_arrays!(pt_thermal, phase, rheology, args, _dt)
+    return nothing
 end
 
-@inline function compute_phase(fn::F, rheology, phase::Int) where {F}
-    return fn(rheology[phase])
+function update_pt_thermal_arrays!(
+        pt_thermal, ::Val{true}, thermal, phase, rheology, args, _dt
+    )
+    ni = size(pt_thermal.dτ_ρ)
+    @parallel (@idx ni) compute_pt_thermal_arrays!(
+        pt_thermal.θr_dτ,
+        pt_thermal.dτ_ρ,
+        thermal.ΔE,
+        thermal.capacity,
+        thermal.T,
+        thermal.Told,
+        rheology,
+        get_phase(phase),
+        args,
+        pt_thermal.max_lxyz,
+        pt_thermal.Vpdτ,
+        _dt,
+    )
+    return nothing
+end
+
+# A phase index selects the material whose `Phase` field equals it, not the tuple position.
+@inline function compute_phase(
+        fn::F, rheology::NTuple{N, AbstractMaterialParamsStruct}, phase::Int, args
+    ) where {F, N}
+    return GeoParams.nphase(mp -> fn(mp, args), phase, rheology)
+end
+
+@inline function compute_phase(
+        fn::F, rheology::NTuple{N, AbstractMaterialParamsStruct}, phase::Int
+    ) where {F, N}
+    return GeoParams.nphase(fn, phase, rheology)
 end
 
 @inline function compute_phase(fn::F, rheology, phase::SVector, args) where {F}
@@ -171,7 +215,8 @@ function compute_radioactive_heating(rheology, phase::SArray)
     return fn_ratio(compute_radioactive_heat, rheology, phase)
 end
 
-compute_radioactive_heating(rheology, phase::Int) = compute_radioactive_heating(rheology[phase], nothing)
+compute_radioactive_heating(rheology, phase::Int) =
+    compute_phase(mp -> compute_radioactive_heating(mp, nothing), rheology, phase)
 
 function compute_radioactive_heating(rheology, phase::Nothing)
     if isempty(rheology.RadioactiveHeat)
@@ -180,3 +225,87 @@ function compute_radioactive_heating(rheology, phase::Nothing)
         compute_phase(compute_radioactive_heat, rheology, phase)
     end
 end
+
+# Enthalpy formulation
+
+"""
+    latent_heat_from_Cp(phase)
+
+Return the latent heat `Q_L` of a phase whose heat capacity is `Latent_HeatCapacity`,
+and zero for any other heat-capacity law.
+"""
+@inline latent_heat_from_Cp(mp::AbstractMaterialParamsStruct) =
+    latent_heat_from_Cp(mp.HeatCapacity[1])
+@inline latent_heat_from_Cp(Cp::Latent_HeatCapacity) = NumValue(Cp.Q_L)
+# Integer zero, so the product takes the element type of the other factor (e.g. Float32).
+@inline latent_heat_from_Cp(::Any) = 0
+
+@inline clamped_meltfraction(mp, args) = clamp(compute_meltfraction(mp, args), 0, 1)
+
+"""
+    enthalpy_change(phase, args)
+
+Return the enthalpy change per unit volume of one phase between `args.Told` and `args.T`:
+`ρ(Told, P) · [h(T) - h(Told) + Q_L (ϕ(T) - ϕ(Told))]`, with the specific enthalpy `h` of the heat
+capacity law from GeoParams' `compute_enthalpy` and `ϕ` clamped to [0, 1]. Every property is evaluated at
+the pressure in `args`, so a change of `ϕ` with pressure at constant temperature contributes no latent heat.
+"""
+@inline function enthalpy_change(mp::AbstractMaterialParamsStruct, args)
+    (; Told) = args
+    ρ = compute_density(mp, (; args..., T = Told))
+    Δh = compute_enthalpy(mp, args) - compute_enthalpy(mp, (; args..., T = Told))
+    Δϕ = clamped_meltfraction(mp, args) - clamped_meltfraction(mp, (; args..., T = Told))
+    return ρ * (Δh + latent_heat_from_Cp(mp) * Δϕ)
+end
+
+"""
+    enthalpy_tangent_capacity(phase, args)
+
+Return `∂E/∂T` of one phase at `args.T`, with the density held at `args.Told`.
+"""
+@inline function enthalpy_tangent_capacity(mp::AbstractMaterialParamsStruct, args)
+    (; T, Told) = args
+    ρ = compute_density(mp, (; args..., T = Told))
+    Cp = compute_heatcapacity(mp, (; args..., dϕdT = zero(T)))
+    ϕ = compute_meltfraction(mp, args)
+    dϕdT = 0 ≤ ϕ ≤ 1 ? compute_dϕdT(mp, args) : zero(ϕ)
+    return ρ * (Cp + latent_heat_from_Cp(mp) * dϕdT)
+end
+
+# Volumetric heat capacity of the subgrid relaxation time: ρCp, or in the enthalpy formulation
+# ∂E/∂T at the grid temperature, because the relaxation acts on a particle anomaly around it.
+# The density is also taken at the grid temperature (`Told = T`).
+@inline subgrid_heat_capacity(::Val{false}, rheology, phase, args) =
+    compute_ρCp(rheology, phase, args)
+@inline subgrid_heat_capacity(::Val{true}, rheology, phase, args) =
+    compute_phase(enthalpy_tangent_capacity, rheology, phase, (; args..., Told = args.T))
+
+"""
+    enthalpy_change_and_capacity(rheology, phase, args)
+
+Return the enthalpy change per unit volume `ΔE` between `args.Told` and `args.T`,
+averaged over `phase` (an index, phase ratios, or `nothing`), and the capacity
+`c = max(ΔE / (T - Told), ∂E/∂T)`. The linearized pseudo-transient update contracts for
+every pseudo-time step if and only if `c ≥ ∂E/∂T / 2` (`contracts_iff` in
+`verification/JustRelax/Enthalpy.lean`), and the secant alone falls below that in a cell
+that has just entered the melting interval. Below a relative temperature change of `√eps` the secant quotient loses
+its accuracy, so `c = ∂E/∂T`.
+"""
+@inline function enthalpy_change_and_capacity(rheology, phase, args)
+    (; T, Told) = args
+    ΔE = compute_phase(enthalpy_change, rheology, phase, args)
+    ΔT = T - Told
+    c_tangent = compute_phase(enthalpy_tangent_capacity, rheology, phase, args)
+    c = if abs(ΔT) > sqrt(eps(typeof(ΔT))) * max(abs(T), abs(Told))
+        max(ΔE / ΔT, c_tangent)
+    else
+        c_tangent
+    end
+    return ΔE, c
+end
+
+# Energy change per unit volume of the storage term in each formulation.
+@inline energy_change(::Val{false}, rheology, phase, args, Told) =
+    compute_ρCp(rheology, phase, args) * (args.T - Told)
+@inline energy_change(::Val{true}, rheology, phase, args, Told) =
+    compute_phase(enthalpy_change, rheology, phase, (; args..., Told))

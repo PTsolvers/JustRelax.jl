@@ -113,8 +113,10 @@ function bench(name, f, ncells; nrep = NREP)
     end
     per_call = t / nrep
     gbs = ncells * BYTES_PER_CELL / per_call / 1.0e9
-    println(rpad(name, 18), lpad(round(per_call * 1.0e3; digits = 3), 9), " ms  ",
-        lpad(round(gbs; digits = 1), 7), " GB/s (approx.)  ", allocs, " bytes allocated")
+    println(
+        rpad(name, 18), lpad(round(per_call * 1.0e3; digits = 3), 9), " ms  ",
+        lpad(round(gbs; digits = 1), 7), " GB/s (approx.)  ", allocs, " bytes allocated"
+    )
     return per_call
 end
 

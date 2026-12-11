@@ -7,7 +7,7 @@ using MPI, TimerOutputs
 using ParallelStencil
 @init_parallel_stencil(Threads, Float64, 2)
 
-import JustRelax: solve_begin!, solve_end!
+import JustRelax: solve_begin!, solve_end!, @timed_section
 
 MPI.Initialized() || MPI.Init()
 
@@ -31,6 +31,15 @@ function alloc_solve!(timer)
     return x
 end
 
+function break_solve!(timer)
+    s = solve_begin!(timer, "solve", () -> @synchronize, zeros(1))
+    @timed_section timer "loop" for _ in 1:2
+        @timed_section timer "body" break
+    end
+    solve_end!(timer, s, () -> @synchronize, true, 1)
+    return nothing
+end
+
 timed_fill!(A, timer) = (@timed_section timer "fill" fill!(A, 1.0); A)
 plain_fill!(A, timer) = (fill!(A, 1.0); A)
 
@@ -48,7 +57,8 @@ end
     @testset "timer = nothing compiles away" begin
         A = zeros(4)
         @test timed_fill!(A, nothing) == plain_fill!(zeros(4), nothing)
-        @test llvm_body(timed_fill!, (Vector{Float64}, Nothing)) == llvm_body(plain_fill!, (Vector{Float64}, Nothing))
+        # coverage instrumentation adds a counter per source line, so the IR differs by construction
+        @test llvm_body(timed_fill!, (Vector{Float64}, Nothing)) == llvm_body(plain_fill!, (Vector{Float64}, Nothing)) skip = Base.JLOptions().code_coverage != 0
         @test mock_solve!(zeros(4), nothing) == fill(2.0, 4)
     end
 
@@ -88,6 +98,7 @@ end
         timer = SolverTimer()
         @test_throws "mock failure" mock_solve!(zeros(4), timer; fail = true)
         @test_throws "open section" mock_solve!(zeros(4), timer)
+        @test_throws "must not contain break" break_solve!(SolverTimer(TimerOutput()))
     end
 
     @testset "section breakdown with TimerOutputs" begin
@@ -105,6 +116,7 @@ end
             out = sprint(print_log, timer)
             @test occursin("mode :$mode", out)
             @test occursin("synchronizes the device", out) == (mode === :sections)
+            @test occursin("Max/min: slowest over fastest rank", out)
             cols = TimerOutputs.Tables.columntable(rows)
             @test cols.time == [r.time for r in rows]
             for r in rows

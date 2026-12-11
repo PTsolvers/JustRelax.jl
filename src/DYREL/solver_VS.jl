@@ -172,11 +172,11 @@ function _solve_VariationalDYREL!(
                     errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
                 end
             end
-            @timed_section timer "halo exchange" if N == 3
-                update_variational_stress_halo!(stokes, dim, linear_viscosity)
+            if N == 3
+                @timed_section timer "halo exchange" update_variational_stress_halo!(stokes, dim, linear_viscosity)
                 linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
-            else
-                linear_viscosity || update_halo_synced!(stokes.viscosity.ηv)
+            elseif !linear_viscosity
+                @timed_section timer "halo exchange" update_halo_synced!(stokes.viscosity.ηv)
             end
 
             @timed_section timer "PH residual" begin
@@ -293,7 +293,7 @@ function _solve_VariationalDYREL!(
                             end
                         end
                         @. θc = dyrel.γ_eff * stokes.R.RP + stokes.ΔPψ
-                        @timed_section timer "halo exchange" N == 3 && update_halo_synced!(θc)
+                        N == 3 && @timed_section timer "halo exchange" update_halo_synced!(θc)
 
                         @timed_section timer "momentum residual and velocity update" begin
                             # Velocity residual + damped pseudo-transient velocity update (fused, masked). The face

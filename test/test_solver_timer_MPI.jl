@@ -6,7 +6,7 @@ using MPI, TimerOutputs
 using ParallelStencil
 @init_parallel_stencil(Threads, Float64, 2)
 
-import JustRelax: solve_begin!, solve_end!
+import JustRelax: solve_begin!, solve_end!, @timed_section
 
 MPI.Initialized() || MPI.Init()
 comm = MPI.COMM_WORLD

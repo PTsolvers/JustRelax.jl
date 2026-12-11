@@ -526,8 +526,7 @@ indexed with it, since clamping to the `n` cells would drop their last plane.
 """
 # A branch, not `ifelse`: `mod1` is a 64-bit integer division, costly on GPUs, and the
 # condition is uniform across a launch, so the branch does not diverge. On an RTX 3080 the 2D
-# DYREL stress kernel (benchmarking/stress_kernel/mwe_dyrel_stress2D.jl, 2048² cells) takes
-# 4.6 ms with the branch and 5.9 ms with `ifelse`.
+# DYREL stress kernel at 2048² cells takes 4.6 ms with the branch and 5.9 ms with `ifelse`.
 Base.@propagate_inbounds @inline _clamped_index(i, n, periodic::Bool) =
     periodic ? mod1(i, n) : clamp(i, 1, n)
 

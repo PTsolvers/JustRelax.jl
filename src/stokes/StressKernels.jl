@@ -1216,8 +1216,3 @@ end
 Base.@propagate_inbounds @inline function harm_clamped(A, i0, j0, ic, jc)
     return 4 / (1 / A[i0, j0] + 1 / A[ic, jc] + 1 / A[i0, jc] + 1 / A[ic, j0])
 end
-
-# `harm_clamped` from stored reciprocals `A_inv = 1 ./ A` (see `harm_inv_clamped_yz`)
-Base.@propagate_inbounds @inline function harm_inv_clamped(A_inv, i0, j0, ic, jc)
-    return 4 / (A_inv[i0, j0] + A_inv[ic, jc] + A_inv[i0, jc] + A_inv[ic, j0])
-end

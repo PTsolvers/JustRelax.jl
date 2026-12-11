@@ -35,13 +35,6 @@ compute_stress_viscosity_DYREL!(
 @inline valid_stress(ϕ::JustRelax.RockRatio, ::Val{:xz}, I...) = isvalid_xz(ϕ, I...)
 @inline valid_stress(ϕ::JustRelax.RockRatio, ::Val{:xy}, I...) = isvalid_xy(ϕ, I...)
 
-# 2D vertex viscosity: the plain solver keeps ηv current; the variational solver takes the
-# clamped harmonic mean of the cell viscosities, which is what its Gershgorin bound samples.
-@inline vertex_viscosity_source(::Nothing, stokes, η_inv) = stokes.viscosity.ηv
-@inline vertex_viscosity_source(::JustRelax.RockRatio, stokes, η_inv) = inverse_viscosity(stokes.viscosity.η, η_inv)
-Base.@propagate_inbounds @inline vertex_viscosity(::Nothing, ηv, Ic, I) = ηv[I...]
-Base.@propagate_inbounds @inline vertex_viscosity(::JustRelax.RockRatio, η_inv, Ic, I) = harm_inv_clamped(η_inv, Ic...)
-
 ## τII-VISCOSITY AND θc UPDATE IN THE STRESS PASS
 # `viscosity_update = nothing` updates the stress only. Otherwise it holds the arrays and
 # parameters to also refresh the creep viscosities from the in-register stress and to assemble
@@ -49,10 +42,10 @@ Base.@propagate_inbounds @inline vertex_viscosity(::JustRelax.RockRatio, η_inv,
 # viscosity (3D edges read `η_inv`, refreshed from η after the kernel), so this is race-free.
 # θc keeps the large hydrostatic P out of the sum, which is precision-safe because both terms are
 # small corrections of similar magnitude; the momentum kernel then reads P and θc only.
-@inline update_vertex_viscosity!(::Nothing, τ, ratio, rheology, η_old, I...) = nothing
-Base.@propagate_inbounds @inline function update_vertex_viscosity!(f, τ, ratio, rheology, η_old, I...)
+@inline update_vertex_viscosity!(::Nothing, τ, ratio, rheology, η_old, periodic, I...) = nothing
+Base.@propagate_inbounds @inline function update_vertex_viscosity!(f, τ, ratio, rheology, η_old, periodic, I...)
     f.linear_viscosity ||
-        (f.ηv[I...] = _update_τII_viscosity(τ..., ratio, rheology, local_viscosity_args_vertex(f.args, I...), η_old, f.ν, f.cutoff))
+        (f.ηv[I...] = _update_τII_viscosity(τ..., ratio, rheology, local_viscosity_args_vertex(f.args, periodic, I...), η_old, f.ν, f.cutoff))
     return nothing
 end
 
@@ -87,7 +80,7 @@ function compute_stress_DYREL!(
         Pf = nothing, ϕ = nothing, stress_buffers = nothing, η_inv = nothing, diagnostics = Val(true),
     )
     _compute_stress_DYREL2D!(
-        stokes, check_fluid_pressure(Pf, stokes.P), vertex_viscosity_source(ϕ, stokes, η_inv), ϕ, nothing,
+        stokes, check_fluid_pressure(Pf, stokes.P), stokes.viscosity.ηv, ϕ, nothing,
         rheology, phase_ratios, λ_relaxation, dt, diagnostics,
     )
     return nothing
@@ -106,7 +99,7 @@ function compute_stress_viscosity_DYREL!(
     return nothing
 end
 
-function _compute_stress_DYREL2D!(stokes, Pf, ηv_src, ϕ, viscosity_update, rheology, phase_ratios, λ_relaxation, dt, diagnostics)
+function _compute_stress_DYREL2D!(stokes, Pf, ηv, ϕ, viscosity_update, rheology, phase_ratios, λ_relaxation, dt, diagnostics)
     ni = size(phase_ratios.vertex)
     @parallel_async (@idx ni) compute_stress_DYREL!(
         (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c),          # centers
@@ -123,7 +116,7 @@ function _compute_stress_DYREL2D!(stokes, Pf, ηv_src, ϕ, viscosity_update, rhe
         stokes.λ,
         stokes.λv,
         stokes.viscosity.η,
-        ηv_src,                                             # ηv, or η_inv when ϕ is a RockRatio
+        ηv,                                                 # rheology evaluated at the vertices
         stokes.viscosity.η_vep,
         stokes.ΔPψ,
         ϕ, viscosity_update,
@@ -148,7 +141,7 @@ end
         λ,
         λv,
         η,
-        ηv_src,
+        ηv,
         η_vep,
         ΔPψ,
         ϕ, viscosity_update,
@@ -170,16 +163,17 @@ end
             τij_o = τ_ov[1][I...], τ_ov[2][I...], τ_ov[3][I...]
             εij = av_clamped(ε[1], Ic...), av_clamped(ε[2], Ic...), ε[3][I...]
             λvij = λv[I...]
-            ηij = vertex_viscosity(ϕ, ηv_src, Ic, I)
+            # the vertex viscosity is evaluated at the vertex, not averaged from the cells
+            ηij = ηv[I...]
             Pij = av_clamped(P, Ic...)
             Pfij = sample_Pf(Pf, av_clamped, Pij, Ic...)
             EIIv = av_clamped(EII_pl, Ic...)
             ratio = phase_ratios_vertex[I...]
             sol = compute_local_stress(εij, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv, Pfij)
-            update_vertex_viscosity!(viscosity_update, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, I...)
+            update_vertex_viscosity!(viscosity_update, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, periodic, I...)
             sol
         else
-            zero_tuple(eltype(P), Val(11))
+            empty_stress_solution(eltype(P), Val(2))
         end
 
         # update arrays
@@ -202,7 +196,7 @@ end
                 update_center_θc_and_viscosity!(viscosity_update, η, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, sol[9], I...)
                 sol
             else
-                zero_tuple(eltype(P), Val(11))
+                empty_stress_solution(eltype(P), Val(2))
             end
             # update arrays
             τ[1][I...], τ[2][I...], τ[3][I...] = τxx_I, τyy_I, τxy_I
@@ -449,7 +443,7 @@ end
                 ratio = @inbounds phase_yz[I...]
                 compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode))
             else
-                zero_tuple(eltype(P), Val(17))
+                empty_stress_solution(eltype(P), Val(3))
             end
 
             # update arrays
@@ -487,7 +481,7 @@ end
                 ratio = @inbounds phase_xz[I...]
                 compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode))
             else
-                zero_tuple(eltype(P), Val(17))
+                empty_stress_solution(eltype(P), Val(3))
             end
 
             if keep_stress!(mode, flags[3], λ_I, I...)
@@ -524,7 +518,7 @@ end
                 ratio = @inbounds phase_xy[I...]
                 compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode))
             else
-                zero_tuple(eltype(P), Val(17))
+                empty_stress_solution(eltype(P), Val(3))
             end
 
             if keep_stress!(mode, flags[4], λ_I, I...)
@@ -561,7 +555,7 @@ end
                 EII = EII_pl[I...]
                 compute_local_stress(ε, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EII, Pfij, stress_cap_mode(mode))
             else
-                zero_tuple(eltype(P), Val(17))
+                empty_stress_solution(eltype(P), Val(3))
             end
 
             if keep_stress!(mode, flags[1], λ_I, I...)
@@ -682,9 +676,11 @@ end
 end
 
 # this returns zero for: τxx, τyy, τxy, εxx_pl, εyy_pl, εxy_pl, τII, λ, ΔPψ, ηvep, ε_vol_pl
-@inline empty_stress_solution(::NTuple{3, T}) where {T} = zero_tuple(T, Val(11))
+@inline empty_stress_solution(::Type{T}, ::Val{2}) where {T} = zero_tuple(T, Val(11))
 # 3D placeholder: τxx, τyy, τzz, τyz, τxz, τxy, εxx_pl..εxy_pl, τII, λ, ΔPψ, ηvep, ε_vol_pl
-@inline empty_stress_solution(::NTuple{6, T}) where {T} = zero_tuple(T, Val(17))
+@inline empty_stress_solution(::Type{T}, ::Val{3}) where {T} = zero_tuple(T, Val(17))
+@inline empty_stress_solution(::NTuple{3, T}) where {T} = empty_stress_solution(T, Val(2))
+@inline empty_stress_solution(::NTuple{6, T}) where {T} = empty_stress_solution(T, Val(3))
 
 @inline zero_tuple(::Type{T}, ::Val{N}) where {T, N} = ntuple(_ -> zero(T), Val(N))
 @inline zero_tuple(::NTuple{N, T}) where {T, N} = zero_tuple(T, Val(N))

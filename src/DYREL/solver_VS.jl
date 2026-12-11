@@ -139,13 +139,13 @@ function _solve_VariationalDYREL!(
     # one too, and the scalar `ρg[end]` path cannot evaluate a vector gravity
     compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
     DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
-    # reciprocal viscosity for the harmonic means of the stress kernel, refreshed with η
-    η_inv = inv.(stokes.viscosity.η)
+    # reciprocal viscosity for the 3D edge harmonic means of the stress kernel, refreshed with η
+    η_inv = N == 3 ? inv.(stokes.viscosity.η) : nothing
 
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : similar(stokes.viscosity.η)
-    # viscosity the current Gershgorin bound was computed from
-    η_bound = linear_viscosity ? nothing : copy(stokes.viscosity.η)
+    # viscosities the current Gershgorin bound was computed from
+    η_bound = linear_viscosity ? nothing : copy.(bound_viscosities(stokes, dim))
 
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
@@ -154,9 +154,8 @@ function _solve_VariationalDYREL!(
         # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
         compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
 
-        # deviatoric stress, then a separate τII-viscosity refresh. The stress kernel derives the
-        # vertex viscosity as harm_clamped(η) — the same convention as the APT variational stress
-        # kernel; a stored ηv would disagree at the free-surface interface and under-move it.
+        # deviatoric stress, then a separate τII-viscosity refresh of η and, in 2D, of the vertex
+        # viscosity ηv that the 2D vertex stress uses, as in the non-variational solver
         compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_PH, dt; Pf = fluid_pressure(args, stokes.P), stress_buffers, η_inv)
         errη = zero(ϵ)
         if !linear_viscosity
@@ -165,8 +164,12 @@ function _solve_VariationalDYREL!(
             # only the rock viscosity is part of the solution
             errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
         end
-        N == 3 && update_variational_stress_halo!(stokes, dim, linear_viscosity)
-        linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
+        if N == 3
+            update_variational_stress_halo!(stokes, dim, linear_viscosity)
+            linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
+        else
+            linear_viscosity || update_halo_synced!(stokes.viscosity.ηv)
+        end
 
         # compute velocity residuals (pressure residual stokes.R.RP already computed above;
         # free-surface stabilization via dt * free_surface)
@@ -235,7 +238,7 @@ function _solve_VariationalDYREL!(
         if !iszero(free_surface)
             Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end])
             update_dτV_α_β!(dyrel)
-            linear_viscosity || copyto!(η_bound, stokes.viscosity.η)
+            linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
         end
         while (err_vel > ϵ_vel && itPT ≤ iterMax_DR)
             itPT += 1
@@ -247,7 +250,7 @@ function _solve_VariationalDYREL!(
             # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
             compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
 
-            # deviatoric stress (vertex viscosity via harm_clamped(η)) + separate τII-viscosity
+            # deviatoric stress (2D vertex viscosity ηv, 3D edges via harm_clamped(η)) + separate τII-viscosity
             # refresh, then assemble the small pressure correction θc = γ_eff·RP + ΔPψ. `err_vel`
             # changes only on residual checks, so the loop can only end on one of those or on its
             # last iteration; the diagnostics are stored there. Two calls with a literal `Val` keep
@@ -264,11 +267,11 @@ function _solve_VariationalDYREL!(
             # exchange vertex-stress halos (+ vertex viscosity, refreshed above) before the momentum
             # kernel reads them, matching the non-variational solver
             update_variational_stress_halo!(stokes, dim, linear_viscosity)
-            linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
-            if !linear_viscosity && viscosity_outgrew_bound(stokes.viscosity.η, η_bound)
+            N == 3 && !linear_viscosity && (@. η_inv = inv(stokes.viscosity.η))
+            if !linear_viscosity && viscosity_outgrew_bound(bound_viscosities(stokes, dim), η_bound)
                 Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
                 update_dτV_α_β!(dyrel)
-                copyto!(η_bound, stokes.viscosity.η)
+                foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
             end
             @. θc = dyrel.γ_eff * stokes.R.RP + stokes.ΔPψ
             N == 3 && update_halo_synced!(θc)
@@ -324,7 +327,7 @@ function _solve_VariationalDYREL!(
 
                 # Optimal pseudo-time steps - can be replaced by AD
                 Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end])
-                linear_viscosity || copyto!(η_bound, stokes.viscosity.η)
+                linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
 
                 # Select dτ
                 update_dτV_α_β!(dyrel)
@@ -412,6 +415,10 @@ end
 
 @inline dyrel_vertex_λ_tuple(stokes, ::Val{2}) = (stokes.λv,)
 @inline dyrel_vertex_λ_tuple(stokes, ::Val{3}) = dyrel_vertex_λ(stokes, Val(3))
+
+# Viscosities the Gershgorin bound reads: the 2D bound samples the vertex viscosity as well.
+@inline bound_viscosities(stokes, ::Val{2}) = (stokes.viscosity.η, stokes.viscosity.ηv)
+@inline bound_viscosities(stokes, ::Val{3}) = (stokes.viscosity.η,)
 
 function update_variational_stress_halo!(stokes, ::Val{2}, linear_viscosity)
     update_halo_synced!(stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy)

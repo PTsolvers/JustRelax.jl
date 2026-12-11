@@ -322,3 +322,77 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
         @test a.εxy[1, :] ≈ a.εxy[end, :]
     end
 end
+
+# the backend's own module, for the unexported DYREL kernels
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
+# Viscosity given directly by the field argument `η_target`, which has no ghost cells.
+@inline _passthrough_εII(a::CustomRheology, TauII; η_target = 1.0, kwargs...) = TauII / η_target * 0.5
+@inline _passthrough_τII(a::CustomRheology, EpsII; η_target = 1.0, kwargs...) = 2.0 * η_target * EpsII
+
+@testset "vertex viscosity arguments wrap across the seam" begin
+    # mean of the four cells around vertex (1, j) of a grid periodic in x, wrapped across the seam
+    seam_mean(η, j) = (η[end, j - 1] + η[1, j - 1] + η[end, j] + η[1, j]) / 4
+
+    @testset "local_viscosity_args_vertex" begin
+        P = [10.0^i + j for i in 1:4, j in 1:3]
+        wrapped = JustRelax2D.local_viscosity_args_vertex((; P), (true, false), 1, 2).P
+        clamped = JustRelax2D.local_viscosity_args_vertex((; P), (false, false), 1, 2).P
+        @test wrapped ≈ seam_mean(P, 2)
+        @test clamped ≈ (P[1, 1] + P[1, 2]) / 2
+        @test JustRelax2D.local_viscosity_args_vertex((; P), 1, 2).P == clamped
+    end
+
+    ni = nx, ny = 8, 4
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1,
+            CompositeRheology = CompositeRheology((CustomRheology(_passthrough_εII, _passthrough_τII, NamedTuple()),)),
+        ),
+    )
+    phase_ratios = PhaseRatios(backend_JP, 1, ni)
+    phase_ratios.center.data .= 1.0
+    phase_ratios.vertex.data .= 1.0
+    # a different viscosity in every column, by orders of magnitude across the seam
+    η_host = [10.0^i for i in 1:nx, _ in 1:ny]
+    args = (; T = @zeros(ni .+ 2...), P = @zeros(ni...), η_target = PTArray(backend)(η_host))
+    seam_expected = [seam_mean(η_host, j) for j in 2:ny]
+
+    # both copies of every interior seam vertex hold the wrapped mean
+    function seam_matches(ηv)
+        ηv = Array(ηv)
+        return ηv[1, 2:ny] ≈ seam_expected && ηv[end, 2:ny] ≈ seam_expected
+    end
+
+    @testset "compute_viscosity!" begin
+        stokes = StokesArrays(backend, ni, _periodic_flow_bcs())
+        @test JustRelax.periodic_dims(stokes) == (true, false)
+        compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
+        @test seam_matches(stokes.viscosity.ηv)
+    end
+
+    @testset "compute_viscosity! with a rock ratio" begin
+        stokes = StokesArrays(backend, ni, _periodic_flow_bcs())
+        ϕ = RockRatio(backend, ni)
+        update_rock_ratio!(ϕ, phase_ratios, 0)
+        compute_viscosity!(stokes, phase_ratios, ϕ, args, rheology, (-Inf, Inf))
+        @test seam_matches(stokes.viscosity.ηv)
+    end
+
+    @testset "fused vertex viscosity update of the stress kernel" begin
+        stokes = StokesArrays(backend, ni, _periodic_flow_bcs())
+        stokes.viscosity.η .= args.η_target
+        stokes.viscosity.ηv .= 1.0
+        θc, γ_eff = @zeros(ni...), @zeros(ni...)
+        JR2K.compute_stress_viscosity_DYREL!(
+            stokes, θc, γ_eff, rheology, phase_ratios, 1.0, 1.0, 1.0, args, (-Inf, Inf), false
+        )
+        @test seam_matches(stokes.viscosity.ηv)
+    end
+end

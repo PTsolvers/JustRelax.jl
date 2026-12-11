@@ -116,6 +116,7 @@ end
             out = sprint(print_log, timer)
             @test occursin("mode :$mode", out)
             @test occursin("synchronizes the device", out) == (mode === :sections)
+            @test occursin("Max/min: slowest over fastest rank", out)
             cols = TimerOutputs.Tables.columntable(rows)
             @test cols.time == [r.time for r in rows]
             for r in rows

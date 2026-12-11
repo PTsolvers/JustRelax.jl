@@ -63,6 +63,7 @@ function print_sections(io, timer::SolverTimer{S}, rows) where {S}
         name = "  "^depth * last(split(r.path, '/'))
         @printf(io, "%-48s %9d %13.4e %8.3f %6.1f%% %12s\n", name, r.ncalls, r.time, r.imbalance, 100 * r.share, TimerOutputs.prettymemory(r.allocated_bytes))
     end
+    println(io, "Max/min: slowest over fastest rank in a section; about 1 means balanced. A fast rank's wait appears in the next section that synchronizes the ranks, such as a halo exchange or convergence check.")
     return nothing
 end
 

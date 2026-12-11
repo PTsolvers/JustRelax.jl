@@ -149,6 +149,23 @@ solved (`cell_weights_active`) and short by `ρ g h f / 2` once it is pinned
 (`mixture_density_active`). `test_variational_free_surface` (section B) and
 `test_variational_dyrel` (hydrostatic cut cells) check the production column.
 
+## Air exclusion from material averages
+
+`JustRelax/AirPhase.lean` models `viscosity_phase_ratio` (`src/rheology/Viscosity.jl`), which
+the variational solvers apply to every phase average: `renorm` sets the air fraction to zero
+and divides the rest by the rock fraction. The corrected fractions sum to one (`renorm_sum`),
+the corrected average is the rock-only weighted mean (`mix_renorm`), the rock's own value in a
+cell of one rock phase and air (`mix_renorm_pair`), and lies between the rock values
+(`mix_renorm_bounds`), so no air property reaches a cut cell. Mixing the air in instead leaves
+the returned stress outside the yield surface by `(1 - f) (τ - τy)`
+(`mixed_stress_overshoot`, `mixed_stress_outside_yield`), scales `ΔPψ` and `α` by the rock
+fraction (`mixed_dilution`), and, once the operator weights the cell by `ϕ` again, counts that
+fraction twice (`double_count`). For the Gershgorin bound, `ηve_ratio` gives the factor
+`1 + η / (G dt)` by which a diagonal built from `η` (the air's `G = ∞`) exceeds one built from
+the rock's `ηve`. `test_variational_dyrel` (mixed rock–air grids) and `test_cap_tensile_grid2D`
+(DYREL return mapping with air) check the production kernels; the air-mixed branches of the
+Lean statements are the `air_phase = 0` cases of those tests.
+
 ## Conduction
 
 `JustRelax/Conduction.lean`: the width-weighted flux divergence telescopes to the net boundary

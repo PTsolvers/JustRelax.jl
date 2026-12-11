@@ -23,6 +23,7 @@
         phase_center,
         phase_vertex,
         ϕ::JustRelax.RockRatio,
+        air_phase,
     ) where {T}
     εijv_pl = ε_pl[3]
     τxyv = τshear_v[1]
@@ -43,7 +44,7 @@
         EIIv_ij = av_clamped(EII, Ic...)
 
         ## vertex
-        phase = phase_vertex[I...]
+        phase = viscosity_phase_ratio(air_phase, phase_vertex[I...])
         is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
         _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
         Kv = fn_ratio(get_bulk_modulus, rheology, phase)
@@ -83,7 +84,7 @@
     if all(I .≤ ni)
         @inbounds if isvalid_c(ϕ, I...)
             # Material properties
-            phase = @inbounds phase_center[I...]
+            phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])
             _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
             EII_ij = @inbounds EII[I...]
             is_pl, _, _, _, _, η_reg = plastic_params_phase(rheology, EII_ij, phase)
@@ -181,6 +182,7 @@ end
         phase_yz,
         phase_xz,
         ϕ::JustRelax.RockRatio,
+        air_phase,
     ) where {T}
     τyzv, τxzv, τxyv = τshear_v
     τyzv_old, τxzv_old, τxyv_old = τshear_ov
@@ -217,7 +219,7 @@ end
         τxyv_old_ij = av_clamped_yz_z(τxyv_old, Ic...)
 
         # vertex parameters
-        phase = @inbounds phase_yz[I...]
+        phase = viscosity_phase_ratio(air_phase, @inbounds phase_yz[I...])
         is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
         _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
         Kv = fn_ratio(get_bulk_modulus, rheology, phase)
@@ -281,7 +283,7 @@ end
         τxyv_old_ij = av_clamped_xz_z(τxyv_old, Ic...)
 
         # vertex parameters
-        phase = @inbounds phase_xz[I...]
+        phase = viscosity_phase_ratio(air_phase, @inbounds phase_xz[I...])
         is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
         _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
         Kv = fn_ratio(get_bulk_modulus, rheology, phase)
@@ -347,7 +349,7 @@ end
         τxyv_old_ij = τxyv_old[I...]
 
         # vertex parameters
-        phase = @inbounds phase_xy[I...]
+        phase = viscosity_phase_ratio(air_phase, @inbounds phase_xy[I...])
         is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
         _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
         Kv = fn_ratio(get_bulk_modulus, rheology, phase)
@@ -386,7 +388,7 @@ end
     ## center
     if all(I .≤ ni) && isvalid_c(ϕ, I...)
         # Material properties
-        phase = @inbounds phase_center[I...]
+        phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])
         _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
         EII_ij = @inbounds EII[I...]
         is_pl, _, _, _, _, η_reg = plastic_params_phase(rheology, EII_ij, phase)
@@ -485,6 +487,7 @@ end
         phase_center,
         phase_vertex,
         ϕ::JustRelax.RockRatio,
+        air_phase,
     ) where {T}
     εijv_pl = ε_pl[3]
     τxyv = τshear_v[1]
@@ -507,7 +510,7 @@ end
         EIIv_ij = av_clamped(EII, Ic...)
 
         ## vertex
-        phase = @inbounds phase_vertex[I...]
+        phase = viscosity_phase_ratio(air_phase, @inbounds phase_vertex[I...])
         is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
         _Gv = inv(fn_ratio(get_shear_modulus, rheology, phase))
         Kv = fn_ratio(get_bulk_modulus, rheology, phase)
@@ -547,7 +550,7 @@ end
     if all(I .≤ ni)
         if isvalid_c(ϕ, I...)
             # Material properties
-            phase = @inbounds phase_center[I...]
+            phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])
             _G = inv(fn_ratio(get_shear_modulus, rheology, phase))
             _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
             EII_ij = @inbounds EII[I...]

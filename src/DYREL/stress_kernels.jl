@@ -298,6 +298,7 @@ function compute_stress_DYREL!(
         stress_buffers = nothing,
         η_inv = nothing,
         diagnostics = Val(true),
+        air_phase::Integer = 0,
     )
 
     ni = size(phase_ratios.vertex)
@@ -307,7 +308,7 @@ function compute_stress_DYREL!(
     # full return mapping updates only those.
     if any(r -> has_tensile_cap(r.CompositeRheology[1].elements), rheology)
         buffers = isnothing(stress_buffers) ? stress_pass_buffers(stokes, phase_ratios) : stress_buffers
-        _compute_stress_DYREL3D!(Val(:trial), buffers.flags, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, diagnostics)
+        _compute_stress_DYREL3D!(Val(:trial), buffers.flags, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, diagnostics)
         # The yielding points are sparse and scattered; compacting them into dense lists keeps
         # whole warps busy with the return mapping instead of a few lanes per warp.
         compact_stress_points!(buffers)
@@ -316,10 +317,10 @@ function compute_stress_DYREL!(
             n = Int(buffers.offsets_host[k, end])
             iszero(n) && continue
             list = (view(buffers.list, 1:n, k), points, nothing, nothing)
-            _compute_stress_DYREL3D!(Val(:list), list, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, diagnostics, location, (n, 1, 1))
+            _compute_stress_DYREL3D!(Val(:list), list, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, diagnostics, location, (n, 1, 1))
         end
     else
-        _compute_stress_DYREL3D!(Val(:full), ntuple(_ -> nothing, Val(4)), stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, diagnostics)
+        _compute_stress_DYREL3D!(Val(:full), ntuple(_ -> nothing, Val(4)), stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, diagnostics)
     end
     return nothing
 end
@@ -380,7 +381,7 @@ end
     return nothing
 end
 
-function _compute_stress_DYREL3D!(mode, flags, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, diagnostics, locations = Val((:center, :yz, :xz, :xy)), ni = size(phase_ratios.vertex))
+function _compute_stress_DYREL3D!(mode, flags, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, diagnostics, locations = Val((:center, :yz, :xz, :xy)), ni = size(phase_ratios.vertex))
     nthreads = ni[2] == 1 ? (128, 1, 1) : (32, 4, 1)
     @parallel_async (@idx ni) cld.(ni, nthreads) nthreads compute_stress_DYREL!(
         (stokes.τ.xx, stokes.τ.yy, stokes.τ.zz, stokes.τ.yz_c, stokes.τ.xz_c, stokes.τ.xy_c),  # centers
@@ -411,6 +412,7 @@ function _compute_stress_DYREL3D!(mode, flags, stokes, η_inv, rheology, phase_r
         dt,
         periodic_dims(stokes),
         ϕ,
+        air_phase,
         mode,
         flags,
         locations,
@@ -465,6 +467,7 @@ end
         dt,
         periodic,
         ϕ,
+        air_phase,
         mode,
         flags,
         locations,
@@ -505,7 +508,7 @@ end
             τij_o = (τxxv_old_ij, τyyv_old_ij, τzzv_old_ij, τyzv_old_ij, τxzv_old_ij, τxyv_old_ij)
 
             λvij = λv[1][I...]
-            ratio = @inbounds phase_yz[I...]
+            ratio = viscosity_phase_ratio(air_phase, @inbounds phase_yz[I...])
 
             # compute local stress
             _, _, _, τyz_I, _, _, _, _, _, εyz_pl, _, _, _, λ_I, = valid_stress(ϕ, Val(:yz), I...) ? compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode)) : empty_stress_solution(ε)
@@ -541,7 +544,7 @@ end
             τij_o = (τxxv_old_ij, τyyv_old_ij, τzzv_old_ij, τyzv_old_ij, τxzv_old_ij, τxyv_old_ij)
 
             λvij = λv[2][I...]
-            ratio = @inbounds phase_xz[I...]
+            ratio = viscosity_phase_ratio(air_phase, @inbounds phase_xz[I...])
 
             _, _, _, _, τxz_I, _, _, _, _, _, εxz_pl, _, _, λ_I, = valid_stress(ϕ, Val(:xz), I...) ? compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode)) : empty_stress_solution(ε)
 
@@ -575,7 +578,7 @@ end
             τij_o = (τxxv_old_ij, τyyv_old_ij, τzzv_old_ij, τyzv_old_ij, τxzv_old_ij, τxyv_old_ij)
 
             λvij = λv[3][I...]
-            ratio = @inbounds phase_xy[I...]
+            ratio = viscosity_phase_ratio(air_phase, @inbounds phase_xy[I...])
 
             _, _, _, _, _, τxy_I, _, _, _, _, _, εxy_pl, _, λ_I, = valid_stress(ϕ, Val(:xy), I...) ? compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode)) : empty_stress_solution(ε)
 
@@ -609,7 +612,7 @@ end
             Pij = P[I...]
             Pfij = sample_Pf(Pf, getindex, Pij, I...)
             EII = EII_pl[I...]
-            ratio = @inbounds phase_ratios_center[I...]
+            ratio = viscosity_phase_ratio(air_phase, @inbounds phase_ratios_center[I...])
 
             τxx_I, τyy_I, τzz_I, τyz_I, τxz_I, τxy_I, εxx_pl, εyy_pl, εzz_pl, _, _, _, τII_I, λ_I, ΔPψ_I, ηvep_I, ε_vol_pl_I =
                 valid_stress(ϕ, Val(:center), I...) ? compute_local_stress(ε, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EII, Pfij, stress_cap_mode(mode)) : empty_stress_solution(ε)
@@ -983,9 +986,9 @@ end
 
 ## VARIATIONAL STOKES STRESS KERNELS
 
-function compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt; Pf = nothing, stress_buffers = nothing, η_inv = nothing, diagnostics = Val(true))
+function compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt; Pf = nothing, stress_buffers = nothing, η_inv = nothing, diagnostics = Val(true), air_phase::Integer = 0)
     if ndims(stokes.P) == 3
-        return compute_stress_DYREL!(Val(3), stokes, rheology, phase_ratios, λ_relaxation, dt; Pf, ϕ, stress_buffers, η_inv, diagnostics)
+        return compute_stress_DYREL!(Val(3), stokes, rheology, phase_ratios, λ_relaxation, dt; Pf, ϕ, stress_buffers, η_inv, diagnostics, air_phase)
     end
 
     ni = size(phase_ratios.vertex)
@@ -1007,7 +1010,7 @@ function compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ::JustRelax.Roc
         inverse_viscosity(stokes.viscosity.η, η_inv),
         stokes.viscosity.η_vep,
         stokes.ΔPψ,
-        ϕ::JustRelax.RockRatio,
+        ϕ::JustRelax.RockRatio, air_phase,
         rheology, phase_ratios.center, phase_ratios.vertex, λ_relaxation, dt,
         periodic_dims(stokes), diagnostics,
     )
@@ -1032,7 +1035,7 @@ end
         η_inv,
         η_vep,
         ΔPψ,
-        ϕ::JustRelax.RockRatio,
+        ϕ::JustRelax.RockRatio, air_phase,
         rheology, phase_ratios_center, phase_ratios_vertex, λ_relaxation, dt,
         periodic, diagnostics,
     )
@@ -1055,7 +1058,8 @@ end
             Pij = av_clamped(P, Ic...)
             Pfij = sample_Pf(Pf, av_clamped, Pij, Ic...)
             EIIvij = av_clamped(EII_pl, Ic...)
-            ratio = phase_ratios_vertex[I...]
+            # Air lies outside the rock domain: drop it from the mix, as the viscosity does.
+            ratio = viscosity_phase_ratio(air_phase, phase_ratios_vertex[I...])
 
             # compute local stress
             τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, _, λ_I, _, _, _ = compute_local_stress(εij, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIvij, Pfij)
@@ -1081,7 +1085,7 @@ end
                 Pij = P[I...]
                 Pfij = sample_Pf(Pf, getindex, Pij, I...)
                 EIIij = EII_pl[I...]
-                ratio = phase_ratios_center[I...]
+                ratio = viscosity_phase_ratio(air_phase, phase_ratios_center[I...])
 
                 # compute local stress
                 τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, τII_I, λ_I, ΔPψ_I, ηvep_I, ε_vol_pl_I =

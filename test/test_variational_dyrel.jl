@@ -129,6 +129,123 @@ end
     @test JustRelax2D.volumetric_compliance_total(ηb, ϕ, mask) ≈ 1 / 4
 end
 
+# Cells mixing rock and air particles: air lies outside the rock domain, so with `air_phase` set
+# their bulk modulus and thermal expansion are the rock's. Mixed in, the air's missing elasticity
+# (Kb = Inf) makes the cell incompressible and its zero α halves the rock's.
+@testset "Variational solvers exclude air from material averages" begin
+    ni = (4, 4)
+    grid = Geometry(ni, (1.0, 1.0))
+    dt, Kb, α, ΔT0 = 0.5, 4.0, 0.1, 2.0
+    el = ConstantElasticity(; G = 1.0, Kb)
+    rock = SetMaterialParams(;
+        Phase = 1,
+        Density = PT_Density(; ρ0 = 1.0, β = 0.0, T0 = 0.0, α),
+        CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el)),
+        Elasticity = el,
+    )
+    air = SetMaterialParams(;
+        Phase = 2,
+        Density = ConstantDensity(; ρ = 0.0),
+        CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)),
+    )
+    rheology = (rock, air)
+    phase_ratios = PhaseRatios(JustPIC.CPU, 2, ni)
+    @parallel (@idx ni) _fill_air_rock!(phase_ratios.center)
+    @parallel (@idx ni .+ 1) _fill_air_rock!(phase_ratios.vertex)
+    # every cell stays whole, so only the material averages change
+    ϕ = RockRatio(CPUBackend, ni)
+    update_rock_ratio!(ϕ, phase_ratios, 0)
+    stokes = StokesArrays(CPUBackend, ni)
+    stokes.viscosity.η .= 1.0
+    dyrel = DYREL(CPUBackend, stokes, rheology, phase_ratios, ϕ, grid.di, dt)
+    ΔT = fill(ΔT0, ni .+ 2)
+
+    # DYREL: bulk viscosity, and the continuity residual of a still, unloaded state (α ΔT / dt)
+    function dyrel_material(air_phase)
+        JustRelax2D.DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt; air_phase)
+        JustRelax2D.compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, grid._di, ni, dt; ΔT, air_phase)
+        return copy(dyrel.ηb), copy(stokes.R.RP)
+    end
+    ηb, RP = dyrel_material(2)
+    @test all(≈(Kb * dt), ηb)
+    @test all(≈(α * ΔT0 / dt), RP)
+    ηb, RP = dyrel_material(0)
+    @test all(isinf, ηb)
+    @test all(≈(α * ΔT0 / 2dt), RP)
+
+    # Gershgorin bound: without air the mixed grid is a pure-rock grid; mixed in, the air's G = Inf
+    # drops the rock's elasticity from the viscoelastic viscosity the bound is built on
+    rock_only = PhaseRatios(JustPIC.CPU, 2, ni)
+    @parallel (@idx ni) _fill_phase!(rock_only.center)
+    @parallel (@idx ni .+ 1) _fill_phase!(rock_only.vertex)
+    function bound(ratios, air_phase)
+        JustRelax2D.DYREL!(dyrel, stokes, rheology, ratios, ϕ, grid.di, dt; air_phase)
+        return copy(dyrel.Dx), copy(dyrel.Dy), copy(dyrel.λmaxVx), copy(dyrel.λmaxVy)
+    end
+    @test all(map(≈, bound(phase_ratios, 2), bound(rock_only, 0)))
+    @test !all(map(≈, bound(phase_ratios, 0), bound(rock_only, 0)))
+
+    # PT: continuity residual of a unit pressure change, -(P - P0) / (Kb dt)
+    function pt_residual(air_phase)
+        stokes.P .= 1.0
+        stokes.P0 .= 0.0
+        JustRelax2D.compute_variational_P!(
+            stokes.P, stokes.P0, stokes.R.RP, stokes.∇V, stokes.Q, stokes.viscosity.η,
+            rheology, phase_ratios, ϕ, dt, 1.0, 1.0, (;); air_phase,
+        )
+        return copy(stokes.R.RP)
+    end
+    @test all(≈(-1 / (Kb * dt)), pt_residual(2))
+    @test all(iszero, pt_residual(0))
+end
+
+# PT stress update on the same mixed grid, one pseudo-time step from rest. Elastic: the old stress
+# relaxes through the rock's shear modulus; the air's missing elasticity (G = Inf) would freeze it.
+# Plastic: a stress below the rock's yield stress stays elastic; mixed in, the air enters the
+# phase-weighted yield function with F = τII, i.e. as a phase without strength.
+@testset "Variational PT stress update excludes air" begin
+    ni = (4, 4)
+    dt, θ_dτ = 0.5, 1.0
+    air = SetMaterialParams(; Phase = 2, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)))
+    phase_ratios = PhaseRatios(JustPIC.CPU, 2, ni)
+    @parallel (@idx ni) _fill_air_rock!(phase_ratios.center)
+    @parallel (@idx ni .+ 1) _fill_air_rock!(phase_ratios.vertex)
+    ϕ = RockRatio(CPUBackend, ni)
+    update_rock_ratio!(ϕ, phase_ratios, 0)
+
+    function pt_stress(rock, air_phase; τ_old = 0.0, ε0 = 0.0)
+        stokes = StokesArrays(CPUBackend, ni)
+        stokes.viscosity.η .= 1.0
+        stokes.τ_o.xx .= τ_old
+        stokes.τ_o.yy .= -τ_old
+        stokes.ε.xx .= ε0
+        stokes.ε.yy .= -ε0
+        λ = zeros(ni)
+        (; ε, ε_pl, τ, τ_o) = stokes
+        @parallel (@idx ni .+ 1) JustRelax2D.update_stresses_center_vertex!(
+            (ε.xx, ε.yy, ε.xy), (ε_pl.xx, ε_pl.yy, ε_pl.xy), stokes.EII_pl, stokes.ε_vol_pl,
+            (τ.xx, τ.yy, τ.xy_c), (τ.xy,), (τ_o.xx, τ_o.yy, τ_o.xy_c), (τ_o.xy,),
+            stokes.P, stokes.P, nothing, stokes.viscosity.η, λ, zeros(ni .+ 1), τ.II, stokes.viscosity.η_vep,
+            1.0, dt, θ_dτ, (rock, air), phase_ratios.center, phase_ratios.vertex, ϕ, air_phase,
+        )
+        return copy(τ.xx), λ
+    end
+
+    # τ = dτ_r η τ_old / (G dt), with dτ_r = 1 / (θ_dτ + η / (G dt) + 1) = 1/4 for G = 1
+    el = ConstantElasticity(; G = 1.0, Kb = 4.0)
+    elastic = SetMaterialParams(; Phase = 1, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el)), Elasticity = el)
+    @test all(≈(0.5), first(pt_stress(elastic, 2; τ_old = 1.0)))
+    @test all(iszero, first(pt_stress(elastic, 0; τ_old = 1.0)))
+
+    # trial τII = 0.6, below the rock's yield stress C cos ϕ ≈ 0.87
+    pl = DruckerPrager_regularised(; C = 1.0, ϕ = 30.0, η_vp = 1.0e-3, Ψ = 0.0)
+    plastic = SetMaterialParams(; Phase = 1, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), pl)))
+    τxx, λ = pt_stress(plastic, 2; ε0 = 0.6)
+    @test all(iszero, λ)
+    @test all(≈(0.6), τxx)
+    @test all(>(0), last(pt_stress(plastic, 0; ε0 = 0.6)))
+end
+
 @testset "Variational DYREL volumetric mode needs a closed domain" begin
     ni = (2, 2)
     ϕ = RockRatio(CPUBackend, ni)
@@ -381,7 +498,7 @@ end
     ηb, γ_eff = @zeros(ni...), @zeros(ni...)
     η = @ones(ni...)
     @parallel (@idx ni) JustRelax2D.compute_bulk_viscosity_and_penalty!(
-        ηb, γ_eff, rheology, phase_ratios.center, η, ϕ, 1.0, 4.0, 1.0, true
+        ηb, γ_eff, rheology, phase_ratios.center, η, ϕ, 0, 1.0, 4.0, 1.0, true
     )
 
     @test all(γ_eff .* ϕ.center .≈ γ_eff[1, 1])
@@ -517,10 +634,10 @@ end
     ΔT = fill(2.0, ni .+ 2)
     melt_fraction = fill(0.1, ni)
     RP_thermal = JustRelax2D._RP_cell(
-        0.0, 0.0, 0.5, 0.0, Inf, 1.0, rheology, phase_ratios.center, ΔT, nothing, 1, 1
+        0.0, 0.0, 0.5, 0.0, Inf, 1.0, rheology, phase_ratios.center, 0, ΔT, nothing, 1, 1
     )
     RP_melt = JustRelax2D._RP_cell(
-        0.0, 0.0, 0.5, 0.0, Inf, 1.0, rheology, phase_ratios.center, ΔT, melt_fraction, 1, 1
+        0.0, 0.0, 0.5, 0.0, Inf, 1.0, rheology, phase_ratios.center, 0, ΔT, melt_fraction, 1, 1
     )
 
     @test RP_thermal ≈ -0.5 + 6.0e-5

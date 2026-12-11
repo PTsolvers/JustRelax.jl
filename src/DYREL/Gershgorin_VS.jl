@@ -60,7 +60,7 @@ Base.@propagate_inbounds @inline function η_vertex(η, ni, periodic, i, j)
     return harm_clamped(η, clamped_indices(ni, periodic, i, j)...)
 end
 
-function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, phase_ratios, ϕ::JustRelax.RockRatio, rheology, di, dt, ρgy = nothing)
+function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, phase_ratios, ϕ::JustRelax.RockRatio, rheology, di, dt, ρgy = nothing; air_phase = 0)
     ni = size(η)
     # Fixed 256-thread blocks avoid heuristic rounding above the GPU kernel limit.
     @parallel (@idx ni) (cld(ni[1], 32), cld(ni[2], 8), 1) (32, 8, 1) _Gershgorin_Stokes2D_SchurComplement!(
@@ -76,6 +76,7 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, γ_e
         phase_ratios.vertex,
         phase_ratios.center,
         ϕ,
+        air_phase,
         rheology,
         dt,
         ρgy,
@@ -85,7 +86,7 @@ end
 
 @parallel_indices (i, j) function _Gershgorin_Stokes2D_SchurComplement!(
         Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, di_center, di_vertex, di_velocity,
-        phase_vertex, phase_center, ϕ::JustRelax.RockRatio, rheology, dt, ρgy
+        phase_vertex, phase_center, ϕ::JustRelax.RockRatio, air_phase, rheology, dt, ρgy
     )
 
     ni = size(η)
@@ -93,11 +94,11 @@ end
     # one per interior face, so the shapes of `Dx`/`Dy` are the flags -- no extra argument.
     periodic = (size(Dx, 1) == ni[1], size(Dy, 2) == ni[2])
 
-    phase = phase_vertex[i + 1, j + 1]
+    phase = viscosity_phase_ratio(air_phase, phase_vertex[i + 1, j + 1])
     GN = fn_ratio(get_shear_modulus, rheology, phase)
-    phase = phase_vertex[i + 1, j]
+    phase = viscosity_phase_ratio(air_phase, phase_vertex[i + 1, j])
     GS = fn_ratio(get_shear_modulus, rheology, phase)
-    phase = phase_center[i, j]
+    phase = viscosity_phase_ratio(air_phase, phase_center[i, j])
     GW = fn_ratio(get_shear_modulus, rheology, phase)
 
 
@@ -125,7 +126,7 @@ end
             # eastern cell is the first one. The vertex reads need no wrap -- `ni[1] + 1` is
             # already the seam plane of the vertex arrays.
             iE = wrap_next(i, ni[1])
-            phase = phase_center[iE, j]
+            phase = viscosity_phase_ratio(air_phase, phase_center[iE, j])
             GE = fn_ratio(get_shear_modulus, rheology, phase)
             ηE = η[iE, j]
             γE = γ_eff[iE, j] * ϕ.center[iE, j]
@@ -158,7 +159,7 @@ end
 
     # ϕ-weighted viscosity coefficients at surrounding points
     GS = GW # reuse cached value
-    phase = phase_vertex[i, j + 1]
+    phase = viscosity_phase_ratio(air_phase, phase_vertex[i, j + 1])
     GW = fn_ratio(get_shear_modulus, rheology, phase)
     GE = GN # reuse cached value
 
@@ -182,7 +183,7 @@ end
             # Counterpart of `iE` in the Vx block: the northern cell of the y seam face is the
             # first one.
             jN = wrap_next(j, ni[2])
-            phase = phase_center[i, jN]
+            phase = viscosity_phase_ratio(air_phase, phase_center[i, jN])
             GN = fn_ratio(get_shear_modulus, rheology, phase)
 
             ηN = η[i, jN]
@@ -221,8 +222,8 @@ end
     return nothing
 end
 
-function Gershgorin_variational!(::Val{2}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing)
-    Gershgorin_Stokes2D_SchurComplement!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy, stokes.viscosity.η, dyrel.γ_eff, phases, ϕ, rheology, di, dt, ρg)
+function Gershgorin_variational!(::Val{2}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing; air_phase = 0)
+    Gershgorin_Stokes2D_SchurComplement!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy, stokes.viscosity.η, dyrel.γ_eff, phases, ϕ, rheology, di, dt, ρg; air_phase)
     # At a rank seam `η_vertex` clamps the outermost vertex onto the local cells, so the face
     # rows next to it get a one-sided bound while the neighbor computes the same rows from the
     # full stencil. Take them from the neighbor; otherwise the two copies of a shared face relax

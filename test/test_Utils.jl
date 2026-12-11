@@ -27,7 +27,9 @@ import JustRelax.JustRelax2D:
     continuity_velocity_scale,
     dyrel_inner_tolerance,
     stokes_error,
-    viscosity_residual
+    viscosity_residual,
+    residual_scales,
+    velocity_unknowns
 
 using ParallelStencil, ParallelStencil.FiniteDifferences2D
 const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
@@ -253,6 +255,27 @@ end
                 sqrt(sum(abs2, L[mask]) / n)
             @test viscosity_residual(to_device(1.0e21 .* η_new), to_device(1.0e21 .* η_old), ν, all_points) ≈
                 viscosity_residual(to_device(η_new), to_device(η_old), ν, all_points)
+            # stressScale_homogeneous_of_ref: a pressure span of any size moves the stress scale
+            # with the stress unit
+            st = StokesArrays(backend, (4, 4))
+            Vi = velocity_unknowns(@velocity(st), @residuals(st.R), 2)
+            wP, wV = owned_cells(st.P), map(owned_cells, @residuals(st.R))
+            scales(k) = begin
+                st.P .= to_device(k .* reshape(1.0e-10 .* (1:16), 4, 4))
+                st.τ.II .= k * 1.0e-12
+                residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8)
+            end
+            @test first(scales(1.0e6)) ≈ 1.0e6 * first(scales(1.0))
+            # valueScale_uniform: a rigid translation sets the velocity scale to its speed
+            st.V.Vx .= 2.0
+            @test scales(1.0)[2] == 2.0
+            # stressScale_floor: a solve that decays to rest keeps the floor of its largest stress
+            st.V.Vx .= 0.0
+            st.P .= 0.0
+            st.τ.II .= 0.0
+            σ, _, σ_ref = residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8, 3.0)
+            @test σ_ref == 3.0
+            @test σ == stress_scale(0.0, 3.0, 4.0, 1.0e-8) > 0
         end
 
         # 3D case

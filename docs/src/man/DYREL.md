@@ -20,7 +20,7 @@ by this one
 dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; ϵ=1e-6)
 ```
 
-The tolerance `ϵ` applies to dimensionless errors, so it means the same in every model and set of units. The momentum error is the root-mean-square momentum residual times the domain length over the maximum deviatoric stress; the continuity error is the root-mean-square continuity residual times the domain length over the velocity scale. Both scales have a small floor proportional to the pressure span, so a field at rest has finite errors. A solve converges after at least one pressure update, once the momentum and viscosity errors are below `ϵ` and either the continuity error or the volumetric strain `RP·dt` that the continuity residual accumulates over the time step is below `ϵ`.
+The tolerance `ϵ` applies to dimensionless errors, so it means the same in every model and set of units. The momentum error is the root-mean-square momentum residual times the domain length over the maximum deviatoric stress; the continuity error is the root-mean-square continuity residual times the domain length over the velocity scale. Both scales have a small floor proportional to the largest stress (deviatoric stress or pressure span) the solve has met, so a field at rest, or one that decays to rest, has finite errors. A solve converges after at least one pressure update, once the momentum, continuity and viscosity errors are all below `ϵ`.
 
 The `global_penalty` constructor keyword selects how DYREL scales its numerical
 pressure penalty. It defaults to `true`, using mean finite viscosity across the

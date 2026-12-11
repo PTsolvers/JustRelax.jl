@@ -97,7 +97,7 @@ function _solve_VS!(
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
     rel_err = 1.0
-    scales1 = (1.0, 1.0)
+    scales1 = (1.0, 1.0, 0.0)
     err = Inf
     iter = 0
     err_evo1 = Float64[]
@@ -220,7 +220,7 @@ function _solve_VS!(
                 push!(norm_Ri, masked_rms_mpi(weightRi, Ri, nRi))
             end
             push!(norm_∇V, masked_rms_mpi(weightRP, stokes.R.RP, nRP))
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel)
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel, last(scales1))
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales)
             push!(err_evo1, err)

@@ -83,7 +83,7 @@ function _solve!(
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
     rel_err = 1.0
-    scales1 = (1.0, 1.0)
+    scales1 = (1.0, 1.0, 0.0)
     err = 1.0
     iter = 0
     err_evo1 = Float64[]
@@ -153,7 +153,7 @@ function _solve!(
             push!(norm_∇V, errs[3])
             # this solver does not update τII during its iterations
             _tensor_invariant!(stokes.τ)
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel, last(scales1))
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error(errs, lx, scales)
             push!(err_evo1, err)
@@ -248,7 +248,7 @@ function _solve!(
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
     rel_err = 1.0
-    scales1 = (1.0, 1.0)
+    scales1 = (1.0, 1.0, 0.0)
     err = 1.0
     iter = 0
     err_evo1 = Float64[]
@@ -361,7 +361,7 @@ function _solve!(
             push!(norm_Rx, errs[1])
             push!(norm_Ry, errs[2])
             push!(norm_∇V, errs[3])
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel, last(scales1))
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error(errs, lx, scales)
             push!(err_evo1, err)
@@ -475,7 +475,7 @@ function _solve!(
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
     rel_err = 1.0
-    scales1 = (1.0, 1.0)
+    scales1 = (1.0, 1.0, 0.0)
     err = 1.0
     iter = 0
     err_evo1 = Float64[]
@@ -659,7 +659,7 @@ function _solve!(
             push!(norm_Rx, errs[1])
             push!(norm_Ry, errs[2])
             push!(norm_∇V, errs[3])
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel, last(scales1))
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error(errs, lx, scales)
             push!(err_evo1, err)

@@ -228,6 +228,8 @@ function _solve_DYREL!(
     η_previous = linear_viscosity ? nothing : (similar(stokes.viscosity.η), similar(stokes.viscosity.ηv))
     # viscosities the current Gershgorin bound was computed from
     η_bound = linear_viscosity ? nothing : (copy(stokes.viscosity.η), copy(stokes.viscosity.ηv))
+    # floor reference of the residual scales: the largest stress of this solve
+    σ_ref = zero(ϵ)
 
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
@@ -263,7 +265,7 @@ function _solve_DYREL!(
 
         # Residual check: momentum against the deviatoric stress scale, continuity against the
         # velocity scale, both over the domain length, so that ϵ does not depend on the units.
-        σ_scale, Vspan = residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ)
+        σ_scale, Vspan, σ_ref = residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ, σ_ref)
         errV = ntuple(d -> masked_rms_mpi(weightR[d], residuals[d], nR[d]) * lx / σ_scale, dim)
         RP_rms = masked_rms_mpi(weightRP, stokes.R.RP, nP)
         errPt = RP_rms * lx / Vspan

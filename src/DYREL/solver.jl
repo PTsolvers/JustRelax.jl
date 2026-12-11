@@ -269,10 +269,6 @@ function _solve_DYREL!(
         errPt = RP_rms * lx / Vspan
         err = maximum((errV..., errPt, errη))
         itAA, err_PH_prev = anderson_restart(itAA, err, err_PH_prev)
-        # Convergence also accepts a continuity residual whose volumetric strain over the step, `RP·dt`,
-        # is below ϵ; a step without a finite `dt` has no such strain. Only the convergence test uses it;
-        # `err` drives the tolerance schedule below.
-        err_converged = max(maximum(errV), min(errPt, isfinite(dt) ? RP_rms * dt : errPt), errη)
         if itPH ≤ 2
             errV0 = map(x -> x + eps(), errV)
             errPt0 = errPt + eps()
@@ -289,7 +285,7 @@ function _solve_DYREL!(
         err > 1.0e10 && itPH > 1 && error("Kaboom! Error > 1e10 in outer loop")
         # at least one pass with a pressure update: a warm start can satisfy the test
         # before the pressure has seen the new time step
-        if err_converged < ϵ && itPH > 1
+        if err < ϵ && itPH > 1
             converged = true
             break
         end

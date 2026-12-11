@@ -494,7 +494,7 @@ end
 @inline local_viscosity_args_vertex(i, j; kwargs...) = local_viscosity_args_vertex((false, false), i, j; kwargs...)
 
 # vertex sampler for the viscosity kernels, wrapping at the periodic seams of `periodic`
-vertex_viscosity_args(periodic) = (args, I...) -> local_viscosity_args_vertex(args, periodic, I...)
+vertex_viscosity_args(periodic) = (args, i, j) -> local_viscosity_args_vertex(args, periodic, i, j)
 
 @inline function local_viscosity_args_vertex(periodic::NTuple{2, Bool}, i, j; T = 0.0e0, args0...)
     args = (; args0...)

@@ -20,7 +20,37 @@ by this one
 dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; ϵ=1e-6)
 ```
 
-The tolerance `ϵ` applies to dimensionless errors, so it means the same in every model and set of units. The momentum error is the root-mean-square momentum residual times the domain length over the maximum deviatoric stress; the continuity error is the root-mean-square continuity residual times the domain length over the velocity scale. Both scales have a small floor proportional to the largest stress (deviatoric stress or pressure span) the solve has met, so a field at rest, or one that decays to rest, has finite errors. A solve converges after at least one pressure update, once the momentum, continuity and viscosity errors are all below `ϵ`.
+The tolerance `ϵ` applies to dimensionless errors, so it means the same in every model and set of units. The momentum and continuity residuals are
+
+```math
+R_i = \frac{\partial \tau_{ij}}{\partial x_j} - \frac{\partial (P + \Delta P_\psi)}{\partial x_i} - \rho g_i,
+\qquad
+R_P = -\nabla \cdot \boldsymbol{v} - \frac{P - P^{0}}{K\,\Delta t} + \frac{Q}{\Delta t},
+```
+
+where $\Delta P_\psi$ is the pressure correction of plastic dilation, $K$ the bulk modulus, $P^{0}$ the pressure of the previous time step and $Q$ a volumetric source. Let $\lVert \cdot \rVert$ denote the root-mean-square value over the entries that the solve updates: each MPI overlap entry counts on one rank only, the momentum norm leaves out prescribed velocities, and the continuity norm leaves out the top row of cells when the free-surface closure is active. With $L$ the largest domain length, the momentum, continuity and viscosity errors are
+
+```math
+e_{v_i} = \frac{L\,\lVert R_i \rVert}{\sigma},
+\qquad
+e_P = \frac{L\,\lVert R_P \rVert}{V},
+\qquad
+e_\eta = \frac{1}{\nu}\,\Bigl\lVert \log\frac{\eta^{k}}{\eta^{k-1}} \Bigr\rVert,
+```
+
+where $\nu$ is `viscosity_relaxation` and $\eta^{k}$ the viscosity after the update of Powell--Hestenes pass $k$. The viscosity error is the larger of the values at cell centers and at vertices, and it is zero for a linear rheology. The stress and velocity scales are
+
+```math
+\sigma = \max\!\Bigl(\max \tau_{II},\ \min\!\Bigl(1, \frac{10\,\varepsilon_m}{\epsilon}\frac{L}{\Delta x_{\min}}\Bigr)\sigma_{\mathrm{ref}}\Bigr),
+\qquad
+V = \max\!\Bigl(\max_i \hat v_i,\ \min\!\Bigl(1, \frac{10\,\varepsilon_m}{\epsilon}\Bigr)\frac{\sigma_{\mathrm{ref}} L}{\eta_{\max}}\Bigr),
+```
+
+where $\varepsilon_m$ is the machine epsilon, $\Delta x_{\min}$ the smallest grid spacing, $\eta_{\max}$ the largest cell viscosity, and $\hat v_i = \max(v_i^{\max} - v_i^{\min}, |v_i^{\max}|, |v_i^{\min}|)$ the magnitude of velocity component $i$, so a uniform translation has a nonzero scale. The deviatoric stress, rather than the pressure, sets $\sigma$, because the pressure span under gravity is lithostatic and would loosen `ϵ` by the ratio of the two. The floor reference $\sigma_{\mathrm{ref}}$ is the largest $\tau_{II}$ or pressure span $P^{\max} - P^{\min}$ that the solve has met so far, so a field at rest, or one that decays to rest, has finite errors. A scale that is still zero is replaced by 1. A solve converges after at least one pressure update, once
+
+```math
+\max\bigl(e_{v_1}, \dots, e_{v_d},\ e_P,\ e_\eta\bigr) < \epsilon .
+```
 
 The `global_penalty` constructor keyword selects how DYREL scales its numerical
 pressure penalty. It defaults to `true`, using mean finite viscosity across the

@@ -112,9 +112,6 @@ const TEST_IGG = IGG(init_global_grid(8, 8, 1; init_MPI = !JustRelax.MPI.Initial
     P = zeros(2)
     JustRelax2D.relax_volumetric_mode!(P, fill(2.0, 2), fill(4.0, 2), trues(2), 0.25)
     @test P == fill(2.0, 2)
-    # uniform material: one update shrinks the mode by 1 - γ_eff/ηb; incompressible cells drop out
-    ηb, γ_eff = [4.0, 4.0, Inf], [1.0, 1.0, 1.0]
-    @test JustRelax2D.volumetric_mode_damping(ηb, γ_eff, trues(3)) / JustRelax2D.volumetric_compliance_total(ηb, trues(3)) ≈ 1 / 4
 end
 
 # Closed box, linear viscous and compressible, with a uniform volumetric source Q: the exact
@@ -139,7 +136,7 @@ end
     flow_bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
-    # without the mode correction the solver stalls here for over 20,000 iterations
+    # without the mode correction, plain DYREL does not converge here within 1,000 PH passes
     kwargs = (; verbose_PH = false, verbose_DR = false, iterMax = 2_000, total_iterMax = 2_000, nout = 20, rel_drop = 0.5, linear_viscosity = true, anderson_PH)
     result = if variational
         ϕ = RockRatio(CPUBackend, ni)

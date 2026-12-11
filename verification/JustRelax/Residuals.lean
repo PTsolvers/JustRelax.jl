@@ -13,28 +13,28 @@ public import JustRelax.DyrelStop
 @[expose] public section
 
 /-!
-Residual norms and stopping tests of the Stokes solvers after PR #609 (commit 74ec5e40), in
-exact arithmetic over `ℝ`. Line numbers refer to `origin/main` (a0c69d37).
+Residual norms and stopping tests of the Stokes solvers, in exact arithmetic over `ℝ`. Unless a
+file is named, the Julia function is in `src/Utils.jl`.
 
 | Lean | Julia |
 | --- | --- |
-| `sumSq S r` | `masked_norm_mpi(mask, A)^2`, `src/Utils.jl:849`; `S` = entries with `mask = true` |
-| `rms S r n` | `masked_rms_mpi(mask, A, n)`, `src/Utils.jl:881` |
-| `S.card`, `max S.card 1` | `masked_count_mpi` (`:859`), `free_count_mpi` (`:867`) |
-| `owned_sum`, `rms_partition` | `sum_mpi` (`:809`) weighted by `owned_cells` (`:735`) |
-| `ownedHi`, `ownedLo` | `owned_range` inside `owned_cells`, `src/Utils.jl:741-756` |
-| `norm_trim_tiles_iff` | `norm_trim`, `src/DYREL/solver_VS.jl:78` |
-| `nonzeroSpan θ s` | `nonzero_span(s)`, `src/Utils.jl:914`, `θ = sqrt(eps)` |
-| `valueScale lo hi` | `masked_value_scale`, `src/Utils.jl:900` |
-| `stressScale c τ P n ϵ` | `stress_scale(τII_max, Pspan, lx_dx, ϵ)`, `src/Utils.jl:920`, `c = 10eps` |
-| `velocityScale c v P lx η ϵ` | `continuity_velocity_scale`, `src/Utils.jl:928` |
-| `stokesError` | `stokes_error`, `src/Utils.jl:950` (APT solvers) |
-| `dyrelError` | `err`/`errV`/`errPt`, `src/DYREL/solver.jl:265-268`, `solver_VS.jl:189-193` |
-| `dyrelConverged` | `err_converged`, `src/DYREL/solver.jl:273`, `solver_VS.jl:199` |
-| `aptAccepts` | loop condition `rel_err > ϵ_rel && err > ϵ_abs`, `src/stokes/Stokes2D.jl:96` |
-| `innerTol` | `dyrel_inner_tolerance`, `src/DYREL/solver.jl:561` |
-| `innerResidual`, `outerResidual` | `compute_DR_residual_update_V!` / `compute_PH_residual_V!`, `src/DYREL/velocity_kernels.jl:644/355` |
-| `viscRes S a b ν` | `viscosity_residual`, `src/DYREL/solver.jl:610-618` |
+| `sumSq S r` | `masked_norm_mpi(mask, A)^2`; `S` = entries with `mask = true` |
+| `rms S r n` | `masked_rms_mpi(mask, A, n)` |
+| `S.card`, `max S.card 1` | `masked_count_mpi`, `free_count_mpi` |
+| `owned_sum`, `rms_partition` | `sum_mpi` weighted by `owned_cells` |
+| `ownedHi`, `ownedLo` | `owned_range` inside `owned_cells` |
+| `norm_trim_tiles_iff` | `norm_trim` in `_solve_VariationalDYREL!`, `src/DYREL/solver_VS.jl` |
+| `valueScale lo hi` | `masked_value_scale` |
+| `stressScale c τ P n ϵ` | `stress_scale(τII_max, σ_ref, lx_dx, ϵ)`, `c = 10eps`, `P` = `σ_ref` |
+| `velocityScale c v P lx η ϵ` | `continuity_velocity_scale` |
+| `nextRef r τ P` | the update of `σ_ref` in `residual_scales` |
+| `stokesError` | `stokes_error` (APT solvers) |
+| `dyrelError` | `err` from `errV` and `errPt` in `_solve_DYREL!` and `_solve_VariationalDYREL!` |
+| `dyrelConverged` | the convergence test `err < ϵ` of both DYREL solvers |
+| `aptAccepts` | the loop condition `rel_err > ϵ_rel && err > ϵ_abs` of `_solve!`, `src/stokes/Stokes2D.jl` |
+| `innerTol` | `dyrel_inner_tolerance`, `src/DYREL/solver.jl` |
+| `innerResidual`, `outerResidual` | `compute_DR_residual_update_V!` / `compute_PH_residual_V!`, `src/DYREL/velocity_kernels.jl` |
+| `viscRes S a b ν` | `viscosity_residual`, `src/DYREL/solver.jl` |
 
 Two-dimensional forms are stated where the code takes a maximum over components; the 3D forms
 add one more `max` argument and follow identically.
@@ -152,10 +152,11 @@ global axis and `rms_partition` applies. -/
 theorem owned_ranges_abut (o s ns : ℕ) (h : ns ≤ s) : ownedHi o s ns = ownedLo o s ns := by
   unfold ownedHi ownedLo; omega
 
-/-- `norm_trim` (`solver_VS.jl:78`) keeps local entries `2:(end-1)` transversally and `2:end`
+/-- `norm_trim` keeps local entries `2:(end-1)` transversally and `2:end`
 along the component, i.e. it assumes `ns = 2` transversal and `ns = 1` along. With the
 `ImplicitGlobalGrid` overlap `ov`, a cell array shares `ov` layers and a momentum-row array
-along its own direction `ov - 1`. The ranges abut on both axes exactly when `ov = 2`. -/
+along its own direction `ov - 1`. The ranges abut on both axes exactly when `ov = 2`, and
+`_solve_VariationalDYREL!` throws for any other overlap. -/
 theorem norm_trim_tiles_iff (o s ov : ℕ) (_hov : 1 ≤ ov) (hs : ov + 1 ≤ s) :
     (o + s - 1 = (o + s - ov) + 1 ∧ o + s = (o + s - (ov - 1)) + 1) ↔ ov = 2 := by
   omega
@@ -165,7 +166,7 @@ theorem held_sum_double [DecidableEq ι] (A B : Finset ι) (f : ι → ℝ) :
     ∑ i ∈ A, f i + ∑ i ∈ B, f i = ∑ i ∈ A ∪ B, f i + ∑ i ∈ A ∩ B, f i :=
   (Finset.sum_union_inter).symm
 
-/-- Property 4 holds for `viscosity_residual` (`solver.jl:610-618`) only with a mask restricted
+/-- Property 4 holds for `viscosity_residual` only with a mask restricted
 to `owned_cells`. A mask that selects every held entry fails: global log-ratios `(0, 1, 0)` on
 cells `{0, 1, 2}`, held as `{0, 1}` and `{1, 2}` by two ranks, give mean square `1/2` instead of
 the single-rank `1/3`. -/
@@ -181,27 +182,19 @@ theorem viscosity_residual_decomposition :
 
 /-! ## Scales and unit invariance (property 2) -/
 
-/-- `nonzero_span(s)` with the absolute threshold `θ = sqrt(eps)`. -/
-noncomputable def nonzeroSpan (θ s : ℝ) : ℝ := if |s| ≤ θ then 1 else s
-
 /-- `masked_value_scale(mask, A)` from the extrema `lo ≤ hi`. -/
-noncomputable def valueScale (lo hi : ℝ) : ℝ := if lo < hi then max (hi - lo) (max |hi| |lo|) else 0
+noncomputable def valueScale (lo hi : ℝ) : ℝ := if lo ≤ hi then max (hi - lo) (max |hi| |lo|) else 0
 
-/-- `stress_scale(τII_max, Pspan, lx_dx, ϵ)` with `c = 10eps` (the finiteness check omitted). -/
+/-- `stress_scale(τII_max, σ_ref, lx_dx, ϵ)` with `c = 10eps` (the finiteness check omitted). -/
 noncomputable def stressScale (c τ P n ϵ : ℝ) : ℝ :=
   if max τ (min 1 (c / ϵ * n) * P) = 0 then 1 else max τ (min 1 (c / ϵ * n) * P)
 
-/-- `continuity_velocity_scale(Vscale, Pspan, lx, η_max, ϵ)`. -/
+/-- `continuity_velocity_scale(Vscale, σ_ref, lx, η_max, ϵ)`. -/
 noncomputable def velocityScale (c v P lx η ϵ : ℝ) : ℝ :=
   if max v (min 1 (c / ϵ) * P * lx / η) = 0 then 1 else max v (min 1 (c / ϵ) * P * lx / η)
 
-theorem nonzeroSpan_pos {θ s : ℝ} (hθ : 0 ≤ θ) (hs : 0 ≤ s) : 0 < nonzeroSpan θ s := by
-  unfold nonzeroSpan; split_ifs with h
-  · exact one_pos
-  · rw [abs_of_nonneg hs] at h; linarith
-
-/-- The `iszero(σ)` fallback of `stress_scale` is unreachable: the span from `nonzero_span` is
-positive, so the floor is. -/
+/-- The `iszero(σ)` fallback of `stress_scale` is unreachable for a positive reference, however
+small: the floor is positive. -/
 theorem stressScale_pos {c τ P n ϵ : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ) (hn : 0 < n) (_hτ : 0 ≤ τ)
     (hP : 0 < P) : stressScale c τ P n ϵ = max τ (min 1 (c / ϵ * n) * P) ∧
       0 < stressScale c τ P n ϵ := by
@@ -216,6 +209,31 @@ theorem stressScale_homogeneous {c τ P n ϵ k : ℝ} (hk : 0 < k)
   have e : max (k * τ) (min 1 (c / ϵ * n) * (k * P)) = k * max τ (min 1 (c / ϵ * n) * P) := by
     rw [mul_max_of_nonneg _ _ hk.le]; ring_nf
   unfold stressScale; rw [e, ite_eq_right h0, ite_eq_right (mul_ne_zero hk.ne' h0)]
+
+/-- Stress units: with any positive reference, however small, the stress scale moves with the
+stress unit. -/
+theorem stressScale_homogeneous_of_ref {c τ P n ϵ k : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ) (hn : 0 < n)
+    (hτ : 0 ≤ τ) (hP : 0 < P) (hk : 0 < k) :
+    stressScale c (k * τ) (k * P) n ϵ = k * stressScale c τ P n ϵ := by
+  have h := stressScale_pos hc hϵ hn hτ hP
+  exact stressScale_homogeneous hk (h.1 ▸ h.2.ne')
+
+/-- The floor reference `σ_ref ← max(σ_ref, τII_max, Pspan)` of `residual_scales`. -/
+noncomputable def nextRef (r τ P : ℝ) : ℝ := max r (max τ P)
+
+/-- The reference never decreases during a solve. -/
+theorem nextRef_ge (r τ P : ℝ) : r ≤ nextRef r τ P := le_max_left _ _
+
+/-- The reference moves with the stress unit. -/
+theorem nextRef_homogeneous {k : ℝ} (hk : 0 ≤ k) (r τ P : ℝ) :
+    nextRef (k * r) (k * τ) (k * P) = k * nextRef r τ P := by
+  unfold nextRef; rw [mul_max_of_nonneg _ _ hk, mul_max_of_nonneg _ _ hk]
+
+/-- An iterate that decays to a zero solution (`τ → 0`, span `→ 0`) keeps the stress floor of the
+largest stress the solve has met, so its dimensionless error can fall below `ϵ`. -/
+theorem stressScale_floor {c τ R n ϵ : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ) (hn : 0 < n) (hτ : 0 ≤ τ)
+    (hR : 0 < R) : min 1 (c / ϵ * n) * R ≤ stressScale c τ R n ϵ := by
+  rw [(stressScale_pos hc hϵ hn hτ hR).1]; exact le_max_right _ _
 
 /-- Velocity units: with stress unit `ks`, length unit `kL`, time unit `kT`, the velocity scale
 moves by `kL / kT` (the viscosity carries `ks · kT`). -/
@@ -248,57 +266,14 @@ theorem errPt_invariant (S : Finset ι) (RP : ι → ℝ) (n lx V : ℝ) {kL kT 
   · simp [hV]
   · field_simp
 
-/-- `nonzero_span` is not homogeneous: for any threshold `θ ≠ 1` a span `θ` maps to `1` while
-the span `2θ` maps to `2θ`, so a change of pressure unit changes the floors. -/
-theorem nonzeroSpan_not_homogeneous {θ : ℝ} (hθ : 0 < θ) (h1 : θ ≠ 1) :
-    nonzeroSpan θ (2 * θ) ≠ 2 * nonzeroSpan θ θ := by
-  have h2 : ¬ |2 * θ| ≤ θ := by rw [abs_of_pos (by positivity)]; linarith
-  have h3 : |θ| ≤ θ := by rw [abs_of_pos hθ]
-  unfold nonzeroSpan
-  simp only [h2, h3, ite_true, ite_false]
-  intro h; exact h1 (by linarith)
+/-- `masked_value_scale` of a uniform field is its magnitude: a rigid translation `V ≡ c` gets the
+velocity scale `|c|`. -/
+theorem valueScale_uniform (c : ℝ) : valueScale c c = |c| := by
+  unfold valueScale; rw [ite_eq_left le_rfl, sub_self, max_self]; exact max_eq_right (abs_nonneg c)
 
-/-- Consequence: a genuine span `0 < s ≤ θ` with stress `τII ≤ f s` (`f` the floor factor)
-gets the stress scale `f` instead of `f s`; the admitted momentum residual `ϵσ/lx` grows by
-`1/s`. -/
-theorem nonzeroSpan_inflates {c τ s θ n ϵ : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ) (hn : 0 < n)
-    (hτ : 0 ≤ τ) (hs : 0 < s) (hsθ : s ≤ θ) (hθ1 : θ ≤ 1)
-    (hτs : τ ≤ min 1 (c / ϵ * n) * s) :
-    stressScale c τ (nonzeroSpan θ s) n ϵ = (1 / s) * stressScale c τ s n ϵ := by
-  have hf : 0 < min 1 (c / ϵ * n) := lt_min one_pos (by positivity)
-  have hnz : nonzeroSpan θ s = 1 := by unfold nonzeroSpan; rw [ite_eq_left (by rw [abs_of_pos hs]; exact hsθ)]
-  rw [hnz, (stressScale_pos hc hϵ hn hτ one_pos).1, (stressScale_pos hc hϵ hn hτ hs).1,
-    max_eq_right (by nlinarith), max_eq_right hτs]
-  field_simp
-
-/-- `masked_value_scale` of a uniform field is `0`, not its magnitude: a rigid translation
-`V ≡ c ≠ 0` gets the at-rest floor as velocity scale. -/
-theorem valueScale_uniform (c : ℝ) : valueScale c c = 0 := by
-  simp [valueScale]
-
-/-- Otherwise it bounds the largest magnitude, as intended. -/
-theorem valueScale_ge {lo hi : ℝ} (h : lo < hi) : max |hi| |lo| ≤ valueScale lo hi := by
+/-- The scale bounds the largest magnitude of the field. -/
+theorem valueScale_ge {lo hi : ℝ} (h : lo ≤ hi) : max |hi| |lo| ≤ valueScale lo hi := by
   unfold valueScale; rw [ite_eq_left h]; exact le_max_right _ _
-
-/-! ## The `RP·dt` branch, units and resolution -/
-
-/-- `RP·dt` is unit-invariant (`RP` carries `1/kT`, `dt` carries `kT`). -/
-theorem dt_branch_invariant {r dt kT : ℝ} (hT : kT ≠ 0) : 1 / kT * r * (kT * dt) = r * dt := by
-  field_simp
-
-/-- `RP·dt = errPt · (V dt / lx)`: the branch is the continuity error times a Courant number. -/
-theorem dt_branch_courant {r lx V dt : ℝ} (hlx : lx ≠ 0) (hV : V ≠ 0) :
-    r * dt = r * lx / V * (V * dt / lx) := by
-  field_simp
-
-/-- Property 3, failing: with the advective step `dt = C · (lx / n) / V` of `n` cells, the
-branch accepts exactly the continuity errors `errPt < ϵ n / C`, which loosens linearly with
-resolution. -/
-theorem dt_branch_resolution {r lx V C n ϵ : ℝ} (hlx : 0 < lx) (hV : 0 < V) (hC : 0 < C)
-    (hn : 0 < n) : r * (C * (lx / n) / V) < ϵ ↔ r * lx / V < ϵ * n / C := by
-  have e1 : r * (C * (lx / n) / V) = (r * lx / V) * (C / n) := by field_simp
-  rw [e1, ← lt_div_iff₀ (by positivity)]
-  field_simp
 
 /-! ## Combined stopping tests (properties 1, 7) -/
 
@@ -317,34 +292,32 @@ theorem dyrel_eq_stokesError {r1 r2 rP lx σ V : ℝ} (hlx : 0 ≤ lx) (hσ : 0 
   · rw [max_eq_right h, max_eq_right (by gcongr)]
   · rw [max_eq_left h, max_eq_left (by gcongr)]
 
-/-- `err_converged = max(maximum(errV), min(errPt, RP·dt), errη)`. -/
-noncomputable def dyrelConverged (e1 e2 eP eDt eη : ℝ) : ℝ := max (max e1 e2) (max (min eP eDt) eη)
+/-- `err = maximum((errV..., errPt, errη))`; a DYREL solve converges once it is below `ϵ`. -/
+noncomputable def dyrelConverged (e1 e2 eP eη : ℝ) : ℝ := max (max e1 e2) (max eP eη)
 
 /-- Property 1: the DYREL test is monotone in every component. -/
-theorem dyrelConverged_mono {e1 e2 eP eDt eη f1 f2 fP fDt fη : ℝ} (h1 : e1 ≤ f1) (h2 : e2 ≤ f2)
-    (hP : eP ≤ fP) (hDt : eDt ≤ fDt) (hη : eη ≤ fη) :
-    dyrelConverged e1 e2 eP eDt eη ≤ dyrelConverged f1 f2 fP fDt fη :=
-  max_le_max (max_le_max h1 h2) (max_le_max (min_le_min hP hDt) hη)
+theorem dyrelConverged_mono {e1 e2 eP eη f1 f2 fP fη : ℝ} (h1 : e1 ≤ f1) (h2 : e2 ≤ f2)
+    (hP : eP ≤ fP) (hη : eη ≤ fη) : dyrelConverged e1 e2 eP eη ≤ dyrelConverged f1 f2 fP fη :=
+  max_le_max (max_le_max h1 h2) (max_le_max hP hη)
 
-/-- Property 1: with `dt > 0`, `lx/V > 0` and nonnegative norms, the DYREL error is zero exactly
-when every norm is. -/
-theorem dyrelConverged_eq_zero_iff {e1 e2 r a dt eη : ℝ} (h1 : 0 ≤ e1) (h2 : 0 ≤ e2) (hr : 0 ≤ r)
-    (ha : 0 < a) (hdt : 0 < dt) (hη : 0 ≤ eη) :
-    dyrelConverged e1 e2 (r * a) (r * dt) eη = 0 ↔ e1 = 0 ∧ e2 = 0 ∧ r = 0 ∧ eη = 0 := by
+/-- Property 1: with nonnegative norms, the DYREL error is zero exactly when every norm is. -/
+theorem dyrelConverged_eq_zero_iff {e1 e2 eP eη : ℝ} (h1 : 0 ≤ e1) (h2 : 0 ≤ e2) (hP : 0 ≤ eP)
+    (hη : 0 ≤ eη) : dyrelConverged e1 e2 eP eη = 0 ↔ e1 = 0 ∧ e2 = 0 ∧ eP = 0 ∧ eη = 0 := by
   unfold dyrelConverged
   constructor
   · intro h
-    have hm : 0 ≤ min (r * a) (r * dt) := le_min (by positivity) (by positivity)
     have k1 : e1 ≤ 0 := h ▸ le_trans (le_max_left _ _) (le_max_left _ _)
     have k2 : e2 ≤ 0 := h ▸ le_trans (le_max_right _ _) (le_max_left _ _)
+    have kP : eP ≤ 0 := h ▸ le_trans (le_max_left _ _) (le_max_right _ _)
     have kη : eη ≤ 0 := h ▸ le_trans (le_max_right _ _) (le_max_right _ _)
-    have km : min (r * a) (r * dt) ≤ 0 := h ▸ le_trans (le_max_left _ _) (le_max_right _ _)
-    have kr : r = 0 := by
-      rcases min_choice (r * a) (r * dt) with e | e <;> rw [e] at km
-      · nlinarith
-      · nlinarith
-    exact ⟨by linarith, by linarith, kr, by linarith⟩
+    exact ⟨by linarith, by linarith, by linarith, by linarith⟩
   · rintro ⟨rfl, rfl, rfl, rfl⟩; simp
+
+/-- Property 3: an accepted state has a continuity error below `ϵ`, whatever the time step and
+the resolution; `DyrelStop.errPt_bound` turns this into a bound on the pressure error. -/
+theorem dyrelConverged_continuity {e1 e2 eP eη ϵ : ℝ} (h : dyrelConverged e1 e2 eP eη < ϵ) :
+    eP < ϵ :=
+  lt_of_le_of_lt (le_trans (le_max_left _ _) (le_max_right _ _)) h
 
 /-- The APT solvers stop when `rel_err ≤ ϵ_rel ∨ err ≤ ϵ_abs`. -/
 def aptAccepts (ϵr ϵa err relErr : ℝ) : Prop := relErr ≤ ϵr ∨ err ≤ ϵa

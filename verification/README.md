@@ -344,10 +344,10 @@ agreement with the temperature formulation.
 ## Residual norms and stopping tests
 
 `Residuals.lean` and `DyrelStop.lean` model the residual norms and stopping tests of the Stokes
-solvers after the unification of their residuals (`src/Utils.jl`, `src/DYREL/solver.jl`,
-`src/DYREL/solver_VS.jl`, `src/stokes/Stokes2D.jl`). Residuals are vectors over a finite index set,
-masks are finite sets, and the stencils are abstract. Several theorems are counterexamples: they
-show where the implemented test does not have the intended property.
+solvers (`src/Utils.jl`, `src/DYREL/solver.jl`, `src/DYREL/solver_VS.jl`,
+`src/stokes/Stokes2D.jl`). Residuals are vectors over a finite index set, masks are finite sets,
+and the stencils are abstract. Two theorems are counterexamples: one shows why the viscosity
+residual must count owned cells only, and one shows what APT's relative test accepts.
 
 | Theorem | Guarantee or counterexample |
 | --- | --- |
@@ -357,11 +357,11 @@ show where the implemented test does not have the intended property.
 | `owned_sum`, `rms_partition`, `owned_ranges_abut` | Owned-cell sums equal the single-rank value for any partition into ranks. |
 | `preconditioned_raw`, `rms_preconditioned`, `inner_outer_gap`, `inner_contract` | `D·R` is the unpreconditioned residual; at fixed stress and `RP`, the inner residual equals the next outer one only for `pressure_relaxation = 1`. |
 | `dyrel_eq_stokesError` | APT and DYREL measure the same normalized quantities. |
-| `pressure_error`, `dt_branch_admits`, `dt_branch_resolution` | Counterexample: the `RP·dt` branch admits a grid-independent pressure error, and with an advective step it loosens as `ϵ n / C`. |
-| `nonzeroSpan_not_homogeneous`, `nonzeroSpan_inflates` | Counterexample: the absolute `√eps` threshold of `nonzero_span` breaks unit invariance. |
-| `valueScale_uniform` | Counterexample: `masked_value_scale` of a uniform field is zero, so a rigid translation gets the at-rest velocity scale. |
+| `dyrelConverged_continuity`, `pressure_error`, `errPt_bound` | An accepted DYREL state has a continuity error below `ϵ` for every time step and resolution, which bounds its pressure error by `η κ ϵ V / (β² lx)`. |
+| `stressScale_homogeneous_of_ref`, `nextRef_ge`, `nextRef_homogeneous`, `stressScale_floor` | The floor reference is the largest stress of the solve: it moves with the stress unit, never decreases, and keeps a positive floor for an iterate that decays to a zero solution. |
+| `valueScale_uniform`, `valueScale_ge` | A rigid translation has the velocity scale of its speed; any field's scale bounds its largest magnitude. |
 | `held_sum_double`, `viscosity_residual_decomposition` | Counterexample: a viscosity residual summed over every held cell counts the overlap on each rank holding it, so its mask must select owned cells. |
-| `norm_trim_tiles_iff` | `norm_trim` tiles the domain across ranks only for an overlap of 2. |
+| `norm_trim_tiles_iff` | `norm_trim` tiles the domain across ranks only for an overlap of 2, which `solve_VariationalDYREL!` requires. |
 | `apt_relative_accepts_any` | Counterexample: APT's relative branch accepts any absolute error once the first check is large. |
 
 The "residual norms and stopping tests" testset in `test/test_Utils.jl` evaluates the RMS-norm,

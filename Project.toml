@@ -1,10 +1,11 @@
 name = "JustRelax"
 uuid = "34418575-392d-4e26-8c6d-96b0910afa06"
-version = "0.8.2"
+version = "0.8.0"
 authors = ["Albert De Montserrat <albertdemontserratnavarro@erdw.ethz.ch>, Pascal Aellig <paellig@uni-mainz.de>"]
 
 [deps]
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
 CellArrays = "d35fcfd7-7af4-4c67-b1aa-d78070614af4"
 CellArraysIndexing = "6597d73a-e7d2-484e-9044-f54e6a6a1966"
@@ -32,10 +33,10 @@ WriteVTK = "64499a7a-5c06-52f2-abe2-ccb03c286192"
 
 [weakdeps]
 AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
-CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 
 [sources]
+GeoParams = {rev = "main", url = "https://github.com/JuliaGeodynamics/GeoParams.jl.git"}
 JustMelt = {rev = "main", url = "https://github.com/albert-de-montserrat/JustMelt.jl.git"}
 
 [extensions]
@@ -47,14 +48,14 @@ JustRelaxMakieExt = "Makie"
 AMDGPU = "1, 2"
 Adapt = "4"
 CUDA = "5, 6"
-CairoMakie = "0.15.16"
+CairoMakie = "0.15.15"
 CellArrays = "0.3.2"
 CellArraysIndexing = "0.2"
 Crayons = "4.1.1"
 ExactFieldSolutions = "0.2.3"
 ForwardDiff = "1.4.6"
 GeoParams = "0.10.2"
-GeophysicalModelGenerator = "0.8, 0.9, 0.10"
+GeophysicalModelGenerator = "0.7, 0.8, 0.9, 0.10"
 HDF5 = "0.17.1"
 ImplicitGlobalGrid = "0.18"
 JLD2 = "0.5, 0.6"
@@ -65,7 +66,7 @@ MPI = "0.20"
 Makie = "0.24"
 MathTeXEngine = "0.6.9"
 MuladdMacro = "0.2"
-ParallelStencil = "0.16.4, 0.17"
+ParallelStencil = "0.16, 0.17"
 ParallelTestRunner = "2"
 PoissonGrids = "0.1.1"
 Printf = "1.10"

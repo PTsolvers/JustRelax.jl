@@ -123,7 +123,7 @@ end
     sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = map(x -> x.val, (v.sinϕ, v.cosϕ, v.sinΨ, v.ϕ, v.Ψ, v.C, v.pT))
     ϕ = v.softening_ϕ(EII, ϕ)
     Ψ = v.softening_Ψ(EII, Ψ)
-    C = v.softening_C(EII, C)
+    C, pT = GeoParams.MaterialParameters.ConstitutiveRelationships._soften_cap_cohesion(v, EII, one(C), C, pT)
     if recompute_angles
         sinϕ, cosϕ = sincosd(ϕ)
         sinΨ = sind(Ψ)

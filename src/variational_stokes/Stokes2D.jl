@@ -45,6 +45,10 @@ instability.
 - `air_phase`: Phase index excluded from material averages; `0` disables the correction. Default: `0`.
 - `viscosity_cutoff`: Limits for viscosity `(min, max)`. Default: `(-Inf, Inf)`.
 - `viscosity_relaxation`: Relaxation factor for viscosity updates. Default: `1.0e-2`.
+- `viscosity_fn`: GeoParams function the nonlinear viscosity is evaluated with:
+  `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η` (excluding elastic and
+  plastic strain rates), or `compute_viscosity_τII` at the deviatoric-stress invariant.
+  Default: `compute_viscosity_τII`.
 - `λ_relaxation`: Relaxation factor for the plastic multiplier; `1` means no relaxation. Default: `1`.
 - `strain_increment`: Solve for displacement increments alongside velocity. Default: `false`.
 - `iterMax`: Maximum number of pseudo-transient iterations. Default: `50.0e3`.
@@ -86,6 +90,7 @@ function _solve_VS!(
         air_phase::Integer = 0,
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_τII,
         λ_relaxation = 1,
         iterMax = 50.0e3,
         iterMin = 1.0e2,
@@ -96,7 +101,7 @@ function _solve_VS!(
         surface_pressure = nothing,
         timer = nothing,
         kwargs...,
-    )
+    ) where {F}
 
     reject_timer(timer, "`solve_VariationalStokes!`")
     di = grid.di
@@ -205,13 +210,14 @@ function _solve_VS!(
             )
         end
 
-        update_viscosity_τII!(
+        update_viscosity!(
             stokes,
             phase_ratios,
             args,
             rheology,
-            viscosity_cutoff;
             air_phase,
+            viscosity_cutoff,
+            iteration_viscosity_fn(viscosity_fn);
             relaxation = viscosity_relaxation,
         )
 

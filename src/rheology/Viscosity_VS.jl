@@ -73,6 +73,7 @@ function _compute_viscosity!(
         return _compute_viscosity!(stokes, ν, phase_ratios, args, rheology, air_phase, cutoff, fn_viscosity)
     end
     ni = size(stokes.viscosity.η)
+    interpolate_viscosity_tensor!(stokes, fn_viscosity)
     # centered viscosity
     @parallel (@idx ni) compute_viscosity_kernel!(
         stokes.viscosity.η,
@@ -128,6 +129,7 @@ end
         # compute second invariant of strain rate tensor
         Aij = AII_0 + A[1], -AII_0 + A[2], A[3]
         AII = second_invariant(Aij...)
+        AII = viscosity_invariant(fn_viscosity, AII, η[I...])
 
         # compute and update stress viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ij, AII, fn_viscosity, args_ij)

@@ -29,6 +29,10 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `nout = 500`: check convergence every `nout` iterations.
 - `viscosity_cutoff = (-Inf, Inf)`: clamp bounds for the effective viscosity.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
+- `viscosity_fn = compute_viscosity_τII`: GeoParams function the nonlinear viscosity is
+  evaluated with: `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η`
+  (excluding elastic and plastic strain rates), or `compute_viscosity_τII` at the
+  deviatoric-stress invariant.
 - `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `strain_increment = false`: accumulate strain increments instead of overwriting.
 - `free_surface = false`: enable free-surface stabilization.
@@ -218,6 +222,7 @@ function _solve!(
         igg::IGG;
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_τII,
         iterMax = 10.0e3,
         nout = 500,
         b_width = (4, 4, 0),
@@ -225,7 +230,7 @@ function _solve!(
         free_surface = false,
         timer = nothing,
         kwargs...,
-    )
+    ) where {F}
 
     reject_timer(timer, "the 2D `solve!` method without phase ratios")
     di = grid.di
@@ -292,8 +297,8 @@ function _solve!(
             _di.velocity[2],
         )
 
-        compute_viscosity_τII!(
-            stokes, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation
+        update_viscosity!(
+            stokes, args, rheology, viscosity_cutoff, iteration_viscosity_fn(viscosity_fn); relaxation = viscosity_relaxation
         )
 
         compute_maxloc!(ητ, η; window = (1, 1))
@@ -445,6 +450,7 @@ function _solve!(
         strain_increment = false,
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_τII,
         λ_relaxation = 1,
         iterMax = 50.0e3,
         iterMin = 1.0e2,
@@ -454,7 +460,7 @@ function _solve!(
         verbose = true,
         timer = nothing,
         kwargs...,
-    )
+    ) where {F}
 
     solve_section = solve_begin!(timer, "solve!", () -> @synchronize, stokes)
 
@@ -623,12 +629,14 @@ function _solve!(
             @timed_section timer "boundary conditions" free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt * free_surface, Val(2))
 
             @timed_section timer "material update" begin
-                update_viscosity_τII!(
+                update_viscosity!(
                     stokes,
                     phase_ratios,
                     args,
                     rheology,
-                    viscosity_cutoff;
+                    0,
+                    viscosity_cutoff,
+                    iteration_viscosity_fn(viscosity_fn);
                     relaxation = viscosity_relaxation,
                 )
             end

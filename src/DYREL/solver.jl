@@ -24,6 +24,10 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 # Keyword Arguments
 - `viscosity_cutoff`: Limits for viscosity `(min, max)`. Default: `(-Inf, Inf)`.
 - `viscosity_relaxation`: Relaxation factor for viscosity updates. Default: `1.0e-2`.
+- `viscosity_fn`: GeoParams function the nonlinear viscosity is evaluated with:
+  `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η` (excluding elastic and
+  plastic strain rates), or `compute_viscosity_τII` at the deviatoric-stress invariant.
+  Default: `compute_viscosity_τII`.
 - `λ_relaxation_DR`: Relaxation factor for dynamic relaxation. Default: `1`.
 - `λ_relaxation_PH`: Relaxation factor for Powell-Hestenes iterations. Default: `1`.
 - `pressure_relaxation`: Relaxation factor for the Powell-Hestenes pressure update. Default: `1`.
@@ -87,6 +91,10 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `air_phase`: Phase index excluded from material averages; `0` disables the correction. Default: `0`.
 - `viscosity_cutoff`: Limits for viscosity `(min, max)`. Default: `(-Inf, Inf)`.
 - `viscosity_relaxation`: Relaxation factor for viscosity updates. Default: `1.0e-2`.
+- `viscosity_fn`: GeoParams function the nonlinear viscosity is evaluated with:
+  `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η` (excluding elastic and
+  plastic strain rates), or `compute_viscosity_τII` at the deviatoric-stress invariant.
+  Default: `compute_viscosity_τII`.
 - `λ_relaxation_DR`: Relaxation factor for dynamic relaxation. Default: `1`.
 - `λ_relaxation_PH`: Relaxation factor for Powell-Hestenes iterations. Default: `1`.
 - `pressure_relaxation`: Relaxation factor for the Powell-Hestenes pressure update. Default: `1`.
@@ -133,6 +141,7 @@ function _solve_DYREL!(
         igg::IGG;
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_τII,
         λ_relaxation_DR = 1,
         λ_relaxation_PH = 1,
         pressure_relaxation = 1,
@@ -150,7 +159,7 @@ function _solve_DYREL!(
         update_material = true,
         timer = nothing,
         kwargs...,
-    ) where {N}
+    ) where {N, F}
 
     solve_section = solve_begin!(timer, "solve_DYREL!", () -> @synchronize, stokes)
 
@@ -245,7 +254,7 @@ function _solve_DYREL!(
             @timed_section timer "stress" begin
                 # compute deviatoric stress, refresh τII viscosity, and assemble θc = γ_eff·RP + ΔPψ in one pass
                 linear_viscosity || foreach(copyto!, η_previous, (stokes.viscosity.η, stokes.viscosity.ηv))
-                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_PH, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv)
+                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_PH, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, viscosity_fn)
                 errη = linear_viscosity ? zero(ϵ) : max(
                         viscosity_residual(stokes.viscosity.η, η_previous[1], viscosity_relaxation),
                         viscosity_residual(stokes.viscosity.ηv, η_previous[2], viscosity_relaxation),
@@ -331,9 +340,9 @@ function _solve_DYREL!(
                             # its last iteration; the diagnostics are stored there.
                             # Two calls with a literal `Val` keep the keyword call statically dispatched.
                             if iszero(iter % nout) || itPT > iterMax_DR
-                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(true))
+                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(true), viscosity_fn)
                             else
-                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(false))
+                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(false), viscosity_fn)
                             end
                         end
                         @timed_section timer "halo exchange" update_stress_halo!(stokes, dim, linear_viscosity)

@@ -18,6 +18,7 @@ function _solve_VariationalDYREL!(
         air_phase::Integer = 0,
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
+        viscosity_fn::F = compute_viscosity_τII,
         λ_relaxation_DR = 1,
         λ_relaxation_PH = 1,
         pressure_relaxation = 1,
@@ -35,7 +36,7 @@ function _solve_VariationalDYREL!(
         surface_pressure = nothing,
         timer = nothing,
         kwargs...,
-    ) where {N}
+    ) where {N, F}
 
     solve_section = solve_begin!(timer, "solve_VariationalDYREL!", () -> @synchronize, stokes)
 
@@ -168,7 +169,7 @@ function _solve_VariationalDYREL!(
                 errη = zero(ϵ)
                 if !linear_viscosity
                     copyto!(η_previous, stokes.viscosity.η)
-                    update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
+                    compute_viscosity!(backend(stokes), stokes, viscosity_relaxation, phase_ratios, ϕ, args, rheology, air_phase, viscosity_cutoff, iteration_viscosity_fn(viscosity_fn))
                     # only the rock viscosity is part of the solution
                     errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
                 end
@@ -273,7 +274,7 @@ function _solve_VariationalDYREL!(
                                 compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(false))
                             end
                             if !linear_viscosity
-                                update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
+                                compute_viscosity!(backend(stokes), stokes, viscosity_relaxation, phase_ratios, ϕ, args, rheology, air_phase, viscosity_cutoff, iteration_viscosity_fn(viscosity_fn))
                             end
                         end
                         @timed_section timer "halo exchange" begin

@@ -548,9 +548,10 @@ end
 # Section paths each DYREL solver records; the manual page lists the same tree.
 function dyrel_timer_paths(variational)
     root = variational ? "solve_VariationalDYREL!" : "solve_DYREL!"
+    # 2D: the variational solver exchanges no stress halo at this level
     ph = [
-        "material update", "strain rate and pressure residual", "stress", "halo exchange", "PH residual",
-        "convergence check", "DR iteration", "pressure update", variational ? "pseudo-time-step update" : "boundary conditions",
+        "material update", "strain rate and pressure residual", "stress", "PH residual", "convergence check",
+        "DR iteration", "pressure update", (variational ? ("pseudo-time-step update",) : ("halo exchange", "boundary conditions"))...,
     ]
     dr = [
         "strain rate and pressure residual", "stress", "halo exchange", "boundary conditions",

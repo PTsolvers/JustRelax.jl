@@ -80,9 +80,11 @@ function _solve_VS!(
         viscosity_cutoff = (-Inf, Inf),
         free_surface = false,
         surface_pressure = nothing,
+        timer = nothing,
         kwargs...,
     ) where {N, F}
 
+    reject_timer(timer, "`solve_VariationalStokes!`")
     (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve_VariationalStokes!`")
     _di = grid._di.center

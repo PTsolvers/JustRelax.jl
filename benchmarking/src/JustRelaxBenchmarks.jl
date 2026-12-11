@@ -11,7 +11,7 @@ using ImplicitGlobalGrid: finalize_global_grid, init_global_grid
 using MPI: MPI
 using Statistics: mean, median, quantile
 
-export benchmark_cases, dashboard_main, main, print_comparison, run_benchmarks, write_dashboard_data,
+export benchmark_cases, dashboard_main, main, pool_rounds, print_comparison, run_benchmarks, write_dashboard_data,
     write_results
 
 const REPOSITORY_ROOT = normpath(joinpath(@__DIR__, "..", ".."))
@@ -604,12 +604,7 @@ function measure(case::BenchmarkCase, samples, metadata)
         "group" => case.group,
         "unit" => "s",
         "value" => median_time,
-        "time_min_seconds" => minimum(timings),
-        "time_median_seconds" => median_time,
-        "time_mean_seconds" => mean(timings),
-        "time_max_seconds" => maximum(timings),
-        "time_iqr_seconds" => quantile(timings, 0.75) - quantile(timings, 0.25),
-        "samples" => length(timings),
+        timing_summary(timings)...,
         "allocations" => round(Int, minimum(sample -> sample.allocs, trial.samples)),
         "bytes" => round(Int, minimum(sample -> sample.bytes, trial.samples)),
         "work_units" => case.work_units,
@@ -620,6 +615,38 @@ function measure(case::BenchmarkCase, samples, metadata)
         "metadata" => metadata,
     )
     return merge!(result, model_metrics(case.performance_model, median_time))
+end
+
+timing_summary(timings) = Dict{String, Any}(
+    "time_samples_seconds" => timings,
+    "time_min_seconds" => minimum(timings),
+    "time_median_seconds" => median(timings),
+    "time_mean_seconds" => mean(timings),
+    "time_max_seconds" => maximum(timings),
+    "time_iqr_seconds" => quantile(timings, 0.75) - quantile(timings, 0.25),
+    "samples" => length(timings),
+)
+
+"""
+    pool_rounds(rounds)
+
+Merge the result vectors of repeated runs of the same benchmarks into one result vector whose
+timings are computed from the samples of all runs, so that the spread includes the variation
+between runs. Each merged result holds the name, metadata, and minimum allocations of the
+benchmark and its timings.
+"""
+function pool_rounds(rounds)
+    allequal(run -> getindex.(run, "name"), rounds) || error("the rounds ran different benchmarks")
+    return map(zip(rounds...)) do results
+        merge!(
+            Dict{String, Any}(
+                "name" => results[1]["name"],
+                "metadata" => results[1]["metadata"],
+                "allocations" => minimum(getindex.(results, "allocations")),
+            ),
+            timing_summary(reduce(vcat, getindex.(results, "time_samples_seconds"))),
+        )
+    end
 end
 
 model_metrics(::Nothing, time) = Dict{String, Any}()
@@ -709,6 +736,10 @@ end
 
 write_dashboard_data(path, inputs) = write_results(path, dashboard_data(inputs))
 
+# Smallest relative change that is marked: on a shared 4-vCPU runner, comparisons of identical
+# code differ by a few percent.
+const MIN_CHANGE = 0.05
+
 format_seconds(t) = t < 1.0e-3 ? "$(round(t * 1.0e6; sigdigits = 3)) μs" :
     t < 1 ? "$(round(t * 1.0e3; sigdigits = 3)) ms" : "$(round(t; sigdigits = 3)) s"
 
@@ -722,8 +753,9 @@ format_timing(result) =
 
 Print a markdown table of the change in median time of each benchmark from `baseline` to
 `candidate`, both result vectors as written by [`write_results`](@ref), in percent. The spread
-is the interquartile range as a percentage of the median. A change larger than the two spreads
-combined is marked 🔴 (slower) or 🟢 (faster). Returns the candidate-to-baseline median ratios.
+is the interquartile range as a percentage of the median. A change larger than both the two
+spreads combined and `MIN_CHANGE` is marked 🔴 (slower) or 🟢 (faster). Returns the
+candidate-to-baseline median ratios.
 """
 function print_comparison(io::IO, baseline, candidate)
     base_meta, cand_meta = baseline[1]["metadata"], candidate[1]["metadata"]
@@ -737,7 +769,7 @@ function print_comparison(io::IO, baseline, candidate)
 
     ratios = map((b, c) -> c["time_median_seconds"] / b["time_median_seconds"], baseline, candidate)
     rows = map(baseline, candidate, ratios) do base, cand, ratio
-        noise = relative_spread(base) + relative_spread(cand)
+        noise = max(relative_spread(base) + relative_spread(cand), MIN_CHANGE)
         marker = ratio > 1 + noise ? " 🔴" : ratio < 1 - noise ? " 🟢" : ""
         change = round(100 * (ratio - 1); digits = 1)
         [

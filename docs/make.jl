@@ -153,6 +153,7 @@ makedocs(;
                 "Checkpointing" => "man/checkpointing.md",
                 "Restart" => "man/restart.md",
             ],
+            "Profiling solves" => "man/profiling.md",
         ],
         "API reference" => Any[
             "Stokes" => "man/api/stokes.md",
@@ -160,6 +161,7 @@ makedocs(;
             "Boundary conditions" => "man/api/boundary_conditions.md",
             "Rheology and phases" => "man/api/rheology_phases.md",
             "I/O and checkpointing" => "man/api/io.md",
+            "Profiling" => "man/api/profiling.md",
             "Grid" => "man/api/grid.md",
             "Index" => "man/listfunctions.md",
         ],

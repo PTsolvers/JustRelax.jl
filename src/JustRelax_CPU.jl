@@ -44,6 +44,7 @@ module JustRelax2D
 
     import JustRelax: normal_stress, shear_stress, shear_vorticity, grid_stress
     import JustRelax: @dxi, @dx, @dy, @dz
+    import JustRelax: @timed_section, solve_begin!, solve_end!, reject_timer
 
     import JustPIC: numphases, nphases, PhaseRatios, update_phase_ratios!, cell_index
 
@@ -113,6 +114,7 @@ module JustRelax3D
 
     import JustRelax: normal_stress, shear_stress, shear_vorticity, grid_stress
     import JustRelax: @dxi, @dx, @dy, @dz
+    import JustRelax: @timed_section, solve_begin!, solve_end!, reject_timer
 
     import JustPIC: numphases, nphases, PhaseRatios, update_phase_ratios!, cell_index
 

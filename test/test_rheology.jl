@@ -610,10 +610,6 @@ end
         # Zero ratios are skipped in the harmonic sum (only mat_v2 contributes)
         η_only2 = JustRelax2D.compute_phase_viscosity(rheo2, SA[0.0, 0.8], AII, GeoParams.compute_viscosity_εII, v_args)
         @test η_only2 ≈ inv(0.8 / η2)
-
-        # get_viscosity_fn — dispatcher
-        @test JustRelax2D.get_viscosity_fn(GeoParams.compute_viscosity_εII) === JustRelax2D.compute_viscosity_εII!
-        @test JustRelax2D.get_viscosity_fn(GeoParams.compute_viscosity_τII) === JustRelax2D.compute_viscosity_τII!
     end
 
     @testset "StressUpdate weighted paths" begin

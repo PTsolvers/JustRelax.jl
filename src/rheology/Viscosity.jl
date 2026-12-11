@@ -55,9 +55,6 @@ end
     return nothing
 end
 
-@inline get_viscosity_fn(::typeof(compute_viscosity_εII)) = compute_viscosity_εII!
-@inline get_viscosity_fn(::typeof(compute_viscosity_τII)) = compute_viscosity_τII!
-
 # raw (staggered-grid, unaveraged) strain- or stress-rate tensor selected by
 # `fn_viscosity`, for kernels that gather their own vertex/edge averages
 @inline select_tensor(stokes, ::typeof(compute_viscosity_εII)) = @strain(stokes)

@@ -7,7 +7,7 @@ evolution with the analytical response of a Maxwell material.
 
 A higher-resolution run shows the localized shear-band evolution:
 
-![Shear-band evolution](../assets/movies/DP_nx2058_2D.gif)
+![Animated shear-band evolution: the stress, plastic-strain and strain-rate fields develop conjugate shear bands that cross the domain from the inclusion, and the stress history departs from the analytical Maxwell curve once the material yields](../assets/movies/DP_nx2058_2D.gif)
 
 Run this miniapp from the repository root with
 
@@ -24,6 +24,8 @@ The model uses the threaded CPU backend for both JustRelax and JustPIC.
 `GeoParams` defines the material behavior, and CairoMakie writes the figures.
 
 ````julia
+const isCUDA = false
+
 using GeoParams, CairoMakie
 using JustRelax, JustRelax.JustRelax2D
 using Pkg; Pkg.activate("miniapps")
@@ -301,7 +303,7 @@ Stokes solver ----------------
         println("it = $it; t = $t \n")
 ````
 
-visualisation
+::: details Visualization
 
 ````julia
         th = 0:(pi / 50):(3 * pi)
@@ -326,6 +328,11 @@ heatmap!(ax2, xci..., Array(log10.(stokes.viscosity.η_vep)) , colormap=:batlow)
         hidexdecorations!(ax1)
         hidexdecorations!(ax3)
         save(joinpath(figdir, "$(it).png"), fig)
+````
+
+:::
+
+````julia
     end
 
     return nothing

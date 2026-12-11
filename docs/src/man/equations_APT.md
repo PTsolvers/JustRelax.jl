@@ -102,3 +102,16 @@ indicates that the physical timestep is too large for the local density inversio
 | $\widetilde{\rho}$   | Pseudo density                |
 | $\widetilde{\theta}$ | Relaxation time               |
 | $Re$                 | Reynolds number               |
+
+## Convergence
+
+`solve!` evaluates the residuals every `nout` iterations and stops once the
+largest of the momentum and continuity residual norms falls below `ϵ_abs`, or
+below `ϵ_rel` relative to its first evaluation. The damping coefficients stay
+fixed during the solve, so the error decays at a rate set by the `CFL` and `Re`
+choices; the [self-tuned DYREL solver](@ref "Using the APT method with auto tuned damping coefficients")
+recomputes them from the current viscosity instead.
+
+![Error against iteration count for one plastic time step of the shear-band benchmark: the accelerated pseudo-transient solver decays steadily and reaches the tolerance after about 1500 iterations, DYREL after about 1300 with a sawtooth from its Powell–Hestenes pressure updates, and DYREL with Anderson acceleration after about 900](../assets/residual_convergence.svg)
+
+*Error history of one plastic time step of the 32 × 32 shear-band benchmark, each solver measured by its own convergence criterion against the tolerance 10⁻⁶ (dashed).*

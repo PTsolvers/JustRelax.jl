@@ -1,0 +1,35 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+
+\begin{document}
+\begin{tikzpicture}[
+    step/.style = {draw = #1, line width = 1pt, rounded corners = 3pt, fill = none,
+      align = center, minimum width = 4.1cm, minimum height = 1.15cm, inner sep = 3pt},
+    flow/.style = {rounded corners = 4pt, -{Stealth[length = 2.2mm]}, line width = 0.9pt},
+  ]
+  % Boxes around the loop of one time step. Colors: green on the grid, purple on the
+  % particles, blue transfers between them.
+  \node[step = jrgreen] (solve) at (0, 2.4)
+    {Stokes and thermal solves\\[-1pt] {\scriptsize on the grid}};
+  \node[step = jrblue] (g2p) at (5.0, 1.2)
+    {\texttt{grid2particle!}\\[-1pt] {\scriptsize grid $\to$ particles (e.g.\ $\Delta T$, stress)}};
+  \node[step = jrpurple] (adv) at (5.0, -1.2)
+    {\texttt{advection!}\\[-1pt] {\scriptsize move particles with $\mathbf{V}$}};
+  \node[step = jrpurple] (move) at (0, -2.4)
+    {\texttt{move\_particles!}\\[-1pt] {\scriptsize reassign particles to their new cell}};
+  \node[step = jrpurple] (inject) at (-5.0, -1.2)
+    {\texttt{inject\_particles\_phase!}\\[-1pt] {\scriptsize refill cells below \texttt{min\_xcell}}};
+  \node[step = jrblue] (p2g) at (-5.0, 1.2)
+    {\texttt{update\_phase\_ratios!}, \texttt{particle2grid!}\\[-1pt]
+     {\scriptsize particles $\to$ grid (phase ratios, $T$, stress)}};
+
+  \draw[flow] (solve.east) -| (g2p.north);
+  \draw[flow] (g2p) -- (adv);
+  \draw[flow] (adv.south) |- (move.east);
+  \draw[flow] (move.west) -| (inject.south);
+  \draw[flow] (inject) -- (p2g);
+  \draw[flow] (p2g.north) |- (solve.west);
+
+  \node[font = \small] at (0, 0) {one time step};
+\end{tikzpicture}
+\end{document}

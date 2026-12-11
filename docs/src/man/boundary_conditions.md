@@ -1,10 +1,12 @@
-# Flow boundary conditions
+# Boundary conditions
+
+## Flow boundary conditions
 
 Supported boundary conditions:
 
 1. Free slip
 
-    $\frac{\partial u_i}{\partial x_i} = 0$ at the boundary $\Gamma$
+    $\frac{\partial u_t}{\partial n} = 0$ for the tangential velocity $u_t$ at the boundary $\Gamma$
 
 2. No slip
 
@@ -12,7 +14,7 @@ Supported boundary conditions:
 
 3. Periodic velocity or displacement across paired boundaries
 
-## Defining the boundary conditions
+### Defining the boundary conditions
 We have two ways of defining the boundary condition formulations:
     - `VelocityBoundaryConditions`, and
     - `DisplacementBoundaryConditions`.
@@ -48,6 +50,19 @@ and `bot/top` = z-min/z-max in 3D. Flow ghost values are written with the
 staggered-grid reflection rules appropriate to each component. The kernels run
 on the selected ParallelStencil backend, including CUDA and AMDGPU extensions.
 
+![A 2D box with faces left, right, bot and top, and a 3D box with faces left, right, front, back, bot and top](../assets/bc_faces.svg)
+
+*Face names of the boundary-condition tuples in 2D and 3D, shared by the flow and thermal boundary conditions.*
+
+At a free-slip or no-slip face, `flow_bcs!` writes the ghost row of the
+tangential velocity and, for no slip, zeroes the normal velocity on the wall. A
+free-slip face leaves the normal velocity on the wall as the caller set it, for
+example zero for a closed box or a background strain rate.
+
+![Ghost-node values at a left wall: free slip copies the interior tangential velocity into the ghost column, no slip copies it with the opposite sign and zeroes the normal velocity on the wall](../assets/bc_ghost_nodes.svg)
+
+*Free-slip and no-slip ghost values at the left face of the staggered grid.*
+
 Periodic faces are set through the `periodic` keyword and must be enabled in
 pairs (`left`/`right`, `front`/`back`, or `bot`/`top`):
 
@@ -59,6 +74,10 @@ bcs = VelocityBoundaryConditions(;
 )
 ```
 
+![A row of cells along a periodic x direction: each ghost Vy copies the last interior Vy of the opposite side, and Vx on the left and right walls is a single unknown](../assets/bc_periodic.svg)
+
+*Ghost copies of a periodic `left`/`right` pair.*
+
 A face can carry at most one of `no_slip`, `free_slip`, and `periodic`;
 the constructor throws otherwise. `free_surface=true` requires a free-slip top
 face, which also rules out a periodic one. Faces where all three are `false` are
@@ -66,7 +85,7 @@ left untouched by `flow_bcs!`, which is how a prescribed velocity or
 displacement is imposed: the caller writes those boundary and ghost values
 itself.
 
-### Free surface at the top boundary
+#### Free surface at the top boundary
 
 `free_surface=true` makes the top boundary a free surface in `solve_DYREL!`
 (2D and 3D) and in the 2D viscous `solve!`; the other solvers reject the flag,
@@ -91,7 +110,11 @@ shifts the yield stress everywhere. Either set `free_surface=true`, which pins
 the level at the top of the air, or initialize the pressure from the rock
 surface.
 
-### Periodic boundaries in the Stokes solvers
+![Two boxes with rock below a curved surface and a sticky-air layer above: on the left a closed free-slip top, on the right a stress-free top with free_surface = true](../assets/bc_free_surface.svg)
+
+*Sticky-air layer under a closed top and under a free-surface top.*
+
+#### Periodic boundaries in the Stokes solvers
 
 The two coincident faces of a periodic direction are a single physical plane, so
 they share one momentum unknown. That extra unknown only exists if the
@@ -130,17 +153,17 @@ entirely by the velocity boundary conditions.
 
 For what a periodic direction changes inside the solver — the seam momentum row,
 the wrapping stencils, and the preconditioner — see
-[Periodic boundaries in the Stokes solvers: implementation notes](@ref).
+[Periodic boundaries in the Stokes solvers](@ref).
 
 For a *thermal* periodic model there is no momentum row involved: configure the
 faces on `TemperatureBoundaryConditions` as shown below and, for a distributed
 run, mirror the directions in ImplicitGlobalGrid (`periodx`, `periody`,
 `periodz`) and update the halos after applying the boundary conditions.
 
-## Prescribing the velocity/displacement boundary conditions
+### Prescribing the velocity/displacement boundary conditions
 Normally, one would prescribe the velocity/displacement boundary conditions by setting the velocity/displacement field at the boundary through the application of a background strain rate `εbg`.
 Depending on the formulation, the velocity/displacement field is set as follows for the 2D case:
-### Velocity formulation
+#### Velocity formulation
 ```julia
 stokes.V.Vx .= PTArray(backend)([ x*εbg for x in xvi[1], _ in 1:ny+2]) # Velocity in x direction
 stokes.V.Vy .= PTArray(backend)([-y*εbg for _ in 1:nx+2, y in xvi[2]]) # Velocity in y direction
@@ -179,7 +202,7 @@ and then applying the velocities to the halo
 ```julia
 update_halo!(@velocity(stokes)...)
 ```
-### Displacement formulation
+#### Displacement formulation
 ```julia
 stokes.U.Ux .= PTArray(backend)([ x*εbg*lx*dt for x in xvi[1], _ in 1:ny+2]) # Displacement in x direction
 stokes.U.Uy .= PTArray(backend)([-y*εbg*ly*dt for _ in 1:nx+2, y in xvi[2]]) # Displacement in y direction
@@ -192,7 +215,7 @@ displacement2velocity!(stokes, dt) # convert displacement to velocity
 update_halo!(@velocity(stokes)...)
 ```
 
-## Prescribed velocities inside the domain
+### Prescribed velocities inside the domain
 
 To hold the velocity fixed inside the domain, for example a block pushed at plate velocity,
 pass a mask per velocity component to `dirichlet`. A mask is sized like its component
@@ -216,7 +239,7 @@ by the 2D `solve_DYREL!` and `solve_VariationalDYREL!`. In the latter, they
 are not imposed at nodes that the rock ratio passed to the solve marks as air, so a box that
 the free surface moves through is held only where it is rock.
 
-# Thermal Boundary Conditions
+## Thermal boundary conditions
 
 Thermal boundary conditions are collected in `TemperatureBoundaryConditions`.
 The same type is used in 2D and 3D.
@@ -243,9 +266,10 @@ Supported thermal boundary conditions:
 
     $T = f(x_i)$ at selected points in $\Omega$
 
-## Face Names
+### Face Names
 
-In 2D, boundary tuples use `left`, `right`, `top`, and `bot`.
+The thermal faces carry the same names as the flow faces (see the face-name
+figure above). In 2D, boundary tuples use `left`, `right`, `top`, and `bot`.
 In 3D, add `front` and `back`:
 
 ```julia
@@ -267,7 +291,7 @@ the longest tuple you provide, and the defaults are four-face 2D tuples: pass a
 complete six-face tuple to obtain a 3D boundary-condition set. A tuple with any
 other number of faces is rejected.
 
-## No-Flux Boundaries
+### No-Flux Boundaries
 
 Use `no_flux` to copy the adjacent interior temperature into the ghost layer.
 For example, this applies no-flux boundaries on the left and right sides of a 2D
@@ -281,7 +305,7 @@ thermal_bc = TemperatureBoundaryConditions(;
 thermal_bcs!(thermal, thermal_bc)
 ```
 
-## Constant-Value Boundaries
+### Constant-Value Boundaries
 
 Use `constant_value` for fixed-temperature outer boundaries. These values are
 applied by `thermal_bcs!` through the ghost-cell relation
@@ -299,7 +323,7 @@ thermal_bcs!(thermal, thermal_bc)
 If `no_flux` and `constant_value` are both active on the same face, `thermal_bcs!`
 applies `constant_value` first and `no_flux` second.
 
-## Periodic Boundaries
+### Periodic Boundaries
 
 Use `periodic` to copy the opposite interior temperature into the ghost layer.
 For example, this applies periodic temperature boundaries on the left and right
@@ -354,7 +378,7 @@ Use `periodx`, `periody`, and `periodz` for the `left/right`, `front/back`, and
 `bot/top` pairs, respectively. The same grid topology is used by periodic Stokes
 velocity halos.
 
-## Constant-Flux Boundaries
+### Constant-Flux Boundaries
 
 Use `constant_flux` to prescribe flux values in the pseudo-transient heat diffusion
 solver. These values are consumed by the PT `compute_flux!` kernels, not by
@@ -386,7 +410,7 @@ thermal_bc = TemperatureBoundaryConditions(;
 )
 ```
 
-## Mask-Based Dirichlet Conditions
+### Mask-Based Dirichlet Conditions
 
 Use `dirichlet` for fixed values inside the domain, selected by a mask:
 

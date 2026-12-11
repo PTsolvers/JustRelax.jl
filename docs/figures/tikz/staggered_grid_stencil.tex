@@ -1,0 +1,56 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+
+\begin{document}
+\begin{tikzpicture}
+  % 2D cell: x to the right, y up.
+  \begin{scope}
+    \node[font = \small] at (1.5, 3.55) {2D};
+    \draw[cell] (0, 0) rectangle (3, 3);
+    \foreach \x in {0, 3} \foreach \y in {0, 3}
+      \node[vertex node] at (\x, \y) {};
+    \foreach \x in {0, 3} \draw[vx] (\x - 0.35, 1.5) -- (\x + 0.35, 1.5);
+    \foreach \y in {0, 3} \draw[vy] (1.5, \y - 0.35) -- (1.5, \y + 0.35);
+    \node[center node] at (1.5, 1.5) {};
+    \draw[-{Stealth}] (-0.6, -0.6) -- ++(0.6, 0) node[right, font = \scriptsize] {$x$};
+    \draw[-{Stealth}] (-0.6, -0.6) -- ++(0, 0.6) node[above, font = \scriptsize] {$y$};
+  \end{scope}
+
+  % 3D cell: x to the right, y into the page, z up.
+  \begin{scope}[xshift = 5.2cm, x = {(1cm, 0cm)}, y = {(0.45cm, 0.3cm)}, z = {(0cm, 1cm)}]
+    \node[font = \small] at (1.5, 1.5, 4.0) {3D};
+    % hidden edges
+    \draw[hidden] (0, 3, 0) -- (3, 3, 0) (0, 3, 0) -- (0, 3, 3) (0, 3, 0) -- (0, 0, 0);
+    % visible edges
+    \draw[cell] (0, 0, 0) -- (3, 0, 0) -- (3, 0, 3) -- (0, 0, 3) -- cycle
+      (3, 0, 0) -- (3, 3, 0) -- (3, 3, 3) -- (3, 0, 3)
+      (0, 0, 3) -- (0, 3, 3) -- (3, 3, 3);
+    % shear stress at edge midpoints: tau_xy on z-edges, tau_xz on y-edges, tau_yz on x-edges
+    \foreach \x in {0, 3} \foreach \y in {0, 3}
+      \node[vertex node] at (\x, \y, 1.5) {};
+    \foreach \x in {0, 3} \foreach \z in {0, 3}
+      \node[vertex node] at (\x, 1.5, \z) {};
+    \foreach \y in {0, 3} \foreach \z in {0, 3}
+      \node[vertex node] at (1.5, \y, \z) {};
+    % velocities at face centers
+    \foreach \x in {0, 3} \draw[vx] (\x - 0.35, 1.5, 1.5) -- (\x + 0.35, 1.5, 1.5);
+    \foreach \y in {0, 3} \draw[vy] (1.5, \y - 0.45, 1.5) -- (1.5, \y + 0.45, 1.5);
+    \foreach \z in {0, 3} \draw[vz] (1.5, 1.5, \z - 0.35) -- (1.5, 1.5, \z + 0.35);
+    \node[center node] at (1.5, 1.5, 1.5) {};
+    \draw[-{Stealth}] (-0.6, 0, -0.6) -- ++(0.6, 0, 0) node[right, font = \scriptsize] {$x$};
+    \draw[-{Stealth}] (-0.6, 0, -0.6) -- ++(0, 1.2, 0) node[right, font = \scriptsize] {$y$};
+    \draw[-{Stealth}] (-0.6, 0, -0.6) -- ++(0, 0, 0.6) node[above, font = \scriptsize] {$z$};
+  \end{scope}
+
+  % legend
+  \begin{scope}[shift = {(10.6, 3.4)}, every node/.style = {right, font = \small, text = jrtext}]
+    \node[center node] at (0, 0) {}; \node at (0.3, 0) {$P$, $T$, $\tau_{ii}$, $\dot\varepsilon_{ii}$};
+    \node[vertex node] at (0, -0.7) {}; \node at (0.3, -0.7) {$\tau_{ij}$, $\dot\varepsilon_{ij}$, $\omega_{ij}$};
+    \node[text = jrtext, font = \scriptsize, align = left] at (0.3, -1.25)
+      {2D: vertices; 3D: edges along the third axis};
+    \draw[vx] (-0.15, -1.9) -- (0.15, -1.9); \node at (0.3, -1.9) {$V_x$, $q_x$};
+    \draw[vy] (-0.15, -2.6) -- (0.15, -2.6); \node at (0.3, -2.6) {$V_y$, $q_y$};
+    \draw[vz] (-0.15, -3.3) -- (0.15, -3.3); \node at (0.3, -3.3) {$V_z$, $q_z$};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

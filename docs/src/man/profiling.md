@@ -61,39 +61,54 @@ On the CPU backend both modes give the same times.
 
 ## Reading the report
 
-The report of three 2D DYREL solves (64 × 64 cells, CPU, four threads) after a warm-up call:
+The report of three 2D DYREL solves of a visco-plastic pure-shear test (64 × 64 cells, CPU, four
+threads), recorded with a section timer after a warm-up call:
 
 ```
-SolverTimer: 1 MPI ranks, CPU backend, mode :solve
-Time to solution: 1.6856e-02 s (min 7.5027e-03, max 3.5324e-02) over 3 converged calls; max/min over ranks 1.000, rank average 1.6856e-02 s, 116.7 iterations per call
-Unconverged calls: 0
-Section                                              Calls  Max time [s]  Max/min   Share    Max alloc
-solve_DYREL!                                             3    5.0561e-02    1.000  100.0%      35.9MiB
-  material update                                        3    1.6762e-04    1.000    0.3%      24.6KiB
-  pseudo-time-step update                                3    2.3100e-04    1.000    0.5%       134KiB
-  PH iteration                                           6    4.9643e-02    1.000   98.2%      35.1MiB
-    ...
-    DR iteration                                       350    4.8138e-02    1.000   95.2%      32.5MiB
-      strain rate and pressure residual                350    4.3770e-03    1.000    8.7%       815KiB
-      stress                                           350    2.8429e-02    1.000   56.2%      1.39MiB
-      ...
-Max/min: slowest over fastest rank in a section; about 1 means balanced. A fast rank's wait appears in the next section that synchronizes the ranks, such as a halo exchange or convergence check.
+SolverTimer: 1 MPI ranks, CPU backend, mode :solve  ①
+Time to solution: 3.3807e-01 s (min 3.2246e-01, max 3.5216e-01) over 3 converged calls; max/min over ranks 1.000, rank average 3.3807e-01 s, 1780.0 iterations per call  ②
+Unconverged calls: 0  ③
+Section                                              Calls  Max time [s]  Max/min   Share    Max alloc  ④
+solve_DYREL!                                             3    1.0142e+00    1.000  100.0%      53.5MiB
+  material update                                        3    1.0273e-04    1.000    0.0%      16.6KiB
+  pseudo-time-step update                                3    2.1991e-04    1.000    0.0%      30.6KiB
+  PH iteration                                          66    1.0132e+00    1.000   99.9%      52.9MiB  ⑤
+    material update                                     66    1.7020e-06    1.000    0.0%        0.00B
+    strain rate and pressure residual                   66    7.4518e-04    1.000    0.1%       126KiB
+    stress                                              66    1.3646e-02    1.000    1.3%       140KiB
+    halo exchange                                       66    7.7740e-06    1.000    0.0%        0.00B
+    boundary conditions                                 66    1.9150e-06    1.000    0.0%        0.00B
+    PH residual                                         66    1.2777e-03    1.000    0.1%       109KiB
+    convergence check                                   66    6.5837e-03    1.000    0.6%      12.3MiB
+    DR iteration                                      5340    9.8921e-01    1.000   97.5%      40.0MiB
+      strain rate and pressure residual               5340    5.4859e-02    1.000    5.4%      9.94MiB
+      stress                                          5340    6.9411e-01    1.000   68.4%      11.1MiB
+      halo exchange                                  10680    5.9204e-04    1.000    0.1%        0.00B  ⑥
+      boundary conditions                            10680    1.9986e-02    1.000    2.0%      7.90MiB
+      pseudo-time-step update                         5607    1.0058e-01    1.000    9.9%      1.87MiB
+      momentum residual and velocity update           5340    1.0859e-01    1.000   10.7%      9.13MiB
+      convergence check                                267    4.9754e-03    1.000    0.5%       123KiB  ⑦
+    pressure update                                     63    7.8471e-04    1.000    0.1%       120KiB
+Max/min: slowest over fastest rank in a section; about 1 means balanced. A fast rank's wait appears in the next section that synchronizes the ranks, such as a halo exchange or convergence check.  ⑧
 ```
 
-The time-to-solution line averages, over converged calls, the time of each call taken as its
-maximum over ranks; it also gives the smallest and largest call, the mean max/min ratio over
-ranks, the mean of the rank-averaged time, and the mean iteration count. Calls that stop
-without reaching their tolerance are counted and listed on the next line and never enter these
-statistics. In the section table, each row gives the call count, the maximum time over ranks,
-the max/min ratio over ranks (the slowest over the fastest rank's time in that section, about 1
-when the ranks are balanced), the share of the total time, and the host memory allocated
-inside the section over all its calls (children included, maximum over ranks). Device
-allocations on CUDA and AMDGPU do not appear in this column. A section that appears twice in
-one iteration, such as the stress and velocity halo exchanges, is one row with twice the calls.
-A rank that finishes a section early waits for the others in the next section that synchronizes
-the ranks, such as a halo exchange or a convergence check, so a high ratio in a compute section
-usually comes with a high ratio in the halo exchange that follows it. The report ends with a
-one-line legend for this column.
+1. Number of MPI ranks, backend, and synchronization mode.
+2. Time to solution, averaged over converged calls, each call taken as its maximum over ranks;
+   then the smallest and largest call, the mean max/min ratio over ranks, the mean rank-averaged
+   time, and the mean iteration count.
+3. Calls that stopped without reaching their tolerance. They never enter the statistics of ②.
+4. Section table: calls, maximum time over ranks, max/min ratio over ranks, share of the total
+   time, and the host memory allocated inside the section over all its calls (children included,
+   maximum over ranks). Device allocations on CUDA and AMDGPU do not appear in this column.
+5. Calls count every entry over all solves: 66 PH iterations in three solves, and below them
+   5340 DR iterations, the 1780 per call of ②.
+6. A section entered twice per iteration, such as the stress and velocity halo exchanges, is one
+   row with twice the calls.
+7. Convergence is checked every `nout` iterations (here 20), hence 267 checks for 5340 iterations.
+8. The ratio is about 1 when the ranks are balanced. A rank that finishes a section early waits in
+   the next section that synchronizes the ranks, so a high ratio in a compute section usually
+   comes with a high ratio in the halo exchange that follows it.
+
 [`reduce_ranks`](@ref) returns the same rows as a vector of named tuples, which any Tables.jl
 sink accepts on rank 0; on every other rank it returns `nothing`:
 

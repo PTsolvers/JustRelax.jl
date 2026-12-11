@@ -1,0 +1,45 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+
+\tikzset{
+  tstep/.style = {draw = jrtext, fill = none, minimum size = 5pt, inner sep = 0pt, circle},
+  save/.style  = {fill = jrgreen, draw = none, minimum size = 8pt, inner sep = 0pt, rectangle},
+  lbl/.style   = {font = \scriptsize\ttfamily, text = jrtext, align = left},
+}
+
+\begin{document}
+\begin{tikzpicture}[x = 0.62cm]
+  % run 1: steps 0-13, checkpoint every 5 steps, stopped after step 13
+  \node[anchor = east, font = \small] at (-0.5, 0) {run 1};
+  \draw[-{Stealth}] (-0.3, 0) -- (14.2, 0);
+  \foreach \s in {0, ..., 13} \node[tstep] at (\s, 0) {};
+  \fill[jrred, opacity = 0.18] (10.4, -0.3) rectangle (13.4, 0.3);
+  \node[font = \scriptsize, text = jrred, above] at (11.9, 0.3) {steps lost};
+  \draw[jrred, line width = 1.6pt] (14.0, -0.25) -- ++(0.5, 0.5) (14.0, 0.25) -- ++(0.5, -0.5);
+  \node[font = \scriptsize, text = jrred, right] at (14.6, 0) {interrupted};
+
+  % checkpoint directory: every write replaces its files
+  \node[draw = jrgreen, line width = 1pt, rounded corners = 3pt, minimum width = 10.6cm,
+    minimum height = 0.6cm, font = \scriptsize] (dst) at (12.5, -1.5)
+    {\ttfamily dst/checkpoint.jld2, dst/particles.jld2\rmfamily\quad(each write replaces both)};
+
+  % run 2: resumes from the state saved at step 10
+  \node[anchor = east, font = \small] at (-0.5, -3) {run 2};
+  \draw[-{Stealth}] (9.7, -3) -- (21.0, -3);
+  \foreach \s in {10, ..., 20} \node[tstep] at (\s, -3) {};
+
+  % writes and restart
+  \foreach \s in {5, 10} \draw[-{Stealth}, jrgreen] (\s, -0.2) -- (\s, 0 |- dst.north);
+  \foreach \s in {15, 20} \draw[-{Stealth}, jrgreen] (\s, -2.8) -- (\s, 0 |- dst.south);
+  \draw[-{Stealth}, jrgreen, dashed] (10, 0 |- dst.south) -- (10, -2.8);
+  \foreach \s/\y in {5/0, 10/0, 15/-3, 20/-3} \node[save] at (\s, \y) {};
+  \node[lbl, anchor = east] at (4.8, -0.75) {checkpointing\_jld2(dst, stokes, thermal, t, dt; it)\\checkpointing\_particles(dst, particles; ...)};
+  \node[lbl, anchor = east] at (9.8, -2.3) {load\_checkpoint\_jld2(dst)\\PTArray(backend\_JR, ...)};
+
+  % legend
+  \begin{scope}[shift = {(0, -4.0)}, every node/.style = {right, font = \scriptsize, text = jrtext}]
+    \node[tstep] at (0, 0) {}; \node at (0.3, 0) {time step};
+    \node[save] at (4, 0) {}; \node at (4.4, 0) {checkpoint write};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

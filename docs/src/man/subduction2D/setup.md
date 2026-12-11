@@ -40,7 +40,7 @@ add_box!(
     T       = HalfspaceCoolingTemp(Tsurface=20, Tmantle=Tbot, Age=80,Adiabat=0.4)
 )
 ```
-![](../../assets/Subduction2D_setup_4.png)
+![Phase and temperature fields of the asthenospheric mantle with a half-space cooling profile](../../assets/Subduction2D_setup_1.png)
 
 Next we add a horizontal 80 km thick oceanic lithosphere. Note that we leave a 100 km buffer zone next to the vertical boundaries of the domain, to facilitate the sliding of the oceanic plates.
 ```julia
@@ -54,7 +54,7 @@ add_box!(
     T       = HalfspaceCoolingTemp(Tsurface=20, Tmantle=Tbot, Age=80, Adiabat=0.4)
 )
 ```
-![](../../assets/Subduction2D_setup_2.png)
+![Phase and temperature fields after adding the oceanic lithosphere](../../assets/Subduction2D_setup_2.png)
 
 As in the original paper, we add a 8km thick crust on top of the subducting oceanic plate.
 ```julia
@@ -70,7 +70,7 @@ add_box!(
     T       = HalfspaceCoolingTemp(Tsurface=20, Tmantle=Tbot, Age=80, Adiabat=0.4)
 )
 ```
-![](../../assets/Subduction2D_setup_3.png)
+![Phase and temperature fields after adding the oceanic crust](../../assets/Subduction2D_setup_3.png)
 
 And finally we add the subducting slab, with the trench located at 1430km from the right-hand-side boundary.
 
@@ -86,14 +86,14 @@ add_box!(
     T       = HalfspaceCoolingTemp(Tsurface=20, Tmantle=Tbot, Age=80, Adiabat=0.4)
 )
 ```
-![](../../assets/Subduction2D_setup_4.png)
+![Phase and temperature fields after adding the subducting slab](../../assets/Subduction2D_setup_4.png)
 
 ```julia
 surf                 = Grid2D.z.val .> 0.0
 @views Temp[surf]   .= 20.0
 @views Phases[surf] .= 3
 ```
-![](../../assets/Subduction2D_setup_5.png)
+![Phase and temperature fields after adding the sticky-air layer](../../assets/Subduction2D_setup_5.png)
 
 ```julia
 li     = (abs(last(x)-first(x)), abs(last(z)-first(z))) .* 1e3 # in meters

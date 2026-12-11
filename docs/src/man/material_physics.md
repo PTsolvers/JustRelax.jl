@@ -199,8 +199,16 @@ See [Constitutive equations](@ref) for the material laws.
 ## Multiple phases per cell
 
 With particles, a cell rarely holds a single phase. `PhaseRatios` stores the
-volume fraction of each phase at cell centers, vertices, and velocity nodes,
-and every routine above has a method taking it:
+volume fraction of each phase at cell centers (`center`), vertices (`vertex`),
+velocity nodes (`Vx`, `Vy`, `Vz`) and, in 3D, edge midpoints (`xy`, `yz`, `xz`).
+`update_phase_ratios!` computes each fraction from the particles within half a
+cell of the node, weighted by their bilinear distance to it:
+
+![Two-phase particles on a grid of 3 by 2 cells, with the phase-ratio nodes at cell centers, vertices and velocity faces, and the sampling region of one center, one vertex and one Vx node](../assets/phase_ratios.svg)
+
+*Phase-ratio nodes of a 2D grid and the particles sampled by one center, one vertex and one `Vx` node.*
+
+Every routine above has a method taking `PhaseRatios`:
 
 ```julia
 compute_ρg!(ρg, phase_ratios, rheology, args)

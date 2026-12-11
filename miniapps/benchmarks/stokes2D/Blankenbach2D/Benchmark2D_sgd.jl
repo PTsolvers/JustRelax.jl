@@ -5,6 +5,14 @@
 # It couples Stokes flow, pseudo-transient thermal diffusion, and particle-based
 # subgrid diffusion to follow a temperature anomaly in a viscous mantle.
 #
+# The temperature field settles into a single convection cell, and the
+# root-mean-square velocity and surface Nusselt number converge with grid
+# resolution:
+#
+# ![Blankenbach benchmark: temperature field at 1350 and 4500 Myr, and the root-mean-square velocity and top Nusselt number against time for grids from 32 × 32 to 256 × 256, whose curves converge as resolution increases](../assets/Blankenbach_resolution_study.png)
+#
+# *Temperature field and benchmark diagnostics at four grid resolutions.*
+#
 # Run the miniapp from the repository root with
 #
 # ```sh
@@ -13,8 +21,7 @@
 #
 # ## Imports and backends
 
-const isCUDA = false
-# const isCUDA = true
+const isCUDA = false # set to true to run on a CUDA GPU
 
 @static if isCUDA
     using CUDA
@@ -340,6 +347,8 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
         flow_bcs!(stokes, flow_bcs) # apply boundary conditions
 
         # 7. Write snapshots and time-series figures at the requested interval.
+        #
+        # ::: details Output: VTK files and figures
         if it == 1 || rem(it, 200) == 0 || it == nit
 
             if do_vtk
@@ -415,12 +424,13 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
             l2 = lines!(ax22, trms ./ (1.0e6 * (365.25 * 24 * 60 * 60)), Nu_top)
             save(joinpath(figdir, "Time_Series_V_Nu.png"), fig2)
         end
+        # :::
         it += 1
         t += dt
         # ------------------------------
     end
 
-    # Plot horizontally averaged temperature and viscosity profiles.
+    # ::: details Horizontally averaged temperature and viscosity profiles
     Tmean = @zeros(ny + 1)
     Emean = @zeros(ny)
 
@@ -443,6 +453,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
         save(joinpath(figdir, "Mean_profiles_$(it).png"), fig)
         fig
     end
+    # :::
 
     @show Urms[Int64(nit)] Nu_top[Int64(nit)]
 
@@ -469,9 +480,3 @@ else
 end
 
 main2D(igg; figdir = figdir, ar = ar, nx = nx, ny = ny, nit = nit, do_vtk = do_vtk);
-
-# ## Reference results
-
-# This resolution study compares the benchmark diagnostics across grid sizes.
-#
-# ![Blankenbach resolution study](../assets/Blankenbach_resolution_study.png)

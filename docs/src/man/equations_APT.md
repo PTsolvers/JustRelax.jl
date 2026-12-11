@@ -1,4 +1,11 @@
-The Accelerated Pseudo-Transient (APT) method consists in augmenting the right-hand-side of the target PDE with a pseudo-time derivative (where $\psi$ is the pseudo-time) of the primary variables. We then solve the resulting system of equations with an iterative method. The pseudo-time derivative is then gradually reduced, until the original PDE is solved and the changes in the primary variables are below a preset tolerance.
+The Accelerated Pseudo-Transient (APT) method consists in augmenting the
+right-hand-side of the target PDE with a pseudo-time derivative (where $\psi$ is
+the pseudo-time) of the primary variables. We then solve the resulting system of
+equations with an iterative method. The pseudo-time derivative is then gradually
+reduced, until the original PDE is solved and the changes in the primary
+variables are below a preset tolerance. Räss et al. (2022) describe the method
+and derive its iteration parameters in [*Assessing the robustness and scalability
+of the accelerated pseudo-transient method*](https://doi.org/10.5194/gmd-15-5757-2022).
 
 ## Heat diffusion
 The APT heat-diffusion equation is:
@@ -115,3 +122,10 @@ recomputes them from the current viscosity instead.
 ![Error against iteration count for one plastic time step of the shear-band benchmark: the accelerated pseudo-transient solver decays steadily and reaches the tolerance after about 1500 iterations, DYREL after about 1300 with a sawtooth from its Powell–Hestenes pressure updates, and DYREL with Anderson acceleration after about 900](../assets/residual_convergence.svg)
 
 *Error history of one plastic time step of the 32 × 32 shear-band benchmark, each solver measured by its own convergence criterion against the tolerance 10⁻⁶ (dashed).*
+
+## Reference
+
+Räss, L., Utkin, I., Duretz, T., Omlin, S., and Podladchikov, Y. Y. (2022).
+Assessing the robustness and scalability of the accelerated pseudo-transient
+method. *Geoscientific Model Development*, 15, 5757–5786.
+[https://doi.org/10.5194/gmd-15-5757-2022](https://doi.org/10.5194/gmd-15-5757-2022).

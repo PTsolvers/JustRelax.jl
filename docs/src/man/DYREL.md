@@ -5,7 +5,11 @@
 > The 3D variational path requires a uniform, nonperiodic grid. See also
 > [variational Stokes](./variational_stokes.md).
 
-Instead of using the Accelerated Pseudo-Transient method, where the damping coefficients are constant throughout the PT iterations (as in [Räss et al., 2022](https://gmd.copernicus.org/articles/15/5757/2022/)), we can use a self-tuning version of the APT method based on the approach described in [Duretz et al., 2025](https://egusphere.copernicus.org/preprints/2025/egusphere-2025-5641/).
+Instead of using the Accelerated Pseudo-Transient method, where the damping
+coefficients are constant throughout the PT iterations (as in [Räss et al.,
+2022](https://doi.org/10.5194/gmd-15-5757-2022)), we can use a self-tuning
+version of APT based on [Duretz et al. (2026)](https://doi.org/10.5194/gmd-19-5343-2026),
+published in *Geoscientific Model Development*.
 
 ## Usage
 
@@ -189,3 +193,10 @@ mask construction, and the mathematical reference.
 ## Examples
 
 Examples of a set of miniapps using this solver can be found in [this folder](https://github.com/PTsolvers/JustRelax.jl/tree/main/miniapps/DYREL2D).
+
+## Reference
+
+Duretz, T., de Montserrat, A., Sevilla, R., Räss, L., Utkin, I., and Spang, A.
+(2026). Automatic tuning of iterative pseudo-transient solvers for modeling
+the deformation of heterogeneous media. *Geoscientific Model Development*, 19,
+5343–5362. [https://doi.org/10.5194/gmd-19-5343-2026](https://doi.org/10.5194/gmd-19-5343-2026).

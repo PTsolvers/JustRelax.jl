@@ -8,6 +8,7 @@ end
 
 using Test
 using GeoParams
+using TimerOutputs
 using JustRelax, JustRelax.JustRelax3D
 using ParallelStencil
 
@@ -133,21 +134,23 @@ end
         @test Array(linear_stokes.τ.yz)[2, 2, 2] ≈
             2 * length(ηyz) / sum(inv, ηyz)
 
+        solver_kwargs = (;
+            verbose_PH = false,
+            verbose_DR = false,
+            iterMax_PH = 1.0e3,
+            iterMax_DR = 5.0e3,
+            total_iterMax = 5.0e3,
+            nout = 20,
+            rel_drop = 0.1,
+            pressure_relaxation = 1.0,
+            viscosity_relaxation = 1.0,
+            linear_viscosity = true,
+            free_surface = true,
+        )
+        initial_state = deepcopy((stokes, dyrel, ρg, args))
         out = solve_DYREL!(
             stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg;
-            kwargs = (;
-                verbose_PH = false,
-                verbose_DR = false,
-                iterMax_PH = 1.0e3,
-                iterMax_DR = 5.0e3,
-                total_iterMax = 5.0e3,
-                nout = 20,
-                rel_drop = 0.1,
-                pressure_relaxation = 1.0,
-                viscosity_relaxation = 1.0,
-                linear_viscosity = true,
-                free_surface = true,
-            ),
+            kwargs = solver_kwargs,
         )
 
         @test !isempty(out.err_evo_tot)
@@ -158,6 +161,30 @@ end
         @test maximum(abs, Array(stokes.V.Vx)) < 1.0e-4
         @test maximum(abs, Array(stokes.V.Vy)) < 1.0e-4
         @test maximum(abs, Array(stokes.V.Vz)) < 1.0e-4
+
+        # timing leaves the solution bit-identical and records the documented sections
+        solution(s) = Array.((@velocity(s)..., s.P, @stress(s)...))
+        pt_stokes = PTStokesCoeffs((1.0, 0.5, 1.0), (1.0, 0.5, 1.0) ./ ni)
+        pt_kwargs = (; iterMax = 200, nout = 100, verbose = false)
+        pt_solution = map((nothing, SolverTimer(TimerOutput()))) do timer
+            s, _, g, a = deepcopy(initial_state)
+            solve!(s, pt_stokes, grid, flow_bcs, g, phase_ratios, rheology, a, dt, igg; kwargs = (; pt_kwargs..., timer))
+            timer === nothing || @test Set(r.path for r in TimerOutputs.Tables.rows(timer.sections)) == Set(
+                [
+                    "solve!"; "solve!/" .* ["material update", "PT iteration"];
+                    "solve!/PT iteration/" .* [
+                        "pseudo-time-step update", "pressure update", "strain rate", "material update",
+                        "stress", "halo exchange", "velocity update", "convergence check",
+                    ]
+                ]
+            )
+            solution(s)
+        end
+        @test pt_solution[1] == pt_solution[2]
+        s, _, g, a = deepcopy(initial_state)
+        @test_throws "3D `solve!` method without phase ratios does not support timing" solve!(
+            s, pt_stokes, grid, flow_bcs, g, rheology[1], a, dt, igg; kwargs = (; timer = SolverTimer())
+        )
     finally
         finalize_global_grid(; finalize_MPI = init_mpi)
     end

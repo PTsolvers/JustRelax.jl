@@ -94,9 +94,11 @@ function _solve_VS!(
         verbose = true,
         free_surface = false,
         surface_pressure = nothing,
+        timer = nothing,
         kwargs...,
     )
 
+    reject_timer(timer, "`solve_VariationalStokes!`")
     di = grid.di
     _di = grid._di
     _dt = inv.(dt)

@@ -149,7 +149,8 @@ function _solve_VS!(
                 dt,
                 pt_stokes.r,
                 pt_stokes.θ_dτ,
-                args,
+                args;
+                air_phase,
             )
 
             @parallel (@idx ni .+ 1) compute_strain_rate!(
@@ -195,6 +196,7 @@ function _solve_VS!(
                 phase_ratios.yz,
                 phase_ratios.xz,
                 ϕ,
+                air_phase,
             )
             update_halo!(stokes.τ.yz)
             update_halo!(stokes.τ.xz)

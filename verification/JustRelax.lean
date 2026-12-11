@@ -6,6 +6,7 @@ public import JustRelax.Cap
 public import JustRelax.Ghosts
 public import JustRelax.Gershgorin
 public import JustRelax.Hydrostatic
+public import JustRelax.AirPhase
 public import JustRelax.Conduction
 public import JustRelax.ReturnMapping
 public import JustRelax.Weno

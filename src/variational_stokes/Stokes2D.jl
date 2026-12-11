@@ -175,7 +175,8 @@ function _solve_VS!(
             dt,
             r,
             θ_dτ,
-            args,
+            args;
+            air_phase,
         )
 
         update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
@@ -242,6 +243,7 @@ function _solve_VS!(
                 phase_ratios.center,
                 phase_ratios.vertex,
                 ϕ,
+                air_phase,
             )
         else
             @parallel (@idx ni .+ 1) update_stresses_center_vertex!(
@@ -268,6 +270,7 @@ function _solve_VS!(
                 phase_ratios.center,
                 phase_ratios.vertex,
                 ϕ,
+                air_phase,
             )
         end
 

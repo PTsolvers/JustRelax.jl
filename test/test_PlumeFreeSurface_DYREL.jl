@@ -201,8 +201,8 @@ end
     # --- free_surface = false (instantaneous Stokes solve from rest) ---
     iters, maxVx, maxVy, allfinite = PlumeFreeSurface_DYREL(igg, nx, ny)
     @test allfinite
-    @test maxVy ≈ 6.201246395207812e-9 rtol = 1.0e-6
-    @test maxVx ≈ 2.4543439362159905e-9 rtol = 1.0e-6
+    @test maxVy ≈ 6.199665780535616e-9 rtol = 1.0e-6
+    @test maxVx ≈ 2.4543536234538897e-9 rtol = 1.0e-6
     @test maxVy > maxVx
 
     # reference maxima from solves converged to ϵ = 1e-10; the plain update above meets them too

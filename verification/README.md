@@ -341,6 +341,33 @@ with the neighbors held fixed, not the coupled iteration. `test_enthalpy_formula
 `test_enthalpy_formulation3D` check the production solver for energy conservation and for
 agreement with the temperature formulation.
 
+## Residual norms and stopping tests
+
+`Residuals.lean` and `DyrelStop.lean` model the residual norms and stopping tests of the Stokes
+solvers (`src/Utils.jl`, `src/DYREL/solver.jl`, `src/DYREL/solver_VS.jl`,
+`src/stokes/Stokes2D.jl`). Residuals are vectors over a finite index set, masks are finite sets,
+and the stencils are abstract. Two theorems are counterexamples: one shows why the viscosity
+residual must count owned cells only, and one shows what APT's relative test accepts.
+
+| Theorem | Guarantee or counterexample |
+| --- | --- |
+| `rms_eq_zero_iff`, `dyrelConverged_mono`, `dyrelConverged_eq_zero_iff` | A masked RMS norm is zero exactly when its residual vanishes on the counted entries; the combined DYREL test is monotone and zero exactly when every norm is. |
+| `rms_congr`, `sumSq_union_zero`, `rms_empty_clamped`, `rms_const`, `rms_global_count` | Masked-out entries are ignored, and a uniform residual reads the same at any count or rock fraction. |
+| `errV_invariant`, `errPt_invariant`, `viscRes_invariant` | The momentum, continuity and viscosity measures are invariant under a consistent change of units. |
+| `owned_sum`, `rms_partition`, `owned_ranges_abut` | Owned-cell sums equal the single-rank value for any partition into ranks. |
+| `preconditioned_raw`, `rms_preconditioned`, `inner_outer_gap`, `inner_contract` | `D·R` is the unpreconditioned residual; at fixed stress and `RP`, the inner residual equals the next outer one only for `pressure_relaxation = 1`. |
+| `dyrel_eq_stokesError` | APT and DYREL measure the same normalized quantities. |
+| `dyrelConverged_continuity`, `pressure_error`, `errPt_bound` | An accepted DYREL state has a continuity error below `ϵ` for every time step and resolution, which bounds its pressure error by `η κ ϵ V / (β² lx)`. |
+| `stressScale_homogeneous_of_ref`, `nextRef_ge`, `nextRef_homogeneous`, `stressScale_floor` | The floor reference is the largest stress of the solve: it moves with the stress unit, never decreases, and keeps a positive floor for an iterate that decays to a zero solution. |
+| `valueScale_uniform`, `valueScale_ge` | A rigid translation has the velocity scale of its speed; any field's scale bounds its largest magnitude. |
+| `held_sum_double`, `viscosity_residual_decomposition` | Counterexample: a viscosity residual summed over every held cell counts the overlap on each rank holding it, so its mask must select owned cells. |
+| `norm_trim_tiles_iff` | `norm_trim` tiles the domain across ranks only for an overlap of 2, which `solve_VariationalDYREL!` requires. |
+| `apt_relative_accepts_any` | Counterexample: APT's relative branch accepts any absolute error once the first check is large. |
+
+The "residual norms and stopping tests" testset in `test/test_Utils.jl` evaluates the RMS-norm,
+scale, `stokes_error` and viscosity-residual guarantees on the production functions; the
+partition, combined-test and inner-contract theorems have no Julia counterpart test.
+
 ## Trust boundary
 
 The proofs certify the Lean definitions. The correspondence with Julia is checked by review

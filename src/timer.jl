@@ -16,7 +16,9 @@ TimerOutputs.jl loaded) to also record the time spent in each section of the sol
 
 `mode` selects where the device is synchronized:
 - `:solve`: only at entry to and exit from the solver call, so the recorded time equals that
-  of a run without a timer. On a GPU, inner sections then measure kernel launches only.
+  of a run without a timer. On a GPU, inner sections then include the kernels launched with
+  `@parallel`, which wait for the device; the time of `@parallel_async` kernels (most of the
+  DYREL loop) and of broadcasts falls into the next section that waits.
 - `:sections`: around every section, so each section includes the execution of its kernels.
   The synchronization inflates the total.
 
@@ -42,7 +44,8 @@ end
 
 Evaluate `expr` as the section `name` of `timer`. Compiles to `expr` alone when `timer` is
 `nothing`. Used inside solvers: the device synchronization expands to the calling module's
-ParallelStencil `@synchronize`. Sections must enclose the same code on every MPI rank.
+ParallelStencil `@synchronize`. Sections must enclose the same code on every MPI rank, and
+`expr` must not contain `break`, `continue` or `return`, which would leave the section open.
 """
 macro timed_section(timer, name, ex)
     section, val = gensym(:section), gensym(:val)
@@ -80,8 +83,9 @@ function solve_begin!(timer::SolverTimer, name, sync, x)
     )
     timer.depth += 1
     timer.backend = replace(string(nameof(typeof(backend(x)))), "BackendTrait" => "")
-    MPI.Barrier(MPI.COMM_WORLD)
+    # Wait for the device before the barrier, so that no rank starts its clock late.
     sync()
+    MPI.Barrier(MPI.COMM_WORLD)
     timer.t0 = time_ns()
     return section_begin!(timer, name, sync)
 end

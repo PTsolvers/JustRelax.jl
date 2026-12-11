@@ -50,8 +50,10 @@ On a GPU, kernels run asynchronously, so a host timer measures launches unless i
 device. The `mode` keyword of `SolverTimer` chooses where the timer waits:
 
 - `mode = :solve` (default) waits only at entry to and exit from the solver call. The time to
-  solution then equals that of a run without a timer. Inner sections measure host time, which
-  on a GPU is the launch time of their kernels, and the report says so.
+  solution then equals that of a run without a timer. Inner sections measure host time. A
+  kernel launched with `@parallel` waits for the device, so its section includes its execution;
+  the time of a kernel launched with `@parallel_async` (most of the DYREL loop) or of a
+  broadcast falls into the next section that waits. The report says so on a GPU.
 - `mode = :sections` waits at the start and end of every section. Each section then includes
   the execution of its kernels, and the synchronization inflates the total.
 
@@ -121,7 +123,7 @@ solve_DYREL!                        (solve_VariationalDYREL!)
     ├── material update
     ├── strain rate and pressure residual
     ├── stress
-    ├── halo exchange
+    ├── halo exchange                   (solve_DYREL!, and solve_VariationalDYREL! in 3D)
     ├── boundary conditions             (solve_DYREL! only)
     ├── pseudo-time-step update         (solve_VariationalDYREL! only)
     ├── PH residual
@@ -136,6 +138,8 @@ solve_DYREL!                        (solve_VariationalDYREL!)
     │   └── convergence check
     └── pressure update
 ```
+
+With `update_material = false`, `solve_DYREL!` records no material update section.
 
 The `solve!` methods with phase ratios record:
 

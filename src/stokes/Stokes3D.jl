@@ -43,7 +43,7 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `iterMax = 10e3`: maximum pseudo-transient iterations.
 - `nout = 500`: check convergence every `nout` iterations.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
-- `viscosity_fn = compute_viscosity_εII`: GeoParams function the nonlinear viscosity is
+- `viscosity_fn = compute_viscosity_τII`: GeoParams function the nonlinear viscosity is
   evaluated with: `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η`
   (excluding elastic and plastic strain rates), or `compute_viscosity_τII` at the
   deviatoric-stress invariant.
@@ -259,7 +259,7 @@ function _solve!(
         nout = 500,
         b_width = (4, 4, 4),
         viscosity_relaxation = 1.0e-2,
-        viscosity_fn::F = compute_viscosity_εII,
+        viscosity_fn::F = compute_viscosity_τII,
         viscosity_cutoff = (-Inf, Inf),
         verbose = true,
         kwargs...,
@@ -479,7 +479,7 @@ function _solve!(
         b_width = (4, 4, 4),
         verbose = true,
         viscosity_relaxation = 1.0e-2,
-        viscosity_fn::F = compute_viscosity_εII,
+        viscosity_fn::F = compute_viscosity_τII,
         λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         kwargs...,

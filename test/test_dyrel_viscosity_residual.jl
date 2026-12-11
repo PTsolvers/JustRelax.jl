@@ -53,7 +53,7 @@ end
 # started from a homogeneous shear with uniform η. The stress of that start balances exactly, so
 # the momentum and continuity residuals vanish although η is far from the viscosity its stress
 # implies; the solve must not stop there. Returns the converged η and the viscosity h(τ(η)).
-function powerlaw_inclusion(igg; variational, n = 1 / 3, viscosity_relaxation = 0.5, viscosity_fn = compute_viscosity_εII)
+function powerlaw_inclusion(igg; variational, n = 1 / 3, viscosity_relaxation = 0.5, viscosity_fn = compute_viscosity_τII)
     ni = (16, 16)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
     dt = 0.25
@@ -128,15 +128,14 @@ end
         @test maximum(abs.(h .- η) ./ η) < 1.0e-6
     end
     # With n > 1 the viscosity rises during the solve and outgrows the Gershgorin bound on the
-    # pseudo-time step unless that bound is refreshed. The εII-based shear-thinning update
-    # diverges in the inner solve at ν = 0.5.
+    # pseudo-time step unless that bound is refreshed.
     @testset "$(variational ? "variational" : "standard") solver, rising viscosity" for variational in (false, true)
-        η, h = @suppress powerlaw_inclusion(igg; variational, n = 3.0, viscosity_relaxation = 0.1)
+        η, h = @suppress powerlaw_inclusion(igg; variational, n = 3.0)
         @test maximum(abs.(h .- η) ./ η) < 1.0e-6
     end
-    # the stress-based update, selected with `viscosity_fn`, converges at ν = 0.5
-    @testset "$(variational ? "variational" : "standard") solver, τII viscosity" for variational in (false, true)
-        η, h = @suppress powerlaw_inclusion(igg; variational, n = 3.0, viscosity_fn = compute_viscosity_τII)
+    # the strain-rate-based update, selected with `viscosity_fn`, diverges in the inner solve at ν = 0.5
+    @testset "$(variational ? "variational" : "standard") solver, εII viscosity" for variational in (false, true)
+        η, h = @suppress powerlaw_inclusion(igg; variational, n = 3.0, viscosity_relaxation = 0.1, viscosity_fn = compute_viscosity_εII)
         @test maximum(abs.(h .- η) ./ η) < 1.0e-6
     end
     finalize_global_grid(; finalize_MPI = false)

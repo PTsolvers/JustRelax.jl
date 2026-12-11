@@ -30,7 +30,7 @@ connectivity rule the weights encode.
 - `viscosity_fn`: GeoParams function the nonlinear viscosity is evaluated with:
   `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η` (excluding elastic and
   plastic strain rates), or `compute_viscosity_τII` at the deviatoric-stress invariant.
-  Default: `compute_viscosity_εII`.
+  Default: `compute_viscosity_τII`.
 - `λ_relaxation`: Relaxation factor for the plastic multiplier; `1` means no relaxation. Default: `1`.
 - `iterMax`: Maximum number of pseudo-transient iterations. Default: `10.0e3`.
 - `nout`: Output frequency for residuals. Default: `500`.
@@ -75,7 +75,7 @@ function _solve_VS!(
         b_width = (4, 4, 4),
         verbose = true,
         viscosity_relaxation = 1.0e-2,
-        viscosity_fn::F = compute_viscosity_εII,
+        viscosity_fn::F = compute_viscosity_τII,
         λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         free_surface = false,

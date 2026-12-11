@@ -379,7 +379,6 @@ function main3D(igg; figdir = "output", nx = 64, ny = 64, nz = 64, do_vtk = fals
                 rel_drop = 1.0e-3,
                 viscosity_relaxation = 1.0e-2,
                 viscosity_cutoff = cutoff_visc,
-                viscosity_fn = compute_viscosity_τII,
                 free_surface = false,
             )
         )

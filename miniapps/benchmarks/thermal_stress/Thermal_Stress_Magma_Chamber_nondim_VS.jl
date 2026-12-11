@@ -425,7 +425,6 @@ function main2D(igg; εbg_0 = 0.0e0, linear_rheology = true, figdir = figdir, nx
             free_surface = true,
             nout = 2.5e3,
             viscosity_cutoff = viscosity_cutoff,
-            viscosity_fn = compute_viscosity_τII,
             relaxation = 1.0e-3,
             λ_relaxation = 1.0e0,
         )
@@ -454,7 +453,6 @@ function main2D(igg; εbg_0 = 0.0e0, linear_rheology = true, figdir = figdir, nx
                 free_surface = true,
                 nout = 2.5e3,
                 viscosity_cutoff = viscosity_cutoff,
-                viscosity_fn = compute_viscosity_τII,
                 relaxation = 1.0e-3,
                 λ_relaxation = 1.0e0,
             )

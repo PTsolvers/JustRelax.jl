@@ -386,7 +386,6 @@ function main2D(igg; figdir = "Thermal_stresses", nx = 32, ny = 32, do_vtk = fal
             free_surface = true,
             nout = 5.0e3,
             viscosity_cutoff = cutoff_visc,
-            viscosity_fn = compute_viscosity_τII,
             relaxation = 1.0e-3,
             λ_relaxation = 1.0e0,
         )
@@ -414,7 +413,6 @@ function main2D(igg; figdir = "Thermal_stresses", nx = 32, ny = 32, do_vtk = fal
                 free_surface = true,
                 nout = 5.0e3,
                 viscosity_cutoff = cutoff_visc,
-                viscosity_fn = compute_viscosity_τII,
                 relaxation = 1.0e-3,
                 λ_relaxation = 1.0e0,
             )

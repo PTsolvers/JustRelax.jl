@@ -27,7 +27,7 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `viscosity_fn`: GeoParams function the nonlinear viscosity is evaluated with:
   `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η` (excluding elastic and
   plastic strain rates), or `compute_viscosity_τII` at the deviatoric-stress invariant.
-  Default: `compute_viscosity_εII`.
+  Default: `compute_viscosity_τII`.
 - `λ_relaxation_DR`: Relaxation factor for dynamic relaxation. Default: `1`.
 - `λ_relaxation_PH`: Relaxation factor for Powell-Hestenes iterations. Default: `1`.
 - `pressure_relaxation`: Relaxation factor for the Powell-Hestenes pressure update. Default: `1`.
@@ -94,7 +94,7 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `viscosity_fn`: GeoParams function the nonlinear viscosity is evaluated with:
   `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η` (excluding elastic and
   plastic strain rates), or `compute_viscosity_τII` at the deviatoric-stress invariant.
-  Default: `compute_viscosity_εII`.
+  Default: `compute_viscosity_τII`.
 - `λ_relaxation_DR`: Relaxation factor for dynamic relaxation. Default: `1`.
 - `λ_relaxation_PH`: Relaxation factor for Powell-Hestenes iterations. Default: `1`.
 - `pressure_relaxation`: Relaxation factor for the Powell-Hestenes pressure update. Default: `1`.
@@ -141,7 +141,7 @@ function _solve_DYREL!(
         igg::IGG;
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
-        viscosity_fn::F = compute_viscosity_εII,
+        viscosity_fn::F = compute_viscosity_τII,
         λ_relaxation_DR = 1,
         λ_relaxation_PH = 1,
         pressure_relaxation = 1,

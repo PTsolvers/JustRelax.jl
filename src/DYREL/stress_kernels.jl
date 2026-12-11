@@ -3,7 +3,7 @@ compute_stress_DYREL!(stokes, rheology, phase_ratios, λ_relaxation, dt; Pf = no
 
 compute_stress_viscosity_DYREL!(
     stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-    η_inv = nothing, diagnostics = Val(true), viscosity_fn::F = compute_viscosity_εII,
+    η_inv = nothing, diagnostics = Val(true), viscosity_fn::F = compute_viscosity_τII,
 ) where {F} =
     compute_stress_viscosity_DYREL!(
     Val(ndims(stokes.P)), stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
@@ -144,7 +144,7 @@ end
 function compute_stress_viscosity_DYREL!(
         ::Val{2},
         stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-        η_inv = nothing, diagnostics = Val(true), viscosity_fn::F = compute_viscosity_εII,
+        η_inv = nothing, diagnostics = Val(true), viscosity_fn::F = compute_viscosity_τII,
     ) where {F}
     ni = size(phase_ratios.vertex)
     @parallel_async (@idx ni) compute_stress_viscosity_DYREL!(
@@ -649,7 +649,7 @@ function compute_stress_viscosity_DYREL!(
         linear_viscosity;
         η_inv = nothing,
         diagnostics = Val(true),
-        viscosity_fn::F = compute_viscosity_εII,
+        viscosity_fn::F = compute_viscosity_τII,
     ) where {F}
 
     ni = size(phase_ratios.vertex)

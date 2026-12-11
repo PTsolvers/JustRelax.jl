@@ -29,7 +29,7 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `nout = 500`: check convergence every `nout` iterations.
 - `viscosity_cutoff = (-Inf, Inf)`: clamp bounds for the effective viscosity.
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
-- `viscosity_fn = compute_viscosity_εII`: GeoParams function the nonlinear viscosity is
+- `viscosity_fn = compute_viscosity_τII`: GeoParams function the nonlinear viscosity is
   evaluated with: `compute_viscosity_εII` at the viscous strain-rate invariant `τII / 2η`
   (excluding elastic and plastic strain rates), or `compute_viscosity_τII` at the
   deviatoric-stress invariant.
@@ -220,7 +220,7 @@ function _solve!(
         igg::IGG;
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
-        viscosity_fn::F = compute_viscosity_εII,
+        viscosity_fn::F = compute_viscosity_τII,
         iterMax = 10.0e3,
         nout = 500,
         b_width = (4, 4, 0),
@@ -446,7 +446,7 @@ function _solve!(
         strain_increment = false,
         viscosity_cutoff = (-Inf, Inf),
         viscosity_relaxation = 1.0e-2,
-        viscosity_fn::F = compute_viscosity_εII,
+        viscosity_fn::F = compute_viscosity_τII,
         λ_relaxation = 1,
         iterMax = 50.0e3,
         iterMin = 1.0e2,

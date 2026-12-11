@@ -373,7 +373,6 @@ function main3D(igg; figdir = "output", nx = 64, ny = 64, nz = 64, do_vtk = fals
                 free_surface = false,
                 nout = 5.0e3,
                 viscosity_cutoff = cutoff_visc,
-                viscosity_fn = compute_viscosity_τII,
             )
         )
         tensor_invariant!(stokes.ε)

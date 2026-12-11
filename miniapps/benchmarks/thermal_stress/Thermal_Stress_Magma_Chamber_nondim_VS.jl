@@ -335,7 +335,7 @@ function main2D(igg; εbg_0 = 0.0e0, linear_rheology = true, figdir = figdir, nx
 
     flow_bcs = VelocityBoundaryConditions(;
         free_slip = (left = true, right = true, top = true, bot = true),
-        free_surface = true,
+        free_surface = false,
     )
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)

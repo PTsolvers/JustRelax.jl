@@ -94,17 +94,20 @@ function _solve_VS!(
         verbose = true,
         free_surface = false,
         surface_pressure = nothing,
+        timer = nothing,
         kwargs...,
     )
 
+    reject_timer(timer, "`solve_VariationalStokes!`")
     di = grid.di
     _di = grid._di
     _dt = inv.(dt)
     (; ϵ_rel, ϵ_abs, r, θ_dτ, ηdτ) = pt_stokes
     (; η, η_vep) = stokes.viscosity
     ni = size(stokes.P)
+    reject_free_surface_bcs(flow_bcs, "solve_VariationalStokes!")
     prune_orphan_faces!(ϕ)
-    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
+    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ)
 
     # ~preconditioner
     ητ = deepcopy(η)
@@ -172,8 +175,7 @@ function _solve_VS!(
             dt,
             r,
             θ_dτ,
-            args;
-            air_phase,
+            args,
         )
 
         update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
@@ -240,7 +242,6 @@ function _solve_VS!(
                 phase_ratios.center,
                 phase_ratios.vertex,
                 ϕ,
-                air_phase,
             )
         else
             @parallel (@idx ni .+ 1) update_stresses_center_vertex!(
@@ -267,12 +268,10 @@ function _solve_VS!(
                 phase_ratios.center,
                 phase_ratios.vertex,
                 ϕ,
-                air_phase,
             )
         end
 
         update_halo!(stokes.τ.xy)
-        free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
 
         @parallel (@idx ni .+ 1) compute_V!(
             @velocity(stokes)...,
@@ -290,7 +289,6 @@ function _solve_VS!(
         )
         velocity2displacement!(stokes, dt)
         flow_bcs!(stokes, flow_bcs)
-        free_surface_bcs!(stokes, flow_bcs, η_vep, di.velocity..., Val(2))
         update_halo!(@velocity(stokes)...)
 
         iter += 1

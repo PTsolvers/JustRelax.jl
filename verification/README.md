@@ -261,6 +261,62 @@ time (`heating_exact`). In 2D and 3D each axis is this model with the transverse
 `test_thermal_kernels2D` checks the production kernel on uniform and nonuniform grids, including
 the periodic seam.
 
+## Free-surface velocity boundary condition
+
+`FreeSurface.lean` first models a closure that the solvers do not use, and shows that it is
+unstable: `τzz := P` in the top cell, then `Vz_top = Vz_below + (divh/2 + 3τzz/(4η)) dz`, with the
+Powell–Hestenes update `P ← P + γ RP`, `RP = -∇·V` for `ηb = ∞` (`src/DYREL/solver.jl`). The
+top-cell divergence becomes
+`3/2 divh + 3P/(4η)` (`topDiv_vzTop`). One update multiplies the top-cell pressure by
+`1 - 3γ/(4η)` (`phStep_eq`), whose modulus exceeds 1 exactly for `γ > 8η/3`
+(`one_lt_abs_gain_iff`). Between closed side walls the weighted top-row pressure is multiplied by
+that factor on every pass and grows without bound, whatever the velocity solves return
+(`weighted_sum_iterate`, `weighted_sum_unbounded`); for
+`miniapps/DYREL3D/free_surface_stabilization/RayleighTaylor3D_DYREL.jl` at 16³ the factor is
+`-802499` (`rt3d_gain`). The `rt3d_*_mode_*` theorems show a top-row velocity instability at
+`CFL = 0.99` that is conditional on two inputs taken as given: the mode's Rayleigh quotient and
+the row bound `2 + 2dx/dy + 2dx/dz`.
+
+The closure of `src/boundaryconditions/free_surface.jl` takes `Vz_top = Vz_below - divh dz` from continuity and
+`P_top = τzz + ρg (dz/2 + dt Vz_top)` from the momentum balance of the half cell above the cell
+center, with `dt = 0` without stabilization; this is LaMEM's `open_top_bound` with the top unknowns
+eliminated. The top cell is then divergence-free for every velocity field (`topDiv_vzTopC`), the
+surface traction is zero (`halfCellRes_pTopC`), and the converged pressure differs from that of the
+`τzz := P` closure by exactly the load (`phStep_fixed_iff`, `pTopC_sub_fixed_point`).
+
+With the top closed (`free_surface = false`), each pass keeps the `A/γ`-weighted pressure sum,
+`A` the cell volume, at its initial value, because the volume-weighted divergence of a closed box
+sums to zero (`phPass_level`, `ph_level_fixed`, `closed_box_divergence_2D`,
+`closed_box_divergence_3D`). The initial guess therefore sets the pressure level
+(`ph_level_offset`); in the 3D Rayleigh–Taylor miniapp `init_P!` measures depth from the top of the
+air, which leaves the 2.59 GPa offset of the closed-box runs. The closure pins the level: a column
+whose pressure differences have zero vertical gradient and zero top value vanishes
+(`column_pinned`).
+
+Under the closure the top row's horizontal momentum equations see the free-slip deviatoric stress
+plus `2η divh` (`sigmah_closure`), and the face below the top cell sees only the load
+(`sigmaz_closure`). The closure's cell form is the BC-off cell form with `Vz_top` eliminated
+(`cellForm_top`, `cellForm_top_2D`), symmetric and nonnegative (`topForm_symm`,
+`topForm_nonneg`). Symmetry also needs zero shear stress on the surface vertices: with the
+free-slip ghost `∂Vx/∂z = 0` they carry `ηs ∂Vz_top/∂x`, and the coefficients coupling a top-row
+`Vx` and the `Vz` below differ unless `ηs = 0` (`rowX_mirror_vzb`, `rowZ_vx`,
+`mirror_symmetric_iff`), while zero surface shear makes them equal (`rowX_zero_vzb`).
+
+`Stokes3D.lean` sums the staggered 3D momentum operator by parts on a nonuniform tensor grid, and
+`FreeSurface3D.lean` applies it to the closure (`pairing_eq`). With free-slip side walls, zero
+shear on the surface, bottom wall stress `κ V` and the stabilization load `ρg dt Vz_top`, the
+operator paired with any admissible test field is `-energy` (`closure_pairing`, with
+`edge_family` for the three shear families). The energy is symmetric (`energy_symm`), nonnegative
+(`energy_nonneg`) and, for `η, γ > 0`, zero only for the zero field (`energy_eq_zero`), so the
+closure operator is symmetric positive definite, including with `dt ≠ 0` when `ρg dt ≥ 0`.
+DYREL with per-node damping and the per-node steps `dτ_k = 2 CFL / √λ_k` contracts every mode of
+such an operator when each `λ_k` bounds `Σ_j |A_kj| / D_k` (`dyrel_nodes_stable`, via
+`quad_le_rowsum` and `Dyrel.jury`). For `γ ≥ 8η/3` in the top cells each closure entry is bounded
+by the entry `src/DYREL/Gershgorin.jl` computes for that position (`normal_entry_le`,
+`cross_entry_le`, `shear_entry_le`); `γ ≥ 2η` is not enough (`two_eta_insufficient`). Taken as
+given: that the kernels compute the stresses `closure_pairing` assumes from the velocities, and
+the identification of the grid energy with the matrix `A` of `dyrel_nodes_stable`.
+
 ## Enthalpy formulation
 
 `Enthalpy.lean` models one cell of the enthalpy formulation of `heatdiffusion_PT!`

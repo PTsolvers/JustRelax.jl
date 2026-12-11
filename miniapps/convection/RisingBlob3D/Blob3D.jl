@@ -274,7 +274,7 @@ function main3D(igg; figdir = "output", nx = 64, ny = 64, nz = 64, do_vtk = fals
     flow_bcs = VelocityBoundaryConditions(;
         free_slip = (left = true, right = true, front = true, back = true, top = true, bot = true),
         no_slip = (left = false, right = false, front = false, back = false, top = false, bot = false),
-        free_surface = true,
+        free_surface = false,
     )
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)

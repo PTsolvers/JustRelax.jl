@@ -75,15 +75,18 @@ function _solve_VS!(
         viscosity_cutoff = (-Inf, Inf),
         free_surface = false,
         surface_pressure = nothing,
+        timer = nothing,
         kwargs...,
     ) where {N}
 
+    reject_timer(timer, "`solve_VariationalStokes!`")
     (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve_VariationalStokes!`")
     _di = grid._di.center
     ni = size(stokes.P)
+    reject_free_surface_bcs(flow_bcs, "solve_VariationalStokes!")
     prune_orphan_faces!(ϕ)
-    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
+    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ)
     (; η, η_vep) = stokes.viscosity
 
     # the residual norms count each overlap entry on its owner only, and rock only; ϕ is fixed
@@ -146,8 +149,7 @@ function _solve_VS!(
                 dt,
                 pt_stokes.r,
                 pt_stokes.θ_dτ,
-                args;
-                air_phase,
+                args,
             )
 
             @parallel (@idx ni .+ 1) compute_strain_rate!(
@@ -193,12 +195,10 @@ function _solve_VS!(
                 phase_ratios.yz,
                 phase_ratios.xz,
                 ϕ,
-                air_phase,
             )
             update_halo!(stokes.τ.yz)
             update_halo!(stokes.τ.xz)
             update_halo!(stokes.τ.xy)
-            free_surface_stress_bcs!(stokes, flow_bcs, Val(3))
 
             @parallel (@idx ni .+ 1) nblocks_V nthreads_V compute_V!(
                 @velocity(stokes)...,
@@ -214,7 +214,6 @@ function _solve_VS!(
             )
             velocity2displacement!(stokes, dt)
             flow_bcs!(stokes, flow_bcs)
-            free_surface_bcs!(stokes, flow_bcs, η_vep, grid.di.velocity..., Val(3))
             update_halo!(@velocity(stokes)...)
         end
 

@@ -228,6 +228,9 @@ PTArray(::T) where {T} = error(ArgumentError("Unknown backend $T"))
 
 export PTArray, CPUBackend, CUDABackend, AMDGPUBackend
 
+include("timer.jl")
+export SolverTimer, @timed_section, time_to_solution, print_log, reduce_ranks
+
 include("stress_rotation/types.jl")
 export unwrap, stress_fields
 

@@ -5,6 +5,7 @@ using JustPIC
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
 using Test
+using TimerOutputs
 
 @init_parallel_stencil(Threads, Float64, 2)
 
@@ -19,7 +20,7 @@ end
     return nothing
 end
 
-function _full_volume_dyrel(igg; variational, hydrostatic = false, partial = false, plastic = false, legacy_grid = false, friction = 0.0, Pf = nothing, anderson_PH = 0, dipping_gravity = false)
+function full_volume_dyrel(igg; variational, hydrostatic = false, partial = false, plastic = false, legacy_grid = false, friction = 0.0, Pf = nothing, anderson_PH = 0, free_surface = false, dipping_gravity = false, solver_kwargs = (;))
     ni = (8, 8)
     grid = Geometry(ni, (1.0, 1.0))
     creep = LinearViscous(; η = 1.0)
@@ -47,7 +48,7 @@ function _full_volume_dyrel(igg; variational, hydrostatic = false, partial = fal
     args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
     Pf === nothing || (args = (; args..., Pf))
     flow_bcs = VelocityBoundaryConditions(;
-        free_slip = (left = true, right = true, top = true, bot = true),
+        free_slip = (left = true, right = true, top = true, bot = true), free_surface,
     )
     if !hydrostatic
         stokes.V.Vx .= [x - 0.5 for x in grid.xvi[1], _ in 1:(ni[2] + 2)]
@@ -68,6 +69,7 @@ function _full_volume_dyrel(igg; variational, hydrostatic = false, partial = fal
         linear_viscosity = !plastic,
         free_surface = partial,
         anderson_PH,
+        solver_kwargs...,
     )
     ϕ = nothing
     if variational
@@ -250,20 +252,28 @@ end
     ni = (2, 2)
     ϕ = RockRatio(CPUBackend, ni)
     ϕ.center .= 1.0
-    closed = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
-    open_top = VelocityBoundaryConditions(;
-        free_slip = (left = true, right = true, top = true, bot = true), free_surface = true
-    )
-    @test JustRelax2D.volumetric_mode_closed(ϕ, closed)
-    @test !JustRelax2D.volumetric_mode_closed(ϕ, open_top)
+    @test JustRelax2D.volumetric_mode_closed(ϕ)
     # a cut cell marks an embedded traction-free interface
     ϕ.center[1, 2] = 0.25
-    @test !JustRelax2D.volumetric_mode_closed(ϕ, closed)
+    @test !JustRelax2D.volumetric_mode_closed(ϕ)
+end
+
+@testset "DYREL free surface at the top fixes the pressure level" begin
+    # closed box: P keeps its initial zero mean; free surface: P = ρg (ytop - y) with ρ = g = 1
+    closed, closed_result, _ = full_volume_dyrel(TEST_IGG; variational = false, hydrostatic = true)
+    open_box, open_result, _ = full_volume_dyrel(TEST_IGG; variational = false, hydrostatic = true, free_surface = true)
+    grid = Geometry((8, 8), (1.0, 1.0))
+    depth = [last(grid.xvi[2]) - y for _ in grid.xci[1], y in grid.xci[2]]
+    @test closed_result.converged && open_result.converged
+    @test sum(closed.P) / length(closed.P) ≈ 0 atol = 1.0e-6
+    @test open_box.P ≈ depth rtol = 1.0e-5
+    @test maximum(abs, open_box.V.Vy) < 1.0e-5
+    @test_throws "free surface at the top boundary" full_volume_dyrel(TEST_IGG; variational = true, hydrostatic = true, free_surface = true)
 end
 
 @testset "Variational DYREL hydrostatic convergence" begin
-    stokes, _, _ = _full_volume_dyrel(TEST_IGG; variational = false, hydrostatic = true)
-    stokes_variational, result, _ = _full_volume_dyrel(
+    stokes, _, _ = full_volume_dyrel(TEST_IGG; variational = false, hydrostatic = true)
+    stokes_variational, result, _ = full_volume_dyrel(
         TEST_IGG; variational = true, hydrostatic = true, legacy_grid = true
     )
 
@@ -287,7 +297,7 @@ function _test_directional_hydrostatics(stokes; atol_V = 1.0e-5)
 end
 
 @testset "DYREL directional gravity (variational = $variational)" for variational in (false, true)
-    stokes, result, _ = _full_volume_dyrel(
+    stokes, result, _ = full_volume_dyrel(
         TEST_IGG; variational, hydrostatic = true, dipping_gravity = true
     )
     @test result.converged
@@ -334,7 +344,7 @@ end
 end
 
 @testset "Variational DYREL partial-volume rows" begin
-    stokes, result, ϕ = _full_volume_dyrel(
+    stokes, result, ϕ = full_volume_dyrel(
         TEST_IGG; variational = true, hydrostatic = true, partial = true
     )
 
@@ -382,7 +392,7 @@ end
 # control volume gets the fraction of its own box that sits below the surface, the
 # way a geometric cut-cell routine builds them: the `Vy` and vertex volumes straddle
 # two cell halves, so they run dry as soon as the surface drops below a cell centre.
-function _flat_surface_ratios(ni, jcut, frac)
+function flat_surface_ratios(ni, jcut, frac)
     ϕ = RockRatio(CPUBackend, ni)
     nx, ny = ni
     h = jcut + frac
@@ -406,7 +416,7 @@ end
 # squares, so `ϕ.center * P`, the pressure the momentum operator sees, is the depth of
 # the cell centre below the surface; in a cut cell whose centre lies above the surface
 # it is zero.
-function _hydrostatic_column(igg, frac; ni = (4, 8), jcut = 5, start_at_rest = true)
+function hydrostatic_column(igg, frac; ni = (4, 8), jcut = 5, start_at_rest = true)
     grid = Geometry(ni, Float64.(ni))
     rheology = (
         SetMaterialParams(;
@@ -420,7 +430,7 @@ function _hydrostatic_column(igg, frac; ni = (4, 8), jcut = 5, start_at_rest = t
     @parallel (@idx ni) _fill_phase!(phase_ratios.center)
     @parallel (@idx ni .+ 1) _fill_phase!(phase_ratios.vertex)
 
-    ϕ = _flat_surface_ratios(ni, jcut, frac)
+    ϕ = flat_surface_ratios(ni, jcut, frac)
     h = jcut + frac
     stokes = StokesArrays(CPUBackend, ni)
     for j in axes(stokes.P, 2), i in axes(stokes.P, 1)
@@ -450,7 +460,7 @@ end
 
 @testset "Variational DYREL hydrostatic cut cells" begin
     for frac in (0.05, 0.25, 0.5, 0.75, 0.95)
-        stokes, ϕ, exact, result = _hydrostatic_column(TEST_IGG, frac)
+        stokes, ϕ, exact, result = hydrostatic_column(TEST_IGG, frac)
 
         @test result.converged
         # A column already at rest must stay there, whether the surface cuts the top
@@ -564,7 +574,7 @@ end
     # has to reach the same pressure in the same order of iterations as a nearly full
     # one.
     iters = map((0.95, 0.5, 0.05)) do frac
-        stokes, ϕ, exact, result = _hydrostatic_column(TEST_IGG, frac; start_at_rest = false)
+        stokes, ϕ, exact, result = hydrostatic_column(TEST_IGG, frac; start_at_rest = false)
         @test result.converged
         @test stokes.P ≈ exact atol = 1.0e-8
         result.iter
@@ -573,7 +583,7 @@ end
 end
 
 @testset "Variational DYREL plasticity" begin
-    stokes, result, _ = _full_volume_dyrel(TEST_IGG; variational = true, plastic = true)
+    stokes, result, _ = full_volume_dyrel(TEST_IGG; variational = true, plastic = true)
 
     @test all(isfinite, stokes.V.Vx)
     @test all(isfinite, stokes.V.Vy)
@@ -584,7 +594,7 @@ end
 end
 
 @testset "DYREL Anderson PH acceleration (variational = $variational)" for variational in (true, false)
-    run(m) = _full_volume_dyrel(TEST_IGG; variational, plastic = true, friction = 30.0, anderson_PH = m)
+    run(m) = full_volume_dyrel(TEST_IGG; variational, plastic = true, friction = 30.0, anderson_PH = m)
     plain, = run(0)
     accelerated, = run(3)
 
@@ -598,7 +608,7 @@ end
 
 @testset "DYREL fluid pressure (variational = $variational)" for variational in (true, false)
     ni = (8, 8)
-    run(Pf) = _full_volume_dyrel(TEST_IGG; variational, plastic = true, friction = 30.0, Pf)[1]
+    run(Pf) = full_volume_dyrel(TEST_IGG; variational, plastic = true, friction = 30.0, Pf)[1]
     dry = run(nothing)
     zero_Pf = run(@zeros(ni...))
     wet = run(@fill(0.5, ni...))
@@ -652,9 +662,96 @@ end
     @test all(==(3.0), ρg)
 end
 
+# Section paths each DYREL solver records; the manual page lists the same tree.
+function dyrel_timer_paths(variational)
+    root = variational ? "solve_VariationalDYREL!" : "solve_DYREL!"
+    ph = [
+        "material update", "strain rate and pressure residual", "stress", "halo exchange", "PH residual",
+        "convergence check", "DR iteration", "pressure update", variational ? "pseudo-time-step update" : "boundary conditions",
+    ]
+    dr = [
+        "strain rate and pressure residual", "stress", "halo exchange", "boundary conditions",
+        "pseudo-time-step update", "momentum residual and velocity update", "convergence check",
+    ]
+    return Set(
+        [
+            root; root .* "/" .* ["material update", "pseudo-time-step update", "PH iteration"];
+            root .* "/PH iteration/" .* ph; root .* "/PH iteration/DR iteration/" .* dr
+        ]
+    )
+end
+
+@testset "DYREL solver timer (variational = $variational)" for variational in (false, true)
+    fields(stokes) = Array.((stokes.V.Vx, stokes.V.Vy, stokes.P, stokes.τ.xx, stokes.τ.xy, stokes.viscosity.η))
+    ref, ref_result, _ = full_volume_dyrel(TEST_IGG; variational, plastic = true)
+    stokes, _, _ = full_volume_dyrel(TEST_IGG; variational, plastic = true, solver_kwargs = (; timer = nothing))
+    @test fields(stokes) == fields(ref)
+
+    timer = SolverTimer(TimerOutput())
+    stokes, result, _ = full_volume_dyrel(TEST_IGG; variational, plastic = true, solver_kwargs = (; timer))
+    @test fields(stokes) == fields(ref)
+    @test length(timer.calls) == 1
+    @test timer.calls[1].converged == result.converged == ref_result.converged
+    @test timer.calls[1].iter == result.iter
+    @test Set(r.path for r in TimerOutputs.Tables.rows(timer.sections)) == dyrel_timer_paths(variational)
+
+    timer = SolverTimer()
+    @test_throws InexactError full_volume_dyrel(TEST_IGG; variational, solver_kwargs = (; timer, iterMax_PH = NaN))
+    @test_throws "open section" full_volume_dyrel(TEST_IGG; variational, solver_kwargs = (; timer))
+end
+
+@testset "Pseudo-transient Stokes solver timer" begin
+    ni, li = (8, 8), (1.0, 1.0)
+    grid = Geometry(ni, li)
+    el = ConstantElasticity(; G = 1.0, Kb = Inf)
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1, Density = ConstantDensity(; ρ = 1.0), Gravity = ConstantGravity(; g = 1.0),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el)), Elasticity = el,
+        ),
+    )
+    phase_ratios = PhaseRatios(JustPIC.CPU, 1, ni)
+    @parallel (@idx ni) _fill_phase!(phase_ratios.center)
+    @parallel (@idx ni .+ 1) _fill_phase!(phase_ratios.vertex)
+    pt_stokes = PTStokesCoeffs(li, li ./ ni; ϵ_abs = 1.0e-10, ϵ_rel = 1.0e-10, Re = 3π, r = 0.7, CFL = 0.9 / √2.1)
+    flow_bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+    function run(solver_kwargs; phases = true)
+        stokes = StokesArrays(CPUBackend, ni)
+        ρg = @zeros(ni...), @zeros(ni...)
+        args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = 1.0)
+        kwargs = (; iterMax = 1_000, nout = 500, verbose = false, solver_kwargs...)
+        if phases
+            solve!(stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, 1.0, TEST_IGG; kwargs)
+        else
+            solve!(stokes, pt_stokes, grid, flow_bcs, ρg, rheology[1], args, 1.0, TEST_IGG; kwargs)
+        end
+        return Array.((stokes.V.Vx, stokes.V.Vy, stokes.P, stokes.τ.xx, stokes.τ.xy))
+    end
+    ref = run((;))
+    @test run((; timer = nothing)) == ref
+    timer = SolverTimer(TimerOutput())
+    @test run((; timer)) == ref
+    @test length(timer.calls) == 1
+    pt = [
+        "pseudo-time-step update", "pressure update", "material update", "strain rate", "stress",
+        "halo exchange", "boundary conditions", "velocity update", "convergence check",
+    ]
+    paths = Set([["solve!", "solve!/material update", "solve!/PT iteration"]; "solve!/PT iteration/" .* pt])
+    @test Set(r.path for r in TimerOutputs.Tables.rows(timer.sections)) == paths
+    @test_throws "2D `solve!` method without phase ratios does not support timing" run((; timer = SolverTimer()); phases = false)
+    ϕ = RockRatio(CPUBackend, ni)
+    update_rock_ratio!(ϕ, phase_ratios, 0)
+    stokes = StokesArrays(CPUBackend, ni)
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = 1.0)
+    @test_throws "`solve_VariationalStokes!` does not support timing" solve_VariationalStokes!(
+        stokes, pt_stokes, grid, flow_bcs, (@zeros(ni...), @zeros(ni...)), phase_ratios, ϕ, rheology, args, 1.0, TEST_IGG;
+        timer = SolverTimer(),
+    )
+end
+
 @testset "Variational DYREL full-volume equivalence" begin
-    stokes, _, _ = _full_volume_dyrel(TEST_IGG; variational = false)
-    stokes_variational, _, _ = _full_volume_dyrel(TEST_IGG; variational = true)
+    stokes, _, _ = full_volume_dyrel(TEST_IGG; variational = false)
+    stokes_variational, _, _ = full_volume_dyrel(TEST_IGG; variational = true)
 
     @test stokes_variational.V.Vx ≈ stokes.V.Vx rtol = 1.0e-5
     @test stokes_variational.V.Vy ≈ stokes.V.Vy rtol = 1.0e-5

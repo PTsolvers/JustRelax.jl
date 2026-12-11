@@ -60,10 +60,13 @@ function _solve!(
         nout = 500,
         b_width = (4, 4, 0),
         verbose = true,
+        timer = nothing,
         kwargs...,
     )
 
+    reject_timer(timer, "the 2D `solve!` method with bulk and shear moduli `K, G`")
     _di = grid._di
+    reject_free_surface_bcs(flow_bcs, "solve!")
     (; ϵ_rel, ϵ_abs, r, θ_dτ) = pt_stokes
     (; η) = stokes.viscosity
     ni = size(stokes.P)
@@ -220,9 +223,11 @@ function _solve!(
         b_width = (4, 4, 0),
         verbose = true,
         free_surface = false,
+        timer = nothing,
         kwargs...,
     )
 
+    reject_timer(timer, "the 2D `solve!` method without phase ratios")
     di = grid.di
     _di = grid._di
     (; ϵ_rel, ϵ_abs, r, θ_dτ) = pt_stokes
@@ -316,7 +321,7 @@ function _solve!(
         center2vertex!(stokes.τ.xy, stokes.τ.xy_c)
         @parallel (@idx maximum(size(stokes.τ.xy))) free_slip_shear_stress!(stokes.τ.xy, flow_bcs.free_slip)
         update_halo!(stokes.τ.xy)
-        free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
+        free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt * free_surface, Val(2))
 
         @hide_communication b_width begin
             @parallel compute_V!(
@@ -332,7 +337,7 @@ function _solve!(
             )
             velocity2displacement!(stokes, dt)
             flow_bcs!(stokes, flow_bcs)
-            free_surface_bcs!(stokes, flow_bcs, η_vep, di.velocity..., Val(2))
+            free_surface_bcs!(stokes, flow_bcs, di, Val(2))
             update_halo!(@velocity(stokes)...)
         end
 
@@ -447,8 +452,11 @@ function _solve!(
         nout = 500,
         b_width = (4, 4, 0),
         verbose = true,
+        timer = nothing,
         kwargs...,
     )
+
+    solve_section = solve_begin!(timer, "solve!", () -> @synchronize, stokes)
 
     di = grid.di
     _di = grid._di
@@ -494,193 +502,209 @@ function _solve!(
         Aij .= 0.0
     end
 
-    compute_ρg!(ρg, phase_ratios, rheology, args)
+    @timed_section timer "material update" compute_ρg!(ρg, phase_ratios, rheology, args)
     displacement2velocity!(stokes, dt, flow_bcs)
 
     while iter ≤ iterMax
         iterMin < iter && (rel_err < ϵ_rel || err < ϵ_abs) && break
 
-        compute_maxloc!(ητ, η; window = (1, 1))
-        update_halo!(ητ)
+        @timed_section timer "PT iteration" begin
+            @timed_section timer "pseudo-time-step update" begin
+                compute_maxloc!(ητ, η; window = (1, 1))
+                update_halo!(ητ)
+            end
 
-        @parallel (@idx ni) compute_∇V!(stokes.∇V, @velocity(stokes), _di.vertex)
+            @timed_section timer "pressure update" begin
+                @parallel (@idx ni) compute_∇V!(stokes.∇V, @velocity(stokes), _di.vertex)
 
-        if strain_increment
-            @parallel (@idx ni) compute_∇V!(stokes.∇U, @displacement(stokes), _di.vertex)
-        end
+                if strain_increment
+                    @parallel (@idx ni) compute_∇V!(stokes.∇U, @displacement(stokes), _di.vertex)
+                end
 
-        compute_P!(
-            θ,
-            stokes.P0,
-            stokes.R.RP,
-            stokes.∇V,
-            stokes.Q,
-            ητ,
-            rheology,
-            phase_ratios,
-            dt,
-            r,
-            θ_dτ,
-            args,
-        )
-
-        update_ρg!(ρg, phase_ratios, rheology, args)
-
-        if strain_increment
-            @parallel (@idx ni .+ 1) compute_strain_rate!(
-                @strain_increment(stokes)...,
-                stokes.∇U,
-                @displacement(stokes)...,
-                _di.vertex,
-                _di.velocity[1],
-                _di.velocity[2],
-            )
-
-            @parallel (@idx ni .+ 1) compute_strain_rate_from_increment!(
-                @strain(stokes)..., @strain_increment(stokes)..., _dt
-            )
-        else
-            @parallel (@idx ni .+ 1) compute_strain_rate!(
-                @strain(stokes)...,
-                stokes.∇V,
-                @velocity(stokes)...,
-                _di.vertex,
-                _di.velocity[1],
-                _di.velocity[2],
-            )
-        end
-
-        if strain_increment
-            @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
-                @strain(stokes),
-                @strain_increment(stokes),
-                @plastic_strain(stokes),
-                stokes.EII_pl,
-                stokes.ε_vol_pl,
-                @tensor_center(stokes.τ),
-                (stokes.τ.xy,),
-                @tensor_center(stokes.τ_o),
-                (stokes.τ_o.xy,),
-                θ,
-                stokes.P,
-                fluid_pressure(args, stokes.P),
-                stokes.viscosity.η,
-                λ,
-                λv,
-                stokes.τ.II,
-                stokes.viscosity.η_vep,
-                λ_relaxation,
-                dt,
-                θ_dτ,
-                rheology,
-                phase_ratios.center,
-                phase_ratios.vertex
-            )
-        else
-            @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
-                @strain(stokes),
-                @plastic_strain(stokes),
-                stokes.EII_pl,
-                stokes.ε_vol_pl,
-                @tensor_center(stokes.τ),
-                (stokes.τ.xy,),
-                @tensor_center(stokes.τ_o),
-                (stokes.τ_o.xy,),
-                θ,
-                stokes.P,
-                fluid_pressure(args, stokes.P),
-                stokes.viscosity.η,
-                λ,
-                λv,
-                stokes.τ.II,
-                stokes.viscosity.η_vep,
-                λ_relaxation,
-                dt,
-                θ_dτ,
-                rheology,
-                phase_ratios.center,
-                phase_ratios.vertex,
-            )
-        end
-        update_halo!(stokes.τ.xy)
-        free_surface_stress_bcs!(stokes, flow_bcs, Val(2))
-
-        update_viscosity_τII!(
-            stokes,
-            phase_ratios,
-            args,
-            rheology,
-            viscosity_cutoff;
-            relaxation = viscosity_relaxation,
-        )
-
-        @hide_communication b_width begin
-            @parallel compute_V!(
-                @velocity(stokes)...,
-                stokes.P,
-                @stress(stokes)...,
-                ηdτ,
-                ρg...,
-                ητ,
-                _di.center,
-                _di.vertex,
-                dt * free_surface,
-            )
-            velocity2displacement!(stokes, dt)
-            flow_bcs!(stokes, flow_bcs)
-            free_surface_bcs!(stokes, flow_bcs, η_vep, di.velocity..., Val(2))
-            update_halo!(@velocity(stokes)...)
-        end
-
-        iter += 1
-
-        if iter % nout == 0 && iter > 1
-            @parallel (@idx ni) compute_Res!(
-                stokes.R.Rx,
-                stokes.R.Ry,
-                @velocity(stokes)...,
-                stokes.P,
-                @stress(stokes)...,
-                ρg...,
-                _di.center,
-                _di.vertex,
-                dt * free_surface,
-            )
-
-            errs = (
-                masked_rms_mpi(weightRx, stokes.R.Rx, nRx),
-                masked_rms_mpi(weightRy, stokes.R.Ry, nRy),
-                masked_rms_mpi(weightRP, stokes.R.RP, nRP),
-            )
-
-            push!(norm_Rx, errs[1])
-            push!(norm_Ry, errs[2])
-            push!(norm_∇V, errs[3])
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
-            isempty(err_evo1) && (scales1 = scales)
-            err = stokes_error(errs, lx, scales)
-            push!(err_evo1, err)
-            push!(err_evo2, iter)
-            # the relative test keeps the scales of the first check, so it measures the drop of the residuals alone
-            length(err_evo1) == 1 && (err_it1 = err)
-            rel_err = stokes_error(errs, lx, scales1) / err_it1
-
-            if igg.me == 0 && ((verbose && rel_err > ϵ_rel && err > ϵ_abs) || iter == iterMax)
-                @printf(
-                    "Total steps = %d, abs_err = %1.3e , rel_err = %1.3e [norm_Rx=%1.3e, norm_Ry=%1.3e, norm_∇V=%1.3e] \n",
-                    iter,
-                    err,
-                    rel_err,
-                    norm_Rx[end],
-                    norm_Ry[end],
-                    norm_∇V[end]
+                compute_P!(
+                    θ,
+                    stokes.P0,
+                    stokes.R.RP,
+                    stokes.∇V,
+                    stokes.Q,
+                    ητ,
+                    rheology,
+                    phase_ratios,
+                    dt,
+                    r,
+                    θ_dτ,
+                    args,
                 )
             end
-            isnan(err) && error("NaN(s)")
-        end
 
-        if igg.me == 0 && (rel_err < ϵ_rel || (err < ϵ_abs))
-            println("Pseudo-transient iterations converged in $iter iterations")
+            @timed_section timer "material update" update_ρg!(ρg, phase_ratios, rheology, args)
+
+            @timed_section timer "strain rate" begin
+                if strain_increment
+                    @parallel (@idx ni .+ 1) compute_strain_rate!(
+                        @strain_increment(stokes)...,
+                        stokes.∇U,
+                        @displacement(stokes)...,
+                        _di.vertex,
+                        _di.velocity[1],
+                        _di.velocity[2],
+                    )
+
+                    @parallel (@idx ni .+ 1) compute_strain_rate_from_increment!(
+                        @strain(stokes)..., @strain_increment(stokes)..., _dt
+                    )
+                else
+                    @parallel (@idx ni .+ 1) compute_strain_rate!(
+                        @strain(stokes)...,
+                        stokes.∇V,
+                        @velocity(stokes)...,
+                        _di.vertex,
+                        _di.velocity[1],
+                        _di.velocity[2],
+                    )
+                end
+            end
+
+            @timed_section timer "stress" begin
+                if strain_increment
+                    @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
+                        @strain(stokes),
+                        @strain_increment(stokes),
+                        @plastic_strain(stokes),
+                        stokes.EII_pl,
+                        stokes.ε_vol_pl,
+                        @tensor_center(stokes.τ),
+                        (stokes.τ.xy,),
+                        @tensor_center(stokes.τ_o),
+                        (stokes.τ_o.xy,),
+                        θ,
+                        stokes.P,
+                        fluid_pressure(args, stokes.P),
+                        stokes.viscosity.η,
+                        λ,
+                        λv,
+                        stokes.τ.II,
+                        stokes.viscosity.η_vep,
+                        λ_relaxation,
+                        dt,
+                        θ_dτ,
+                        rheology,
+                        phase_ratios.center,
+                        phase_ratios.vertex
+                    )
+                else
+                    @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
+                        @strain(stokes),
+                        @plastic_strain(stokes),
+                        stokes.EII_pl,
+                        stokes.ε_vol_pl,
+                        @tensor_center(stokes.τ),
+                        (stokes.τ.xy,),
+                        @tensor_center(stokes.τ_o),
+                        (stokes.τ_o.xy,),
+                        θ,
+                        stokes.P,
+                        fluid_pressure(args, stokes.P),
+                        stokes.viscosity.η,
+                        λ,
+                        λv,
+                        stokes.τ.II,
+                        stokes.viscosity.η_vep,
+                        λ_relaxation,
+                        dt,
+                        θ_dτ,
+                        rheology,
+                        phase_ratios.center,
+                        phase_ratios.vertex,
+                    )
+                end
+            end
+            @timed_section timer "halo exchange" update_halo!(stokes.τ.xy)
+            @timed_section timer "boundary conditions" free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt * free_surface, Val(2))
+
+            @timed_section timer "material update" begin
+                update_viscosity_τII!(
+                    stokes,
+                    phase_ratios,
+                    args,
+                    rheology,
+                    viscosity_cutoff;
+                    relaxation = viscosity_relaxation,
+                )
+            end
+
+            @timed_section timer "velocity update" begin
+                @hide_communication b_width begin
+                    @parallel compute_V!(
+                        @velocity(stokes)...,
+                        stokes.P,
+                        @stress(stokes)...,
+                        ηdτ,
+                        ρg...,
+                        ητ,
+                        _di.center,
+                        _di.vertex,
+                        dt * free_surface,
+                    )
+                    velocity2displacement!(stokes, dt)
+                    flow_bcs!(stokes, flow_bcs)
+                    free_surface_bcs!(stokes, flow_bcs, di, Val(2))
+                    update_halo!(@velocity(stokes)...)
+                end
+            end
+
+            iter += 1
+
+            if iter % nout == 0 && iter > 1
+                @timed_section timer "convergence check" begin
+                    @parallel (@idx ni) compute_Res!(
+                        stokes.R.Rx,
+                        stokes.R.Ry,
+                        @velocity(stokes)...,
+                        stokes.P,
+                        @stress(stokes)...,
+                        ρg...,
+                        _di.center,
+                        _di.vertex,
+                        dt * free_surface,
+                    )
+
+                    errs = (
+                        masked_rms_mpi(weightRx, stokes.R.Rx, nRx),
+                        masked_rms_mpi(weightRy, stokes.R.Ry, nRy),
+                        masked_rms_mpi(weightRP, stokes.R.RP, nRP),
+                    )
+
+                    push!(norm_Rx, errs[1])
+                    push!(norm_Ry, errs[2])
+                    push!(norm_∇V, errs[3])
+                    scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
+                    isempty(err_evo1) && (scales1 = scales)
+                    err = stokes_error(errs, lx, scales)
+                    push!(err_evo1, err)
+                    push!(err_evo2, iter)
+                    # the relative test keeps the scales of the first check, so it measures the drop of the residuals alone
+                    length(err_evo1) == 1 && (err_it1 = err)
+                    rel_err = stokes_error(errs, lx, scales1) / err_it1
+
+                    if igg.me == 0 && ((verbose && rel_err > ϵ_rel && err > ϵ_abs) || iter == iterMax)
+                        @printf(
+                            "Total steps = %d, abs_err = %1.3e , rel_err = %1.3e [norm_Rx=%1.3e, norm_Ry=%1.3e, norm_∇V=%1.3e] \n",
+                            iter,
+                            err,
+                            rel_err,
+                            norm_Rx[end],
+                            norm_Ry[end],
+                            norm_∇V[end]
+                        )
+                    end
+                    isnan(err) && error("NaN(s)")
+                end
+            end
+
+            if igg.me == 0 && (rel_err < ϵ_rel || (err < ϵ_abs))
+                println("Pseudo-transient iterations converged in $iter iterations")
+            end
         end
     end
 
@@ -701,6 +725,8 @@ function _solve!(
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
+
+    solve_end!(timer, solve_section, () -> @synchronize, rel_err < ϵ_rel || err < ϵ_abs, iter)
 
     return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V)
 end

@@ -163,7 +163,7 @@ function main(igg, nx, ny)
     flow_bcs = VelocityBoundaryConditions(;
         free_slip = (left = true, right = true, top = true, bot = false),
         no_slip = (left = false, right = false, top = false, bot = true),
-        free_surface = true,
+        free_surface = false,
     )
 
     Vx_v = @zeros(ni .+ 1...)

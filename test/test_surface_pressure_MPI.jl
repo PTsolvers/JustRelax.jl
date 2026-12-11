@@ -50,8 +50,7 @@ end
                 end
             end
             caller_field = copy(prescribed)
-            bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
-            pressure = JR.prepare_surface_pressure(stokes.P, prescribed, ϕ, bcs)
+            pressure = JR.prepare_surface_pressure(stokes.P, prescribed, ϕ)
             actual = load_residual!(stokes, pressure, ϕ, grid)
             @test prescribed == caller_field
             @test actual[1] ≈ reference[1] atol = 1.0e-12

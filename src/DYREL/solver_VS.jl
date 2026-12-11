@@ -74,7 +74,9 @@ function _solve_VariationalDYREL!(
     # boundary row to exclude -- every row of it, the seam included, is a genuine unknown -- so it
     # is left whole. At a rank seam a transverse edge row is a cell whose other copy the neighbor
     # keeps, but an edge row along direction `d` is a face both ranks hold: only the rank below
-    # keeps it, or no rank would count it.
+    # keeps it, or no rank would count it. These ranges tile the global axis only for an overlap of 2.
+    overlaps = ImplicitGlobalGrid.global_grid().overlaps
+    all(==(2), overlaps[1:N]) || throw(ArgumentError("`solve_VariationalDYREL!` requires an ImplicitGlobalGrid overlap of 2 in every dimension; got $(overlaps[1:N])"))
     on_last_rank = ntuple(k -> igg.coords[k] == igg.dims[k] - 1, dim)
     norm_trim(A, d) = @views A[ntuple(k -> periodic[k] ? (1:size(A, k)) : (2:(size(A, k) - (k != d || on_last_rank[k]))), dim)...]
     maskRi = ntuple(d -> norm_trim(JustRelax.exclude_dirichlet(maskV[d], residuals[d], dirichlet[d]), d), dim)
@@ -146,10 +148,10 @@ function _solve_VariationalDYREL!(
     η_previous = linear_viscosity ? nothing : similar(stokes.viscosity.η)
     # viscosity the current Gershgorin bound was computed from
     η_bound = linear_viscosity ? nothing : copy(stokes.viscosity.η)
-
-    # Powell-Hestenes iterations
     # floor reference of the residual scales: the largest stress of this solve
     σ_ref = zero(ϵ)
+
+    # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
         update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 

@@ -226,6 +226,12 @@ function _solve_DYREL!(
             update_dτV_α_β!(dyrel)
         end
     end
+    # A box-top free surface makes the domain open, and a uniform pressure shift then pushes on it
+    mode_compliance = flow_bcs.free_surface ? zero(eltype(dyrel.ηb)) : volumetric_compliance_total(dyrel.ηb, weightP)
+    # The pressure update shrinks the mode by `mode_decay` per pass; at one decade or more the
+    # correction, which refreshes RP once more per pass, no longer pays for itself.
+    mode_decay = iszero(mode_compliance) ? zero(mode_compliance) : abs(1 - pressure_relaxation * volumetric_mode_damping(dyrel.ηb, dyrel.γ_eff, weightP) / mode_compliance)
+    mode_decay ≤ 0.1 && (mode_compliance = zero(mode_compliance))
     # reciprocal viscosity for the 3D edge harmonic means; the stress kernel keeps it current
     η_inv = inv.(stokes.viscosity.η)
 
@@ -415,10 +421,18 @@ function _solve_DYREL!(
                 @timed_section timer "pressure update" begin
                     # update pressure
                     compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
-                    if isnothing(anderson)
-                        @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
-                    else
-                        @. anderson.f = pressure_relaxation * dyrel.γ_eff * stokes.R.RP
+                    isnothing(anderson) || copyto!(anderson.f, stokes.P)
+                    @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
+                    # In a closed domain the momentum equations see only ∇P, so the update above relaxes
+                    # the uniform pressure mode only at the rate 1 - γ_eff/ηb; remove it from the refreshed RP.
+                    if !iszero(mode_compliance)
+                        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
+                        relax_volumetric_mode!(stokes.P, stokes.R.RP, dyrel.ηb, true, pressure_relaxation, mode_compliance; weight = weightP)
+                    end
+                    # Anderson mixes the whole update of the pass, volumetric mode included
+                    if !isnothing(anderson)
+                        @. anderson.f = stokes.P - anderson.f
+                        @. stokes.P -= anderson.f
                         anderson_pressure_update!(stokes.P, anderson, itAA)
                     end
                 end
@@ -595,6 +609,12 @@ dyrel_inner_tolerance(errV, rel_drop, ϵ) = max(maximum(errV) * rel_drop, ϵ)
 # uniform volumetric mode carries no pressure correction and `relax_volumetric_mode!` is a no-op.
 function volumetric_compliance_total(ηb, mask)
     return sum_mpi((ηbᵢ, valid) -> valid ? volumetric_compliance(ηbᵢ) : zero(ηbᵢ), ηb, mask)
+end
+
+# Σ γ_eff/ηb² over the valid pressure rows. One pressure update P += α·γ_eff·RP multiplies the
+# uniform-mode amplitude ΣRP / Σ(1/ηb) by 1 - α·(this sum) / `volumetric_compliance_total`.
+function volumetric_mode_damping(ηb, γ_eff, mask)
+    return sum_mpi((ηbᵢ, γᵢ, valid) -> valid ? γᵢ * abs2(volumetric_compliance(ηbᵢ)) : zero(ηbᵢ), ηb, γ_eff, mask)
 end
 
 # The uniform volumetric correction assumes a uniform pressure shift exerts no force, which holds

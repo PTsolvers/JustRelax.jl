@@ -303,17 +303,19 @@ end
             @test e.P < 3.0e-2
             @test e.Vx < 0.2
             @test e.Vy < 0.2
+            # at full volume the variational solver evaluates the same vertex viscosity, so it
+            # shares the plain bounds and references
             e = analytical_error(stokes_vs, (nx, ny), solcx; sign = -1)
-            @test e.P < 3.0e-3
-            @test e.Vx < 2.5e-2
-            @test e.Vy < 2.0e-2
+            @test e.P < 3.0e-2
+            @test e.Vx < 0.2
+            @test e.Vy < 0.2
             # reference maxima from solves converged to ϵ = 1e-11
             @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.001393866775260037 rtol = 1.0e-3
             @test maximum(abs, Array(stokes.V.Vy)) ≈ 0.003158124613995957 rtol = 1.0e-3
             @test maximum(abs, Array(stokes.P)) ≈ 0.2570106654136802 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.001630596298869664 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 0.003563323003137686 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.2534200525150174 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.001393866775260037 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 0.003158124613995957 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.2570106654136802 rtol = 1.0e-3
         end
 
         @testset "SolKz" begin
@@ -326,9 +328,9 @@ end
             @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.00010315565533694463 rtol = 1.0e-6
             @test maximum(abs, Array(stokes.V.Vy)) ≈ 6.0458451374566985e-5 rtol = 1.0e-6
             @test maximum(abs, Array(stokes.P)) ≈ 0.0997980411875893 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.000105434676741088 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 6.162915680233704e-5 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.1029917627786186 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.00010315673823403593 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 6.045880984531148e-5 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.0995725159205009 rtol = 1.0e-6
 
             stokes, iters = run_solkz(igg, nx, ny; variational = false, anderson_PH = 3)
             stokes_vs, iters_vs = run_solkz(igg, nx, ny; variational = true, anderson_PH = 3)
@@ -342,16 +344,16 @@ end
             @test e.Vx < 6.0e-3
             @test e.Vy < 8.0e-3
             e = analytical_error(stokes_vs, (nx, ny), solkz)
-            @test e.P < 2.0e-2
-            @test e.Vx < 2.5e-2
-            @test e.Vy < 2.5e-2
+            @test e.P < 4.0e-2
+            @test e.Vx < 6.0e-3
+            @test e.Vy < 8.0e-3
             # reference maxima from solves converged to ϵ = 1e-11
             @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.0001031561697245344 rtol = 1.0e-3
             @test maximum(abs, Array(stokes.V.Vy)) ≈ 6.045859033010519e-5 rtol = 1.0e-3
             @test maximum(abs, Array(stokes.P)) ≈ 0.09906051149834855 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.0001054354954748829 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 6.16294385590732e-5 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.1024492179090138 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.0001031561697245344 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 6.045859033010519e-5 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.09906051149834855 rtol = 1.0e-3
         end
 
         @testset "SolVi" begin
@@ -362,7 +364,7 @@ end
             @test iters_vs.converged
             @test all(isfinite, Array(stokes.P)) && all(isfinite, Array(stokes_vs.P))
             @test maximum(abs, Array(stokes.P)) ≈ 2.517811125543723 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 2.0521009636837029 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 2.517811125543723 rtol = 1.0e-6
         end
 
         finalize_global_grid(; finalize_MPI = true)

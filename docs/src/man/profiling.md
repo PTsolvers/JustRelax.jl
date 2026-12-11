@@ -50,8 +50,10 @@ On a GPU, kernels run asynchronously, so a host timer measures launches unless i
 device. The `mode` keyword of `SolverTimer` chooses where the timer waits:
 
 - `mode = :solve` (default) waits only at entry to and exit from the solver call. The time to
-  solution then equals that of a run without a timer. Inner sections measure host time, which
-  on a GPU is the launch time of their kernels, and the report says so.
+  solution then equals that of a run without a timer. Inner sections measure host time. A
+  kernel launched with `@parallel` waits for the device, so its section includes its execution;
+  the time of a kernel launched with `@parallel_async` (most of the DYREL loop) or of a
+  broadcast falls into the next section that waits. The report says so on a GPU.
 - `mode = :sections` waits at the start and end of every section. Each section then includes
   the execution of its kernels, and the synchronization inflates the total.
 
@@ -75,6 +77,7 @@ solve_DYREL!                                             3    5.0561e-02    1.00
       strain rate and pressure residual                350    4.3770e-03    1.000    8.7%       815KiB
       stress                                           350    2.8429e-02    1.000   56.2%      1.39MiB
       ...
+Max/min: slowest over fastest rank in a section; about 1 means balanced. A fast rank's wait appears in the next section that synchronizes the ranks, such as a halo exchange or convergence check.
 ```
 
 The time-to-solution line averages, over converged calls, the time of each call taken as its
@@ -82,10 +85,15 @@ maximum over ranks; it also gives the smallest and largest call, the mean max/mi
 ranks, the mean of the rank-averaged time, and the mean iteration count. Calls that stop
 without reaching their tolerance are counted and listed on the next line and never enter these
 statistics. In the section table, each row gives the call count, the maximum time over ranks,
-the max/min ratio over ranks, the share of the total time, and the host memory allocated
+the max/min ratio over ranks (the slowest over the fastest rank's time in that section, about 1
+when the ranks are balanced), the share of the total time, and the host memory allocated
 inside the section over all its calls (children included, maximum over ranks). Device
 allocations on CUDA and AMDGPU do not appear in this column. A section that appears twice in
 one iteration, such as the stress and velocity halo exchanges, is one row with twice the calls.
+A rank that finishes a section early waits for the others in the next section that synchronizes
+the ranks, such as a halo exchange or a convergence check, so a high ratio in a compute section
+usually comes with a high ratio in the halo exchange that follows it. The report ends with a
+one-line legend for this column.
 [`reduce_ranks`](@ref) returns the same rows as a vector of named tuples, which any Tables.jl
 sink accepts on rank 0; on every other rank it returns `nothing`:
 
@@ -121,7 +129,7 @@ solve_DYREL!                        (solve_VariationalDYREL!)
     ├── material update
     ├── strain rate and pressure residual
     ├── stress
-    ├── halo exchange
+    ├── halo exchange                   (solve_DYREL!, and solve_VariationalDYREL! in 3D)
     ├── boundary conditions             (solve_DYREL! only)
     ├── pseudo-time-step update         (solve_VariationalDYREL! only)
     ├── PH residual
@@ -136,6 +144,8 @@ solve_DYREL!                        (solve_VariationalDYREL!)
     │   └── convergence check
     └── pressure update
 ```
+
+With `update_material = false`, `solve_DYREL!` records no material update section.
 
 The `solve!` methods with phase ratios record:
 

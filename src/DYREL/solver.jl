@@ -215,8 +215,8 @@ function _solve_DYREL!(
     itAA, err_PH_prev = 0, Inf
 
     # recompute all the DYREL variables
-    @timed_section timer "material update" begin
-        if update_material
+    if update_material
+        @timed_section timer "material update" begin
             compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff)
             compute_ρg!(ρg, phase_ratios, rheology, args)
         end
@@ -241,7 +241,7 @@ function _solve_DYREL!(
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
         @timed_section timer "PH iteration" begin
-            @timed_section timer "material update" update_material && update_ρg!(ρg, phase_ratios, rheology, args)
+            update_material && @timed_section timer "material update" update_ρg!(ρg, phase_ratios, rheology, args)
 
             # compute divergence, deviatoric strain rate and pressure residual in one pass
             @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, true; args...)

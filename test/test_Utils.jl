@@ -184,6 +184,15 @@ end
         @test norm_mpi(stokes.viscosity.η) === 4.0
         @test minimum_mpi(stokes.viscosity.η) === 1.0
         @test maximum_mpi(stokes.viscosity.η) === 1.0
+        # several arrays are reduced without materializing the mapped array
+        η = stokes.viscosity.η
+        @test sum_mpi(*, η, η) === 16.0
+        @test maximum_mpi(/, η, η) === 1.0
+        if backend === CPUBackend
+            ηl = rand(64, 64)
+            maximum_mpi(/, ηl, ηl)
+            @test @allocated(maximum_mpi(/, ηl, ηl)) < sizeof(ηl) ÷ 4
+        end
 
         # a uniform residual has the root-mean-square value of each entry; the entry outside the
         # trimmed mask does not count

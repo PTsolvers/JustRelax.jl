@@ -2,7 +2,7 @@
 
 ## Spatial discretization
 
-We discretize both the Stokes and heat diffusion equations using a Finite Differences approach on a staggered grid (ref Taras book here). Pressure, temperature and the diagonal stress/strain-rate components (`Cᵢᵢ`) live at cell centers, the off-diagonal components (`Cᵢⱼ`) at cell vertices in 2D and on cell edges in 3D, and velocity/flux components on the cell faces they cross:
+We discretize both the Stokes and heat diffusion equations using a Finite Differences approach on a staggered grid (see Taras Gerya, [*Introduction to Numerical Geodynamic Modelling*, 2nd ed., Cambridge University Press, 2019](https://doi.org/10.1017/9781316534243)). Pressure, temperature and the diagonal stress/strain-rate components (`Cᵢᵢ`) live at cell centers, the off-diagonal components (`Cᵢⱼ`) at cell vertices in 2D and on cell edges in 3D, and velocity/flux components on the cell faces they cross:
 
 ![Staggered-grid cell in 2D and 3D: pressure, temperature and normal stress at the cell center, shear stress at vertices (2D) or edge midpoints (3D), and each velocity component on the faces normal to it](../assets/staggered_grid_stencil.svg)
 

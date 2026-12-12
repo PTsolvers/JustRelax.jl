@@ -14,8 +14,10 @@ P_cone = range(-c / k, pd; length = 2)
 set_theme!(JR_THEME)
 fig = Figure(size = (560, 290))
 ax = Axis(fig[1, 1]; xlabel = L"P \; [\mathrm{MPa}]", ylabel = L"\tau_{II} \; [\mathrm{MPa}]", aspect = DataAspect())
-lines!(ax, P_cone, k .* P_cone .+ c; color = JR_COLORS.text, linestyle = :dash, linewidth = 1.5,
-    label = "Drucker-Prager cone")
+lines!(
+    ax, P_cone, k .* P_cone .+ c; color = JR_COLORS.text, linestyle = :dash, linewidth = 1.5,
+    label = "Drucker-Prager cone"
+)
 lines!(ax, P_shear, k .* P_shear .+ c; color = JR_COLORS.blue, label = "shear branch")
 lines!(ax, P_cap, τ_cap; color = JR_COLORS.red, label = "tensile cap")
 scatter!(ax, [pd, pT], [τd, 0.0]; color = JR_COLORS.text, markersize = 8)

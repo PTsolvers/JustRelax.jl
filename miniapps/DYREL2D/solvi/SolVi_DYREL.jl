@@ -84,12 +84,17 @@ function solVi_DYREL(;
     args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = dt)
     compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
 
-    # Boundary conditions: background pure shear ---------
+    # Boundary conditions: analytical velocity on every wall, ghost nodes included. Pure-shear
+    # free slip would add a finite-domain error that does not converge with resolution.
+    # No face is free_slip nor no_slip, so `flow_bcs!` leaves the values written below untouched.
     flow_bcs = VelocityBoundaryConditions(;
-        free_slip = (left = true, right = true, top = true, bot = true),
+        free_slip = (left = false, right = false, top = false, bot = false),
+        no_slip = (left = false, right = false, top = false, bot = false),
     )
-    stokes.V.Vx .= PTArray(backend)([-x * εbg for x in xvi[1], _ in 1:(ny + 2)])
-    stokes.V.Vy .= PTArray(backend)([ y * εbg for _ in 1:(nx + 2), y in xvi[2]])
+    params = (mm = 1.0, mc = Δη, rc, gr = 0.0, er = -εbg)
+    V(x, y) = Stokes2D_Schmid2003_circle([x - lx / 2, y - ly / 2]; params).V
+    stokes.V.Vx .= PTArray(backend)([V(x, y)[1] for x in grid.xi_vel[1][1], y in grid.xi_vel[1][2]])
+    stokes.V.Vy .= PTArray(backend)([V(x, y)[2] for x in grid.xi_vel[2][1], y in grid.xi_vel[2][2]])
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
 

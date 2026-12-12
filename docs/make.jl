@@ -16,19 +16,20 @@ Literate.markdown(
     documenter = true, execute = false,
 )
 
-# This page documents the miniapp source without executing the full simulation.
+# Benchmark pages document the miniapp source without executing the full simulation.
+# The miniapps link figures as `../assets/`, one level above `man/`; these pages sit in `man/benchmarks/`.
+fix_assets(text) = replace(text, "](../assets/" => "](../../assets/")
 Literate.markdown(
     joinpath(JR_root_dir, "miniapps", "benchmarks", "stokes2D", "shear_band", "ShearBand2D.jl"),
-    joinpath(@__DIR__, "src", "man");
-    documenter = false, execute = false,
+    joinpath(@__DIR__, "src", "man", "benchmarks");
+    documenter = false, execute = false, postprocess = fix_assets,
 )
 
-# This page documents the miniapp source without executing the full simulation.
 Literate.markdown(
     joinpath(JR_root_dir, "miniapps", "benchmarks", "stokes2D", "Blankenbach2D", "Benchmark2D_sgd.jl"),
-    joinpath(@__DIR__, "src", "man");
+    joinpath(@__DIR__, "src", "man", "benchmarks");
     name = "Blankenbach", documenter = false, execute = false,
-    postprocess = text -> rstrip(text) * "\n",
+    postprocess = text -> rstrip(fix_assets(text)) * "\n",
 )
 
 license = read(joinpath(JR_root_dir, "LICENSE.md"), String)
@@ -145,10 +146,24 @@ makedocs(;
             "Advection" => "man/advection.md",
             "Visualization" => "man/visualization.md",
         ],
+        "Benchmarks" => Any[
+            "Overview" => "man/benchmarks/index.md",
+            "SolCx" => "man/benchmarks/SolCx.md",
+            "SolKz" => "man/benchmarks/SolKz.md",
+            "SolVi" => "man/benchmarks/SolVi.md",
+            "Burstedde" => "man/benchmarks/Burstedde.md",
+            "Taylor-Green" => "man/benchmarks/TaylorGreen.md",
+            "Donea & Huerta" => "man/benchmarks/DoneaHuerta.md",
+            "Rayleigh-Taylor" => "man/benchmarks/RayleighTaylor.md",
+            "Sinking block" => "man/benchmarks/SinkingBlock.md",
+            "Viscoelastic stress build-up" => "man/benchmarks/StressBuildUp.md",
+            "Viscoelastic relaxation" => "man/benchmarks/ViscoelasticRelaxation.md",
+            "Latent heat" => "man/benchmarks/LatentHeat.md",
+            "Blankenbach" => "man/benchmarks/Blankenbach.md",
+            "Shear Bands" => "man/benchmarks/ShearBand2D.md",
+        ],
         "Publications" => "man/publications.md",
         "Examples" => Any[
-            "Blankenbach" => "man/Blankenbach.md",
-            "Shear Bands" => "man/ShearBand2D.md",
             "Subduction 2D" => Any[
                 "Model setup" => "man/subduction2D/setup.md",
                 "Rheology" => "man/subduction2D/rheology.md",

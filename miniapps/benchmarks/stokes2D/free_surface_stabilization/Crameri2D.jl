@@ -80,7 +80,7 @@ else
 end
 
 ## BEGIN OF MAIN SCRIPT --------------------------------------------------------------
-function main(igg, nx, ny)
+function main(igg, nx, ny; do_vtk = false, nt = 5) # nt: plot every nt-th velocity arrow
 
     # Physical domain ------------------------------------
     thick_air = 100.0e3             # thickness of sticky air layer

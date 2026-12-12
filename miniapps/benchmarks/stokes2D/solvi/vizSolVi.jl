@@ -6,49 +6,51 @@ using ExactFieldSolutions
 
 function solvi_solution(geometry, Δη, rc, εbg)
     params = (mm = 1.0, mc = Δη, rc, gr = 0.0, er = -εbg)
+    # inclusion centre = domain centre (vertex extent; cell centres are offset by di/2)
+    cx, cy = sum(extrema(geometry.xvi[1])) / 2, sum(extrema(geometry.xvi[2])) / 2
 
     # Pressure
     x = geometry.xci[1]
-    x = x .- (x[end] - x[1]) / 2
+    x = x .- cx
     y = geometry.xci[2]
-    y = y .- (y[end] - y[1]) / 2
+    y = y .- cy
     X = [x for x in x, y in y]
     Y = [y for x in x, y in y]
 
     P = zeros(size(X))
 
     for i in eachindex(P)
-        sol = Stokes2D_Schmid2003([X[i], Y[i]]; params)
+        sol = Stokes2D_Schmid2003_circle([X[i], Y[i]]; params)
         P[i] = sol.p
     end
 
     # Vx
     x = geometry.xvi[1]
-    x = x .- (x[end] - x[1]) / 2
+    x = x .- cx
     y = geometry.xci[2]
-    y = y .- (y[end] - y[1]) / 2
+    y = y .- cy
     X = [x for x in x, y in y]
     Y = [y for x in x, y in y]
 
     Vx = zeros(size(X))
 
     for i in eachindex(Vx)
-        sol = Stokes2D_Schmid2003([X[i], Y[i]]; params)
+        sol = Stokes2D_Schmid2003_circle([X[i], Y[i]]; params)
         Vx[i] = sol.V[1]
     end
 
     # Vy
     x = geometry.xci[1]
-    x = x .- (x[end] - x[1]) / 2
+    x = x .- cx
     y = geometry.xvi[2]
-    y = y .- (y[end] - y[1]) / 2
+    y = y .- cy
     X = [x for x in x, y in y]
     Y = [y for x in x, y in y]
 
     Vy = zeros(size(X))
 
     for i in eachindex(Vy)
-        sol = Stokes2D_Schmid2003([X[i], Y[i]]; params)
+        sol = Stokes2D_Schmid2003_circle([X[i], Y[i]]; params)
         Vy[i] = sol.V[2]
     end
     return (p = P, vx = Vx, vy = Vy)

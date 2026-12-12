@@ -9,7 +9,7 @@ The temperature field settles into a single convection cell, and the
 root-mean-square velocity and surface Nusselt number converge with grid
 resolution:
 
-![Blankenbach benchmark: temperature field at 1350 and 4500 Myr, and the root-mean-square velocity and top Nusselt number against time for grids from 32 × 32 to 256 × 256, whose curves converge as resolution increases](../assets/Blankenbach_resolution_study.png)
+![Blankenbach benchmark: temperature field at 1350 and 4500 Myr, and the root-mean-square velocity and top Nusselt number against time for grids from 32 × 32 to 256 × 256, whose curves converge as resolution increases](../../assets/Blankenbach_resolution_study.png)
 
 *Temperature field and benchmark diagnostics at four grid resolutions.*
 

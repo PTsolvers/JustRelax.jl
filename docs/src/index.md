@@ -38,7 +38,7 @@ features:
   - icon: ⚡
     title: Examples
     details: An overview of available examples from shear bands to 2D subduction.
-    link: man/Blankenbach
+    link: /man/subduction2D/setup
 
   - icon: 🧩
     title: Extensibility/Community
@@ -66,8 +66,8 @@ Current publications, outreach and news can be found on the [GPU4GEO website](ht
 <div class="jr-gallery">
   <a href="man/subduction2D/subduction2D"><img src="./assets/Subduction2D_990.png" alt="Temperature, phase, strain rate and viscosity fields of the 2D subduction model"><span>Subduction 2D</span></a>
   <a href="man/plume3D/plume3D"><img src="./assets/Plume3D.png" alt="Rising mantle plume in the 3D plume model"><span>Plume 3D</span></a>
-  <a href="man/ShearBand2D"><img src="./assets/ShearBand2D_thumbnail.png" alt="Conjugate shear bands in the second invariant of the strain rate, 2D visco-elasto-plastic shear-band model"><span>Shear bands</span></a>
-  <a href="man/Blankenbach"><img src="./assets/Blankenbach_resolution_study.png" alt="Resolution study of the Blankenbach thermal convection benchmark"><span>Blankenbach benchmark</span></a>
+  <a href="man/benchmarks/ShearBand2D"><img src="./assets/ShearBand2D_thumbnail.png" alt="Conjugate shear bands in the second invariant of the strain rate, 2D visco-elasto-plastic shear-band model"><span>Shear bands</span></a>
+  <a href="man/benchmarks/Blankenbach"><img src="./assets/Blankenbach_resolution_study.png" alt="Resolution study of the Blankenbach thermal convection benchmark"><span>Blankenbach benchmark</span></a>
 </div>
 <style>
 .jr-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; margin: 16px 0; }

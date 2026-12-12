@@ -106,12 +106,16 @@ solver" docs page).
 - `convection/` — layered convection with DYREL (`GlobalConvection2D_DYREL_refined.jl`,
   `Layered_convection2D_DYREL.jl`, `Layered_convection2D_DYREL_refined.jl`; rheology in
   `Layered_rheology.jl`/`GlobalConvection_rheology.jl`).
+- `donea_huerta/DoneaHuerta_DYREL.jl` — Donea & Huerta manufactured solution with a resolution sweep.
+- `rayleigh_taylor/RayleighTaylorRamberg_DYREL.jl` — Rayleigh-Taylor growth rate compared with Ramberg (1968).
 - `shear_band/` — shear localization with DYREL (`ShearBand2D_DYREL.jl`, MPI and
   simple-shear-periodic variants, power-law variant).
 - `shear_heating/Shearheating2D_DYREL.jl` — shear heating with DYREL (rheology in `Shearheating_rheology.jl`).
+- `free_surface_stabilization/` — free-surface models, including `Crameri2D_case1_DYREL.jl`, the topography relaxation of Crameri et al. (2012).
 - `sinking_block/SinkingBlock2D.jl` — sinking block with DYREL.
 - `subduction/` — subduction with DYREL (`Subduction2D_DYREL.jl`; setup/rheology alongside), and
   the same model pushed by an interior velocity box (`Subduction2D_VelocityBox.jl`, and
   `Subduction2D_VelocityBox_VariationalDYREL.jl` with a marker-chain free surface).
 - `thermal_stress/Thermal_Stress_Magma_Chamber_nondim.jl` — magma chamber thermal stress with DYREL.
+- `viscoelastic_relaxation/ViscoelasticRelaxation_DYREL.jl` — Maxwell stress relaxation compared with the analytical decay.
 - `volcano/Caldera2D.jl` — caldera collapse with DYREL (setup/rheology alongside).

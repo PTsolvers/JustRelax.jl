@@ -1,0 +1,173 @@
+# Crameri et al. (2012, Geophys. J. Int. 189, 38-54), case 1: relaxation of topography, solved with
+# variational DYREL and a marker-chain free surface.
+# A 100 km thick stiff lid over a weaker mantle carries a 7 km cosine topography, which relaxes as
+#   h(t) = 7 km · exp(-t / 14825 yr).
+# Run with `julia --project=miniapps --startup-file=no <this file>`.
+# Select the backend with ENV["JULIA_JUSTRELAX_BACKEND"] (CPU, CUDA or AMDGPU).
+
+const backend_name = get(ENV, "JULIA_JUSTRELAX_BACKEND", "CPU")
+@static if backend_name == "CUDA"
+    using CUDA
+elseif backend_name == "AMDGPU"
+    using AMDGPU
+end
+
+using JustRelax, JustRelax.JustRelax2D
+
+const backend = @static if backend_name == "CUDA"
+    JustRelax.CUDABackend # Options: CPUBackend, CUDABackend, AMDGPUBackend
+elseif backend_name == "AMDGPU"
+    JustRelax.AMDGPUBackend
+else
+    JustRelax.CPUBackend
+end
+
+using ParallelStencil, ParallelStencil.FiniteDifferences2D
+
+@static if backend_name == "CUDA"
+    @init_parallel_stencil(CUDA, Float64, 2)
+elseif backend_name == "AMDGPU"
+    @init_parallel_stencil(AMDGPU, Float64, 2)
+else
+    @init_parallel_stencil(Threads, Float64, 2)
+end
+
+using JustPIC
+const backend_JP = @static if backend_name == "CUDA"
+    CUDA.CUDABackend
+elseif backend_name == "AMDGPU"
+    AMDGPU.ROCBackend
+else
+    JustPIC.CPU
+end
+
+using GeoParams, CairoMakie
+
+const kyr = 1.0e3 * 365.25 * 3600 * 24
+
+topography_solution(t) = 7.0e3 * exp(-t / (14.825 * kyr))
+
+# 1: air, 2: lid, 3: mantle; `surface` holds the elevation at the cell vertices
+function init_phases!(phases, particles, surface, x0, dx)
+    ni = size(phases)
+
+    @parallel_indices (i, j) function _init_phases!(phases, px, py, index, surface, x0, dx)
+        @inbounds for ip in cellaxes(phases)
+            @index(index[ip, i, j]) == 0 && continue
+
+            x = @index px[ip, i, j]
+            y = @index py[ip, i, j]
+            ω = (x - x0) / dx - (i - 1)
+            h = surface[i] * (1 - ω) + surface[i + 1] * ω
+            @index phases[ip, i, j] = y > h ? 1.0 : (y > -100.0e3 ? 2.0 : 3.0)
+        end
+        return nothing
+    end
+
+    return @parallel (@idx ni) _init_phases!(phases, particles.coords..., particles.index, surface, x0, dx)
+end
+
+# Returns the times [yr], the maximum topography [m] and the analytical solution [m].
+function main(igg; nx = 128, ny = 64, dt = 1.0 * kyr, ttot = 100.0 * kyr, figdir = "Crameri2012_case1")
+
+    # Physical domain: 700 km of rock below y = 0 and 100 km of air above
+    thick_air = 100.0e3
+    li = lx, ly = 2800.0e3, 700.0e3 + thick_air
+    ni = nx, ny
+    di = @. li / ni
+    origin = 0.0, -700.0e3
+    grid = Geometry(ni, li; origin = origin)
+    (; xci, xvi) = grid
+    grid_vxi = velocity_grids(xci, xvi, di)
+
+    # Physical properties using GeoParams ----------------
+    material(phase, ρ, η) = SetMaterialParams(;
+        Phase = phase,
+        Density = ConstantDensity(; ρ = ρ),
+        CompositeRheology = CompositeRheology((LinearViscous(; η = η),)),
+        Gravity = ConstantGravity(; g = 10.0),
+    )
+    rheology = (material(1, 0.0, 1.0e18), material(2, 3.3e3, 1.0e23), material(3, 3.3e3, 1.0e21))
+    air_phase = 1
+
+    # Free surface and particles -------------------------
+    surface = PTArray(backend)([7.0e3 * cos(2π * x / lx) for x in xvi[1]])
+    chain = init_markerchain(backend_JP, 100, 15, 200, xvi[1], surface)
+
+    particles = init_particles(backend_JP, 60, 80, 40, grid.xi_vel...)
+    pPhases, = init_cell_arrays(particles, Val(1))
+    phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
+    init_phases!(pPhases, particles, surface, origin[1], di[1])
+    update_phase_ratios!(phase_ratios, particles, pPhases)
+
+    ϕ = RockRatio(backend, ni)
+    compute_rock_fraction!(ϕ, chain, xvi, di)
+
+    # STOKES ---------------------------------------------
+    stokes = StokesArrays(backend, ni)
+    ρg = @zeros(ni...), @zeros(ni...)
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = dt)
+    viscosity_cutoff = (-Inf, Inf)
+    compute_ρg!(ρg[2], phase_ratios, rheology, args; air_phase)
+    compute_lithostatic_pressure!(stokes.P, ρg[2] .* ϕ.center, di[2], igg)
+    @. stokes.P = ifelse(ϕ.center > 0, stokes.P / ϕ.center, 0)
+    compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff; air_phase)
+
+    flow_bcs = VelocityBoundaryConditions(;
+        free_slip = (left = true, right = true, top = true, bot = false),
+        no_slip = (left = false, right = false, top = false, bot = true),
+    )
+    flow_bcs!(stokes, flow_bcs)
+    update_halo!(@velocity(stokes)...)
+
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6)
+
+    # Time loop ------------------------------------------
+    times, topography = [0.0], [maximum(chain.h_vertices)]
+    for it in 1:round(Int, ttot / dt)
+        result = solve_VariationalDYREL!(
+            stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
+            kwargs = (;
+                air_phase,
+                verbose_PH = false,
+                verbose_DR = false,
+                iterMax = 150.0e3,
+                total_iterMax = 150.0e3,
+                free_surface = true,
+                linear_viscosity = true,
+                viscosity_cutoff,
+            ),
+        )
+        result.converged || error("Variational DYREL did not converge (err = $(result.err))")
+
+        advection_MQS!(particles, RungeKutta2(), @velocity(stokes), dt)
+        move_particles!(particles, (pPhases,))
+        semilagrangian_advection_markerchain!(chain, RungeKutta2(), @velocity(stokes), grid_vxi, xvi, dt)
+        update_phases_given_markerchain!(pPhases, chain, particles, origin, di, air_phase)
+        inject_particles_phase!(particles, pPhases, (), ())
+        update_phase_ratios!(phase_ratios, particles, pPhases)
+        compute_rock_fraction!(ϕ, chain, xvi, di)
+
+        push!(times, it * dt)
+        push!(topography, maximum(chain.h_vertices))
+        rem(it, 10) == 0 && println("t = $(it * dt / kyr) kyr: h = $(topography[end]) m, analytical $(topography_solution(it * dt)) m")
+    end
+
+    if !isnothing(figdir)
+        take(figdir)
+        fig = Figure(size = (800, 600))
+        ax = Axis(fig[1, 1]; xlabel = "t [kyr]", ylabel = "maximum topography [km]")
+        lines!(ax, times ./ kyr, topography_solution.(times) ./ 1.0e3; label = "analytical", linewidth = 3, color = :black)
+        scatter!(ax, times ./ kyr, topography ./ 1.0e3; label = "variational DYREL")
+        axislegend(ax; position = :rt)
+        save(joinpath(figdir, "Crameri2012_case1.png"), fig)
+    end
+
+    return times ./ (1.0e-3 * kyr), topography, topography_solution.(times)
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    nx, ny = 128, 64
+    igg = IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
+    main(igg; nx = nx, ny = ny)
+end

@@ -54,8 +54,8 @@ fig
 
 On a GPU backend, wrap each field in `Array` before handing it to Makie, as
 above. The same applies to the grid coordinates when the `Geometry` was built
-on the device: `Array.(grid.xci)`. The [Blankenbach](./Blankenbach.md) and
-[shear band](./ShearBand2D.md) examples show complete figures built this way.
+on the device: `Array.(grid.xci)`. The [Blankenbach](./benchmarks/Blankenbach.md) and
+[shear band](./benchmarks/ShearBand2D.md) examples show complete figures built this way.
 
 ## ParaView output
 

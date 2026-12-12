@@ -62,7 +62,8 @@ end
 # --------------------------------------------------------------------------------
 # BEGIN MAIN SCRIPT
 # --------------------------------------------------------------------------------
-function sinking_block2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", thermal_perturbation = :circular)
+# `figdir = nothing` skips the figure. Returns the vertical velocity at the centre of the block.
+function sinking_block2D(igg; ar = 8, ny = 16, nx = ny * 8, δρ = 100, η_block = 1.0e23, figdir = "SinkingBlock2D_DYREL")
 
     # Physical domain ------------------------------------
     ly = 500.0e3
@@ -76,7 +77,6 @@ function sinking_block2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", t
     # ----------------------------------------------------
 
     # Physical properties using GeoParams ----------------
-    δρ = 100
     rheology = (
         SetMaterialParams(;
             Name = "Mantle",
@@ -89,15 +89,13 @@ function sinking_block2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", t
             Name = "Block",
             Phase = 2,
             Density = ConstantDensity(; ρ = 3.2e3 + δρ),
-            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0e23),)),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = η_block),)),
             Gravity = ConstantGravity(; g = 9.81),
         ),
     )
     # heat diffusivity
     dt = 1
     # ----------------------------------------------------
-
-    grid_vxi = velocity_grids(xci, xvi, di)
 
     # Initialize particles -------------------------------
     nxcell, max_xcell, min_xcell = 40, 40, 12
@@ -106,7 +104,6 @@ function sinking_block2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", t
     )
     # temperature
     pPhases, = init_cell_arrays(particles, Val(1))
-    particle_args = (pPhases,)
     # Rectangular density anomaly
     xc_anomaly = 0.0    # origin of thermal anomaly
     yc_anomaly = -(ly - 400.0e3) # origin of thermal anomaly
@@ -139,77 +136,57 @@ function sinking_block2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", t
 
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-6)
 
-    it = 0 # iteration counter
-    while it < 1
-        # Stokes solver ----------------
-        args = (; T = @ones(ni .+ 2...), P = stokes.P, dt = dt, ΔT = @zeros(ni .+ 2...))
-        solve_DYREL!(
-            stokes,
-            ρg,
-            dyrel,
-            flow_bcs,
-            phase_ratios,
-            rheology,
-            args,
-            grid,
-            dt,
-            igg;
-            kwargs = (;
-                verbose_PH = true,
-                verbose_DR = true,
-                iterMax = 50.0e3,
-                nout = 10,
-                rel_drop = 1.0e-2,
-                λ_relaxation_PH = 1,
-                λ_relaxation_DR = 1,
-                viscosity_relaxation = 1,
-                viscosity_cutoff = viscosity_cutoff,
-            )
+    # Stokes solver ----------------
+    solve_DYREL!(
+        stokes,
+        ρg,
+        dyrel,
+        flow_bcs,
+        phase_ratios,
+        rheology,
+        args,
+        grid,
+        dt,
+        igg;
+        kwargs = (;
+            verbose_PH = true,
+            verbose_DR = false,
+            iterMax = 50.0e3,
+            nout = 10,
+            rel_drop = 1.0e-2,
+            λ_relaxation_PH = 1,
+            λ_relaxation_DR = 1,
+            viscosity_relaxation = 1,
+            viscosity_cutoff = viscosity_cutoff,
         )
-        dt = compute_dt(stokes, di, igg) * 0.8
-        # ------------------------------
+    )
+    # ------------------------------
 
-        Vx_v = @zeros(ni .+ 1...)
-        Vy_v = @zeros(ni .+ 1...)
-        velocity2vertex!(Vx_v, Vy_v, @velocity(stokes)...)
-        velocity = @. √(Vx_v^2 + Vy_v^2)
+    # vertical velocity at the centre of the block: mean of the two columns next to x = 0
+    Vy = Array(stokes.V.Vy)
+    j = argmin(abs.(xvi[2] .- yc_anomaly))
+    v_block = (Vy[nx ÷ 2 + 1, j] + Vy[nx ÷ 2 + 2, j]) / 2
 
-        # Advection --------------------
-        # advect particles in space
-        advection_MQS!(particles, RungeKutta4(), @velocity(stokes), dt)
-        # advect particles in memory
-        move_particles!(particles, particle_args)
-        # check if we need to inject particles
-        inject_particles_phase!(particles, pPhases, (), ())
-        # update phase ratios
-        update_phase_ratios!(phase_ratios, particles, pPhases)
-
-
-        # Plotting ---------------------
-        # f, _, h = heatmap(velocity, colormap = :vikO)
-        # f, _, h = heatmap(stokes.∇V, colormap = :vikO)
-        f, _, h = heatmap(log10.(abs.(stokes.∇V)))
-        Colorbar(f[1, 2], h)
-        save(
-            joinpath(@__DIR__, "sinking_DR_$(it).png"),
-            f
-        )
-        display(f)
-        it += 1
-        @show extrema(stokes.∇V)
-        # ------------------------------
+    # Plotting ---------------------
+    if !isnothing(figdir)
+        take(figdir)
+        fig = Figure(size = (700, 600))
+        ax = Axis(fig[1, 1]; aspect = ar, title = "Vy [m/s]", xlabel = "x [km]", ylabel = "y [km]")
+        vmax = maximum(abs, Vy)
+        h = heatmap!(ax, xci[1] ./ 1.0e3, xvi[2] ./ 1.0e3, Vy[2:(end - 1), :]; colormap = :vik, colorrange = (-vmax, vmax))
+        Colorbar(fig[1, 2], h)
+        save(joinpath(figdir, "SinkingBlock2D_DYREL.png"), fig)
     end
-    return nothing
+    # ------------------------------
+    return v_block
 end
 
-ar = 1 # aspect ratio
-n = 4
-nx = 32 * n
-ny = 32 * n
-igg = if !(JustRelax.MPI.Initialized()) # initialize (or not) MPI grid
-    IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
-else
-    igg
+if abspath(PROGRAM_FILE) == @__FILE__
+    ar = 1 # aspect ratio
+    n = 4
+    nx = 32 * n
+    ny = 32 * n
+    igg = IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
+    v_block = sinking_block2D(igg; ar = ar, nx = nx, ny = ny)
+    println("vertical velocity at the block centre: $v_block m/s")
 end
-
-sinking_block2D(igg; ar = ar, nx = nx, ny = ny);

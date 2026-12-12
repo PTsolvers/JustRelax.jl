@@ -331,7 +331,7 @@ function _compute_viscosity!(
             air_phase,
             cutoff,
             fn_viscosity,
-            local_viscosity_args_vertex,
+            vertex_viscosity_args(periodic_dims(stokes)),
         )
     end
     return nothing
@@ -487,15 +487,22 @@ getindex_or_scalar(A::Number, I::Vararg{Integer, N}) where {N} = A
 end
 
 @inline local_viscosity_args_vertex(args, I::Vararg{Integer, N}) where {N} = local_viscosity_args_vertex(I...; args...)
+# The cell stencil of a vertex wraps across a periodic seam instead of clamping onto the cells on
+# one side of it; `T` carries ghost cells, whose seam values the thermal boundary conditions set.
+@inline local_viscosity_args_vertex(args, periodic::NTuple{N, Bool}, I::Vararg{Integer, N}) where {N} =
+    local_viscosity_args_vertex(periodic, I...; args...)
+@inline local_viscosity_args_vertex(i, j; kwargs...) = local_viscosity_args_vertex((false, false), i, j; kwargs...)
 
-@inline function local_viscosity_args_vertex(i, j; T = 0.0e0, args0...)
+# vertex sampler for the viscosity kernels, wrapping at the periodic seams of `periodic`;
+# `Vararg{Integer, N}` keeps the closure specialized, since a bare `I...` allocates in kernels
+vertex_viscosity_args(periodic) = function (args, I::Vararg{Integer, N}) where {N}
+    return local_viscosity_args_vertex(args, periodic, I...)
+end
+
+@inline function local_viscosity_args_vertex(periodic::NTuple{2, Bool}, i, j; T = 0.0e0, args0...)
     args = (; args0...)
-    # clamp indices
-    nx, ny = size(args[1])
-    il = max(i - 1, 1)  # left
-    ir = min(i, nx)     # right
-    jb = max(j - 1, 1)  # bottom
-    jt = min(j, ny)     # top
+    # left, bottom, right, top cell indices, clamped at walls and wrapped at periodic seams
+    il, jb, ir, jt = clamped_indices(size(args[1]), periodic, i, j)
     # average values at cell centers surrounding vertex
     v11 = getindex_or_scalar.(values(args), il, jb)
     v12 = getindex_or_scalar.(values(args), ir, jb)

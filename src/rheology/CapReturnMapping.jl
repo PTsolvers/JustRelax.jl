@@ -123,7 +123,8 @@ end
     sinϕ, cosϕ, sinΨ, ϕ, Ψ, C, pT = map(x -> x.val, (v.sinϕ, v.cosϕ, v.sinΨ, v.ϕ, v.Ψ, v.C, v.pT))
     ϕ = v.softening_ϕ(EII, ϕ)
     Ψ = v.softening_Ψ(EII, Ψ)
-    C, pT = GeoParams.MaterialParameters.ConstitutiveRelationships._soften_cap_cohesion(v, EII, one(C), C, pT)
+    # GeoParams ≥ 0.10.3 scales `pT` with the softened cohesion.
+    C, pT = GeoParams.MaterialParameters.ConstitutiveRelationships._soften_cap_cohesion(v, EII, one(EII), C, pT)
     if recompute_angles
         sinϕ, cosϕ = sincosd(ϕ)
         sinΨ = sind(Ψ)
@@ -189,10 +190,7 @@ end
     return SVector(s - trial[1] + 2 * η * λ * Aτ, p - trial[2] - Kdt * λ * Ap, F - ηvp * λ)
 end
 
-# `maxiter` must allow for a long backtracking crawl: a trial state that starts on another branch
-# of the piecewise cap geometry (e.g. a tensile free-surface vertex) can spend ~40 damped steps
-# before Newton converges; running out of iterations returns `λ = NaN`.
-function cap_return_mapping(rheology, phase, geometry, s::T, p::T, EII, η, Kdt, ηvp; Pf = zero(T), maxiter = 200) where {T}
+function cap_return_mapping(rheology, phase, geometry, s::T, p::T, EII, η, Kdt, ηvp; Pf = zero(T), maxiter = 40) where {T}
     F, _, _ = cap_invariants(rheology, phase, geometry, s, p, EII, Pf)
     x = SVector(s, p, zero(T))
     F <= 0 && return x, true

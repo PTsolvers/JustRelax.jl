@@ -510,10 +510,9 @@ end
 end
 
 @testset "Variational DYREL vertex viscosity" begin
-    # `compute_stress_DYREL!` builds the vertex stress from the harmonic mean of the
-    # four surrounding cell viscosities, so the Gershgorin diagonal has to sample the
-    # same combination. Sampling an independently computed vertex viscosity instead
-    # preconditions a different operator wherever the viscosity is heterogeneous.
+    # `compute_stress_DYREL!` builds the vertex stress from the vertex viscosity `ηv`
+    # evaluated at the vertices, so the Gershgorin diagonal has to sample `ηv` as well,
+    # not a combination of the cell viscosities.
     ni = (4, 4)
     grid = Geometry(ni, Float64.(ni))
     rheology = (
@@ -530,43 +529,76 @@ end
     ϕ = RockRatio(CPUBackend, ni)
     foreach(f -> fill!(getfield(ϕ, f), 1.0), (:center, :vertex, :Vx, :Vy))
 
-    # heterogeneous by four orders of magnitude, so a harmonic mean is nowhere close
-    # to any single sample it is built from
+    # heterogeneous by orders of magnitude and unrelated to each other, so a vertex term
+    # built from the cell viscosities cannot match `ηv`
     η = [10.0^(i + j) for i in 1:ni[1], j in 1:ni[2]]
+    ηv = [3.0^(i + 2j) for i in 1:(ni[1] + 1), j in 1:(ni[2] + 1)]
     γ_eff = @zeros(ni...)
     Dx, λmaxVx = @zeros(ni[1] - 1, ni[2]), @zeros(ni[1] - 1, ni[2])
     Dy, λmaxVy = @zeros(ni[1], ni[2] - 1), @zeros(ni[1], ni[2] - 1)
 
     JustRelax2D.Gershgorin_Stokes2D_SchurComplement!(
-        Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, phase_ratios, ϕ, rheology, grid.di, 1.0
+        Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, phase_ratios, ϕ, rheology, grid.di, 1.0
     )
 
     # unit rock fraction and no penalty, so the diagonal is the bare viscous stencil
-    harm(i, j) = JustRelax2D.harm_clamped(η, JustRelax2D.clamped_indices(ni, i, j)...)
     @test grid.di.center == grid.di.vertex
     _dx2, _dy2 = inv.(grid.di.center) .^ 2
     for j in axes(Dx, 2), i in axes(Dx, 1)
-        @test Dx[i, j] ≈ (harm(i + 1, j + 1) + harm(i + 1, j)) * _dy2 +
+        @test Dx[i, j] ≈ (ηv[i + 1, j + 1] + ηv[i + 1, j]) * _dy2 +
             4 / 3 * (η[i + 1, j] + η[i, j]) * _dx2
     end
     for j in axes(Dy, 2), i in axes(Dy, 1)
-        @test Dy[i, j] ≈ (harm(i, j + 1) + harm(i + 1, j + 1)) * _dx2 +
+        @test Dy[i, j] ≈ (ηv[i, j + 1] + ηv[i + 1, j + 1]) * _dx2 +
             4 / 3 * (η[i, j + 1] + η[i, j]) * _dy2
     end
     @test all(isfinite, λmaxVx)
     @test all(isfinite, λmaxVy)
     stretched = Geometry(Array, [0.0, 0.05, 0.2, 0.6, 1.0], [0.0, 0.1, 0.3, 0.7, 1.0]; distributed = false)
     JustRelax2D.Gershgorin_Stokes2D_SchurComplement!(
-        Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, phase_ratios, ϕ, rheology, stretched.di, 1.0
+        Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, phase_ratios, ϕ, rheology, stretched.di, 1.0
     )
     i, j = 2, 2
     dc, dv, dvel = stretched.di.center, stretched.di.vertex, stretched.di.velocity
-    @test Dx[i, j] ≈ harm(i + 1, j + 1) / (dv[2][j] * dvel[1][2][j + 1]) +
-        harm(i + 1, j) / (dv[2][j] * dvel[1][2][j]) +
+    @test Dx[i, j] ≈ ηv[i + 1, j + 1] / (dv[2][j] * dvel[1][2][j + 1]) +
+        ηv[i + 1, j] / (dv[2][j] * dvel[1][2][j]) +
         4 / 3 * (η[i + 1, j] / dv[1][i + 1] + η[i, j] / dv[1][i]) / dc[1][i]
-    @test Dy[i, j] ≈ harm(i + 1, j + 1) / (dv[1][i] * dvel[2][1][i + 1]) +
-        harm(i, j + 1) / (dv[1][i] * dvel[2][1][i]) +
+    @test Dy[i, j] ≈ ηv[i + 1, j + 1] / (dv[1][i] * dvel[2][1][i + 1]) +
+        ηv[i, j + 1] / (dv[1][i] * dvel[2][1][i]) +
         4 / 3 * (η[i, j + 1] / dv[2][j + 1] + η[i, j] / dv[2][j]) / dc[2][j]
+end
+
+@testset "Variational DYREL stress mask keeps vertices independent of cells" begin
+    # A masked cell must not clear the plastic strain rate of a valid vertex that
+    # shares its index.
+    ni = (4, 4)
+    el = ConstantElasticity(; G = 1.0, Kb = 5.0)
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1,
+            Density = ConstantDensity(; ρ = 1.0),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el, DruckerPrager_regularised(; C = 0.1, ϕ = 30, η_vp = 0.1))),
+            Elasticity = el,
+        ),
+    )
+    phase_ratios = PhaseRatios(JustPIC.CPU, 1, ni)
+    @parallel (@idx ni) _fill_phase!(phase_ratios.center)
+    @parallel (@idx ni .+ 1) _fill_phase!(phase_ratios.vertex)
+
+    εxy_pl = map((false, true)) do masked
+        ϕ = RockRatio(CPUBackend, ni)
+        foreach(f -> fill!(getfield(ϕ, f), 1.0), (:center, :vertex, :Vx, :Vy))
+        masked && (ϕ.center[2, 2] = 0.0)
+        @test JustRelax2D.isvalid_v(ϕ, 2, 2)
+        stokes = StokesArrays(CPUBackend, ni)
+        stokes.viscosity.η .= 1.0
+        stokes.ε.xy .= 1.0
+        JustRelax2D.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, 1.0)
+        masked && @test stokes.τ.xy_c[2, 2] == 0.0
+        stokes.ε_pl.xy[2, 2]
+    end
+    @test εxy_pl[1] > 0
+    @test εxy_pl[2] == εxy_pl[1]
 end
 
 @testset "Variational DYREL cut-cell convergence rate" begin

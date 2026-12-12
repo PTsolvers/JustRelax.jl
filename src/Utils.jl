@@ -845,7 +845,8 @@ function sum_mpi(A)
 end
 
 function sum_mpi(f::F, A, Bs...) where {F <: Function}
-    return MPI.Allreduce(mapreduce(f, +, A, Bs...), MPI.SUM, MPI.COMM_WORLD)
+    # a lazy broadcast: Base's `mapreduce` over several arrays materializes `map(f, A, Bs...)`
+    return MPI.Allreduce(sum(Broadcast.instantiate(Broadcast.broadcasted(f, A, Bs...))), MPI.SUM, MPI.COMM_WORLD)
 end
 
 """
@@ -869,7 +870,7 @@ function maximum_mpi(A)
 end
 
 function maximum_mpi(f::F, A, Bs...) where {F <: Function}
-    return MPI.Allreduce(mapreduce(f, max, A, Bs...), MPI.MAX, MPI.COMM_WORLD)
+    return MPI.Allreduce(maximum(Broadcast.instantiate(Broadcast.broadcasted(f, A, Bs...))), MPI.MAX, MPI.COMM_WORLD)
 end
 
 @inline global_grid_size(::Val{2}) = nx_g(), ny_g()

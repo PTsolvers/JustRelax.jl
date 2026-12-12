@@ -1,10 +1,11 @@
 ## ϕ-aware (variational, DYREL) 2D KERNELS
 #
 # `η` and `ηv` are computed at every cell and vertex, including those a `ϕ::RockRatio` masks out
-# of the momentum equations: the vertex stress interpolates the four surrounding centers with
-# `harm_clamped`, and at a free surface a vertex `isvalid_v` accepts routinely has masked-out
-# centers among them. A harmonic mean is set by its smallest entry, so a stale value at one of
-# those centers would set the interface viscosity.
+# of the momentum equations: the 2D vertex stress and the Gershgorin bound read `ηv` at every valid
+# vertex, and the 3D edge stress interpolates the surrounding centers with `harm_clamped`. At a
+# free surface a valid edge routinely has masked-out centers among them, and a harmonic mean is
+# set by its smallest entry, so a stale value at one of those centers would set the interface
+# viscosity.
 #
 # The air correction therefore goes through `viscosity_phase_ratio`, not `correct_phase_ratio`: an
 # all-air cell keeps its own ratio, because the harmonic phase mean over an empty ratio is not
@@ -98,7 +99,7 @@ function _compute_viscosity!(
         air_phase,
         cutoff,
         fn_viscosity,
-        local_viscosity_args_vertex,
+        vertex_viscosity_args(periodic_dims(stokes)),
         ϕ,
     )
     return nothing

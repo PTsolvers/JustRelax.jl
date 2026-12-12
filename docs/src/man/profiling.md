@@ -144,7 +144,7 @@ solve_DYREL!                        (solve_VariationalDYREL!)
     ├── material update
     ├── strain rate and pressure residual
     ├── stress
-    ├── halo exchange                   (solve_DYREL!, and solve_VariationalDYREL! in 3D)
+    ├── halo exchange                   (not in 2D solve_VariationalDYREL! with linear_viscosity = true)
     ├── boundary conditions             (solve_DYREL! only)
     ├── pseudo-time-step update         (solve_VariationalDYREL! only)
     ├── PH residual

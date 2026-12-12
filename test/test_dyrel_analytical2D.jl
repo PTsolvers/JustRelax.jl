@@ -229,6 +229,67 @@ function channel_flow(igg, nx, ny; m = 3, η0 = 0.25)
     return (; iters.converged, err = sqrt(sum(abs2, Vx .- sol) / sum(abs2, sol)))
 end
 
+# Marginal convection mode in a square free-slip box: growth rate in units of κ/h²
+@parallel_indices (i, j) function conductive_T!(T, x, y, amplitude)
+    T[i + 1, j + 1] = 1 - y[j] + amplitude * cos(π * x[i]) * sin(π * y[j])
+    return nothing
+end
+
+function convection_onset(igg, nx, Ra, dt, nsteps)
+    ni = nx, nx
+    li = 1.0, 1.0
+    di = li ./ ni
+    grid = Geometry(ni, li; origin = (0.0, 0.0))
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1, Density = PT_Density(; ρ0 = 1.0, T0 = 0.0, α = 1.0e-2, β = 0.0),
+            HeatCapacity = ConstantHeatCapacity(; Cp = 1.0), Conductivity = ConstantConductivity(; k = 1.0),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0),)),
+            Gravity = ConstantGravity(; g = 1.0e2 * Ra),
+        ),
+    )
+    phase_ratios = PhaseRatios(backend_JP, 1, ni)
+    foreach(f -> fill!(getfield(phase_ratios, f).data, 1.0), fieldnames(typeof(phase_ratios)))
+    thermal = ThermalArrays(backend, ni)
+    thermal_bc = TemperatureBoundaryConditions(;
+        no_flux = (left = true, right = true, top = false, bot = false),
+        constant_value = (left = false, right = false, top = 0.0, bot = 1.0),
+    )
+    @parallel (@idx ni) conductive_T!(thermal.T, grid.xci..., 1.0e-2)
+    thermal_bcs!(thermal, thermal_bc)
+    stokes = StokesArrays(backend, ni)
+    ρg = @zeros(ni...), @zeros(ni...)
+    args = (; T = thermal.T, P = stokes.P, dt = Inf)
+    compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
+    flow_bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+    flow_bcs!(stokes, flow_bcs)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, Inf; ϵ = 1.0e-8)
+    pt_thermal = PTThermalCoeffs(backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-8, CFL = 0.5 / √2.1)
+    weno = WENO5(backend, Val(2), ni .+ 1)
+    T, Vx, Vy = @zeros(ni...), @zeros(ni...), @zeros(ni...)
+    Vrms = Float64[]
+    for it in 0:nsteps
+        compute_ρg!(ρg[2], phase_ratios, rheology, args)
+        solve_DYREL!(
+            stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, Inf, igg;
+            kwargs = solver_kwargs(nx),
+        )
+        @views @. Vx = (stokes.V.Vx[1:(end - 1), 2:(end - 1)] + stokes.V.Vx[2:end, 2:(end - 1)]) / 2
+        @views @. Vy = (stokes.V.Vy[2:(end - 1), 1:(end - 1)] + stokes.V.Vy[2:(end - 1), 2:end]) / 2
+        push!(Vrms, sqrt(sum(abs2, Vx) + sum(abs2, Vy)))
+        it == nsteps && break
+        heatdiffusion_PT!(
+            thermal, pt_thermal, thermal_bc, rheology, args, dt, grid;
+            kwargs = (; igg, phase = phase_ratios, iterMax = 50.0e3, nout = 10, verbose = false),
+        )
+        T .= @view(thermal.T[2:(end - 1), 2:(end - 1)])
+        WENO_advection!(T, (Vx, Vy), weno, di, dt)
+        @views thermal.T[2:(end - 1), 2:(end - 1)] .= T
+        thermal_bcs!(thermal, thermal_bc)
+    end
+    return log(Vrms[end] / Vrms[1]) / (nsteps * dt)
+end
+
 @testset "DYREL analytical benchmarks 2D" begin
     nx = 32
     igg = IGG(init_global_grid(nx, nx, 1; init_MPI = !JustRelax.MPI.Initialized())...)
@@ -267,5 +328,13 @@ end
         @test τ[10] ≈ 2 * (1 - (1 + dt)^-10) rtol = 1.0e-5
         # plateau from the balance of viscous and regularised plastic strain rates
         @test τ[end] ≈ (2 + 1.6 / 1.0e-2) / (1 + 1 / 1.0e-2) rtol = 1.0e-5
+    end
+
+    @testset "onset of convection" begin
+        # linear stability: σ = 2π²(Ra / Ra_c - 1), with Ra_c = 8π⁴ for aspect ratio 1
+        for r in (0.8, 1.2)
+            σ = @suppress convection_onset(igg, nx, r * 8π^4, 2.5e-4, 10)
+            @test σ ≈ 2π^2 * (r - 1) rtol = 0.05
+        end
     end
 end

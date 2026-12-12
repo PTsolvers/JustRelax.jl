@@ -114,6 +114,43 @@ const TEST_IGG = IGG(init_global_grid(8, 8, 1; init_MPI = !JustRelax.MPI.Initial
     @test P == fill(2.0, 2)
 end
 
+# Closed box, linear viscous and compressible, with a uniform volumetric source Q: the exact
+# solution is V = 0 and the uniform pressure P = Kb·Q, a pure constant-pressure mode.
+@testset "DYREL constant-pressure mode (variational = $variational, anderson_PH = $anderson_PH)" for variational in (false, true), anderson_PH in (0, 3)
+    ni, Kb, Q, dt = (8, 8), 1.0e5, 1.0e-3, 1.0
+    grid = Geometry(ni, (1.0, 1.0))
+    el = ConstantElasticity(; G = 1.0, Kb)
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1, Density = ConstantDensity(; ρ = 0.0), Gravity = ConstantGravity(; g = 0.0),
+            Elasticity = el, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el)),
+        ),
+    )
+    phase_ratios = PhaseRatios(JustPIC.CPU, 1, ni)
+    @parallel (@idx ni) _fill_phase!(phase_ratios.center)
+    @parallel (@idx ni .+ 1) _fill_phase!(phase_ratios.vertex)
+    stokes = StokesArrays(CPUBackend, ni)
+    stokes.Q .= Q
+    ρg = @zeros(ni...), @zeros(ni...)
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
+    flow_bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+    flow_bcs!(stokes, flow_bcs)
+    update_halo!(@velocity(stokes)...)
+    # without the mode correction, plain DYREL does not converge here within 1,000 PH passes
+    kwargs = (; verbose_PH = false, verbose_DR = false, iterMax = 2_000, total_iterMax = 2_000, nout = 20, rel_drop = 0.5, linear_viscosity = true, anderson_PH)
+    result = if variational
+        ϕ = RockRatio(CPUBackend, ni)
+        update_rock_ratio!(ϕ, phase_ratios, 0)
+        dyrel = DYREL(CPUBackend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6)
+        solve_VariationalDYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, TEST_IGG; kwargs...)
+    else
+        dyrel = DYREL(CPUBackend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-6)
+        solve_DYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, TEST_IGG; kwargs)
+    end
+    @test result.converged
+    @test stokes.P ≈ fill(Kb * Q, ni) rtol = 1.0e-8
+end
+
 @testset "Variational DYREL volumetric compliance" begin
     # A uniform shift of the retained pressures moves each residual by ϕ.center / ηb,
     # because the continuity residual carries the rock fraction.

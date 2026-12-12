@@ -226,6 +226,8 @@ function _solve_DYREL!(
             update_dτV_α_β!(dyrel)
         end
     end
+    # A box-top free surface makes the domain open, and a uniform pressure shift then pushes on it
+    mode_compliance = flow_bcs.free_surface ? zero(eltype(dyrel.ηb)) : volumetric_compliance_total(dyrel.ηb, weightP)
     # reciprocal viscosity for the 3D edge harmonic means; the stress kernel keeps it current
     η_inv = inv.(stokes.viscosity.η)
 
@@ -415,10 +417,18 @@ function _solve_DYREL!(
                 @timed_section timer "pressure update" begin
                     # update pressure
                     compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
-                    if isnothing(anderson)
-                        @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
-                    else
-                        @. anderson.f = pressure_relaxation * dyrel.γ_eff * stokes.R.RP
+                    isnothing(anderson) || copyto!(anderson.f, stokes.P)
+                    @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
+                    # In a closed domain the momentum equations see only ∇P, so the update above relaxes
+                    # the uniform pressure mode only at the rate 1 - γ_eff/ηb; remove it from the refreshed RP.
+                    if !iszero(mode_compliance)
+                        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
+                        relax_volumetric_mode!(stokes.P, stokes.R.RP, dyrel.ηb, true, pressure_relaxation, mode_compliance; weight = weightP)
+                    end
+                    # Anderson mixes the whole update of the pass, volumetric mode included
+                    if !isnothing(anderson)
+                        @. anderson.f = stokes.P - anderson.f
+                        @. stokes.P -= anderson.f
                         anderson_pressure_update!(stokes.P, anderson, itAA)
                     end
                 end

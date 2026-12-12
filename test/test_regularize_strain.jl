@@ -98,6 +98,21 @@ device(A) = JustRelax.PTArray(backend)(A)
         @test_throws DimensionMismatch regularize_strain!(device(rand(nx + 1, ny)), 0.2, grid, igg; ϕ)
     end
 
+    @testset "crack-band scaling" begin
+        A0 = rand(nx, ny)
+        A = device(A0)
+        crack_band_strain!(A, 0.1, grid)
+        @test Array(A) ≈ A0 .* (√(dx * ly / ny) / 0.1)
+        @test_throws "must be positive" crack_band_strain!(A, 0.0, grid)
+
+        xv = cumsum([0.0; 0.5 .+ rand(nx)])
+        yv = cumsum([0.0; 0.5 .+ rand(ny)])
+        sgrid = Geometry(JustRelax.PTArray(backend), xv, yv)
+        A = device(A0)
+        crack_band_strain!(A, 0.1, sgrid)
+        @test Array(A) ≈ A0 .* sqrt.(diff(xv) .* diff(yv)') ./ 0.1
+    end
+
     finalize_global_grid(; finalize_MPI = false)
 end
 
@@ -112,5 +127,8 @@ end
     Ah = Array(A)
     @test sum(Ah) ≈ 1
     @test Ah[5, 4, 3] < 1 && minimum(Ah) > 0
+    B = device(ones(ni))
+    JR3.crack_band_strain!(B, 0.5, grid)
+    @test all(≈(cbrt(1 / prod(ni)) / 0.5), Array(B))
     finalize_global_grid(; finalize_MPI = false)
 end

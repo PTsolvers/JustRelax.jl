@@ -105,6 +105,9 @@ export tensor_invariant!, accumulate_tensor!, accumulate_vol!
 include("rheology/NonlocalStrain.jl")
 export regularize_strain!
 
+include("rheology/CrackBandStrain.jl")
+export crack_band_strain!
+
 include("stokes/PrincipalStresses.jl")
 export compute_principal_stresses, compute_principal_stresses!, PrincipalStress
 

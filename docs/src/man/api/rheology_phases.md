@@ -17,5 +17,6 @@ Pages = [
     "rheology/StressUpdate.jl",
     "rheology/CapReturnMapping.jl",
     "rheology/NonlocalStrain.jl",
+    "rheology/CrackBandStrain.jl",
 ]
 ```

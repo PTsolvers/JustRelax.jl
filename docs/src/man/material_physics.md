@@ -250,6 +250,22 @@ call, and the effective length grows with time.
 An error is thrown when the residual does not reach `rtol * maximum(abs, EII_pl)` within
 `maxiter` iterations.
 
+### Crack-band scaling
+
+Where the cells are too coarse for `ℓ` to span one, [`crack_band_strain!`](@ref JustRelax.JustRelax2D.crack_band_strain!)
+is the alternative ([Bažant & Oh, 1983](https://doi.org/10.1007/BF02486267)). It takes the
+same place in the time step and needs no solve:
+
+```julia
+particle2centroid!(stokes.EII_pl, pEII, particles)
+crack_band_strain!(stokes.EII_pl, h_ref, grid)
+```
+
+The strain is multiplied by `h / h_ref`, with `h` the geometric mean of the cell widths, so
+the strain bounds of the softening law hold in cells of size `h_ref` and the slip `E h`
+that softens a band is the same at every resolution. Bands stay one cell wide: their
+width, spacing and orientation still depend on the mesh.
+
 ## Multiple phases per cell
 
 With particles, a cell rarely holds a single phase. `PhaseRatios` stores the

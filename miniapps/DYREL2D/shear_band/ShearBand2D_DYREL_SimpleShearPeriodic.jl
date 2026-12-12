@@ -30,7 +30,7 @@ else
 end
 
 # Load script dependencies
-using GeoParams, GLMakie
+using GeoParams, CairoMakie
 
 
 import JustPIC.GridGeometryUtils as GGU
@@ -38,6 +38,14 @@ import JustPIC.GridGeometryUtils as GGU
 
 # HELPER FUNCTIONS ----------------------------------- ----------------------------
 solution(ε, t, G, η) = 2 * ε * η * (1 - exp(-G * t / η))
+# Homogeneous shear with Drucker-Prager yield at zero pressure: the Maxwell curve up to the cohesion,
+# then relaxation to the plateau set by the regularisation viscosity
+function solution_plastic(ε, t, G, η, τy, η_reg)
+    ty = -η / G * log(1 - τy / (2 * ε * η))
+    t ≤ ty && return solution(ε, t, G, η)
+    τ∞ = (2 * ε + τy / η_reg) / (1 / η + 1 / η_reg)
+    return τ∞ + (τy - τ∞) * exp(-G * (1 / η + 1 / η_reg) * (t - ty))
+end
 
 # Initialize phases on the particles
 function init_phases!(phase_ratios, xci, xvi, circle)
@@ -65,7 +73,9 @@ end
 
 
 # MAIN SCRIPT --------------------------------------------------------------------
-function main(igg; nx = 64, ny = 64, figdir = "model_figs", nsteps = 30)
+# `Gi` is the shear modulus of the inclusion; `Gi = 1` gives homogeneous simple shear.
+# Returns the times, the maximum shear stress and the analytical solution for homogeneous shear.
+function main(igg; nx = 64, ny = 64, figdir = "model_figs", nsteps = 30, dt = 1 / 12, Gi = 0.5)
 
     # Physical domain ------------------------------------
     ly = 1.0e0          # domain length in y
@@ -83,10 +93,8 @@ function main(igg; nx = 64, ny = 64, figdir = "model_figs", nsteps = 30)
     C = τ_y                # Cohesion
     η0 = 1.0               # viscosity
     G0 = 1.0               # elastic shear modulus
-    Gi = G0 / 2            # elastic shear modulus perturbation
     εbg = 1.0              # background strain-rate
     η_reg = 1.0e-2         # regularisation "viscosity"
-    dt = η0 / G0 / 6.0 / 2  # assumes Maxwell time of 4
     el_bg = ConstantElasticity(; G = G0, Kb = 5)
     el_inc = ConstantElasticity(; G = Gi, Kb = 5)
     visc = LinearViscous(; η = η0)
@@ -208,14 +216,14 @@ function main(igg; nx = 64, ny = 64, figdir = "model_figs", nsteps = 30)
         t += dt
 
         push!(τII, maximum(stokes.τ.xy))
-        push!(sol, solution(εbg, t, G0, η0))
+        push!(sol, solution_plastic(εbg, t, G0, η0, τ_y, η_reg))
         push!(ttot, t)
 
         println("it = $it; t = $t \n")
 
         # visualisation. The titles name what is actually drawn: the effective
         # viscoelastoplastic viscosity and the accumulated plastic strain rate localise the shear
-        # band, and the bottom-right panel checks τxy against the analytic viscoelastic buildup.
+        # band, and the bottom-right panel checks τxy against the analytical solution for homogeneous shear.
         fig = Figure(size = (1600, 1600), title = "t = $t")
         ax1 = Axis(fig[1, 1], aspect = 1, title = L"\log_{10}(\eta_{vep})", titlesize = 35)
         ax2 = Axis(fig[2, 1], aspect = 1, title = "convergence", titlesize = 35)
@@ -227,7 +235,7 @@ function main(igg; nx = 64, ny = 64, figdir = "model_figs", nsteps = 30)
         ε_pl_floor = eps(eltype(stokes.ε_pl.II))
         h22 = heatmap!(ax3, xci..., Array(log10.(max.(stokes.ε_pl.II, ε_pl_floor))), colormap = :batlow)
         lines!(ax4, ttot, τII, color = :black, label = "numerical")
-        lines!(ax4, ttot, sol, color = :red, label = "viscoelastic")
+        lines!(ax4, ttot, sol, color = :red, label = "homogeneous")
         Colorbar(fig[1, 2], h11)
         axislegend(ax2)
         axislegend(ax4; position = :rb)
@@ -237,19 +245,14 @@ function main(igg; nx = 64, ny = 64, figdir = "model_figs", nsteps = 30)
         save(joinpath(figdir, "$(it).png"), fig)
     end
 
-    return nothing
+    return ttot, τII, sol
 end
 
-n = 64
-nx = n
-ny = n
-figdir = "ShearBands2D_DYREL_SimpleShearPeriodic"
-# NOTE: the global grid is deliberately *not* declared periodic. The x-periodicity of this model
-# is carried entirely by the velocity boundary conditions, which give the seam face its own
-# momentum row. This miniapp runs on a single rank.
-igg = if !(JustRelax.MPI.Initialized())
-    IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
-else
-    igg
+if abspath(PROGRAM_FILE) == @__FILE__
+    nx = ny = 64
+    # NOTE: the global grid is deliberately *not* declared periodic. The x-periodicity of this model
+    # is carried entirely by the velocity boundary conditions, which give the seam face its own
+    # momentum row. This miniapp runs on a single rank.
+    igg = IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
+    @time main(igg; figdir = "ShearBands2D_DYREL_SimpleShearPeriodic", nx = nx, ny = ny)
 end
-@time main(igg; figdir = figdir, nx = nx, ny = ny)

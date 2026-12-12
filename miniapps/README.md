@@ -107,11 +107,13 @@ solver" docs page).
   `Layered_convection2D_DYREL.jl`, `Layered_convection2D_DYREL_refined.jl`; rheology in
   `Layered_rheology.jl`/`GlobalConvection_rheology.jl`).
 - `donea_huerta/DoneaHuerta_DYREL.jl` — Donea & Huerta manufactured solution with a resolution sweep.
+- `channel_flow/PowerLawChannel_DYREL.jl` — power-law flow in a periodic channel against the analytical velocity profile.
+- `variable_viscosity/VariableViscosity_DYREL.jl` — layered flow and viscosity grooves, two analytical solutions with a prescribed viscosity.
 - `rayleigh_taylor/RayleighTaylorRamberg_DYREL.jl` — Rayleigh-Taylor growth rate compared with Ramberg (1968).
 - `shear_band/` — shear localization with DYREL (`ShearBand2D_DYREL.jl`, MPI and
   simple-shear-periodic variants, power-law variant).
 - `shear_heating/Shearheating2D_DYREL.jl` — shear heating with DYREL (rheology in `Shearheating_rheology.jl`).
-- `free_surface_stabilization/` — free-surface models, including `Crameri2D_case1_DYREL.jl`, the topography relaxation of Crameri et al. (2012).
+- `free_surface_stabilization/` — free-surface models, including `Crameri2D_DYREL.jl`, cases 1 and 2 of Crameri et al. (2012).
 - `sinking_block/SinkingBlock2D.jl` — sinking block with DYREL.
 - `subduction/` — subduction with DYREL (`Subduction2D_DYREL.jl`; setup/rheology alongside), and
   the same model pushed by an interior velocity box (`Subduction2D_VelocityBox.jl`, and

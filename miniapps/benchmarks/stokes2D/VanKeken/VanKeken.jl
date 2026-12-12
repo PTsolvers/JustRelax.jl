@@ -223,19 +223,11 @@ function main2D(igg; ny = 64, nx = 64, figdir = "model_figs")
 
     end
 
-    # df = DataFrame(t=trms, Urms=Urms)
-    # CSV.write(joinpath(figdir, "Urms_$(nx)x$(ny).csv"), df)
-
-    return nothing
+    return trms, Urms
 end
 
-figdir = "VanKeken"
-n = 64
-nx = n
-ny = n
-igg = if !(JustRelax.MPI.Initialized())
-    IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
-else
-    igg
+if abspath(PROGRAM_FILE) == @__FILE__
+    nx = ny = length(ARGS) >= 1 ? parse(Int, ARGS[1]) : 64
+    igg = IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
+    main2D(igg; figdir = "VanKeken", nx = nx, ny = ny)
 end
-main2D(igg; figdir = figdir, nx = nx, ny = ny);

@@ -30,15 +30,35 @@ julia --project=miniapps --startup-file=no miniapps/DYREL2D/VanKeken/VanKeken_DY
 ```
 
 The argument is the number of cells in each direction. The APT version is
-`miniapps/benchmarks/stokes2D/VanKeken/VanKeken.jl`.
+`miniapps/benchmarks/stokes2D/VanKeken/VanKeken.jl`; the results below are for DYREL only.
 
 ## Results
 
-![Root-mean-square velocity against time at three resolutions, with the published first peak marked](../../assets/benchmark_van_keken.png)
+![Root-mean-square velocity against time at three resolutions, with a close-up of the first peak and the range of the published values](../../assets/benchmark_van_keken.png)
 
-RESULTS_PENDING
+First peak of the root-mean-square velocity:
+
+| Cells | Time steps to t = 2000 | Peak ``V_{rms}`` | Time of the peak |
+|---|---|---|---|
+| 32² | 183 | 0.003313 | 238.6 |
+| 64² | 355 | 0.003195 | 223.4 |
+| 128² | 847 | 0.003136 | 215.3 |
+| Published | | 0.00289–0.00310 | 206–216 |
+
+The published range covers the four codes of the 1997 study, as tabulated in the
+[fieldstone notes](https://github.com/cedrict/fieldstone/blob/master/benchmark_vaks97.tex).
+From 64² to 128² the peak moves half as much as from 32² to 64², in height and in time.
+At 128² the time of the peak is inside the published range and the
+height is 1% above it.
+
+From t = 0 to 41, ``V_{rms}`` grows at a rate of 0.0106 at 128², against
+0.01094 from linear theory for an infinitesimal perturbation and 0.0110–0.0125 in the
+published runs.
+
+The second peak, near t = 900–1000, has not converged at these resolutions.
 
 ## Notes
 
 DYREL solver, tolerance ``10^{-8}``, particles advected with a second-order Runge-Kutta
-scheme, CPU backend, single process.
+scheme, CPU backend, single process. The time step follows the Courant condition, so it
+shrinks with the cell size: the table shows the combined error in space and time.

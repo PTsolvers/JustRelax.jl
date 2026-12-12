@@ -26,7 +26,7 @@ The decay time is the one used in the
 | Density | 3300 kg/m³ in lid and mantle; ``g`` = 10 m/s² |
 | Initial topography | ``h_0\cos(2\pi x/2800\ \mathrm{km})`` |
 | Boundary conditions | Free slip on the sides, no slip at the bottom, free surface |
-| Time | 100 kyr with a fixed step of 1 kyr |
+| Time | 100 kyr with a fixed step of 0.5 to 2 kyr; the script uses 1 kyr |
 
 The air is not part of the solve: [variational Stokes](../variational_stokes.md) removes
 it, and a marker chain tracks the surface.
@@ -34,15 +34,37 @@ it, and a marker chain tracks the surface.
 ## How to run
 
 ```sh
-julia --project=miniapps --startup-file=no miniapps/DYREL2D/free_surface_stabilization/Crameri2D_case1_DYREL.jl
+julia --project=miniapps --startup-file=no miniapps/DYREL2D/free_surface_stabilization/Crameri2D_DYREL.jl
 ```
 
 ## Results
 
 ![Maximum topography against time: numerical values and the analytical exponential decay from 7 km](../../assets/benchmark_crameri_case1.png)
 
-RESULTS_PENDING
+The figure is the 256 × 128 run with a 0.5 kyr step. Errors are against the analytical
+decay, over the whole run and at 14 kyr, where the analytical height is 2723 m:
+
+| Cells | Time step | Maximum error | Error at 14 kyr |
+|---|---|---|---|
+| 64 × 32 | 1 kyr | 63 m | 49 m |
+| 128 × 64 | 2 kyr | 99 m | 96 m |
+| 128 × 64 | 1 kyr | 49 m | 48 m |
+| 128 × 64 | 0.5 kyr | 42 m | 26 m |
+| 256 × 128 | 1 kyr | 91 m | 88 m |
+| 256 × 128 | 0.5 kyr | 56 m | 53 m |
+
+The numerical topography follows the analytical curve to within 1.4% of the initial 7 km
+in every run. It is too high, which is what the stabilization would give: the
+free-surface term treats the surface motion implicitly, which is first-order accurate in
+time and slows the decay.
+
+The error falls with the time step but not with the cell size: at equal steps the
+256 × 128 runs are less accurate than the 128 × 64 runs. The table therefore shows
+agreement with the solution, not grid convergence. The late decay is also too slow: at 100 kyr
+the runs retain 20–36 m, against 8 m in the analytical solution.
 
 ## Notes
 
 Variational DYREL solver, tolerance ``10^{-6}``, CPU backend, single process.
+Repeated runs are not identical: two 64 × 32 runs gave maximum
+errors of 63 m and 79 m.

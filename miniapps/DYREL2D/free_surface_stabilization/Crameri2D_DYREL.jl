@@ -1,8 +1,8 @@
-# Crameri et al. (2012, Geophys. J. Int. 189, 38-54), case 1: relaxation of topography, solved with
-# variational DYREL and a marker-chain free surface.
-# A 100 km thick stiff lid over a weaker mantle carries a 7 km cosine topography, which relaxes as
-#   h(t) = 7 km · exp(-t / 14825 yr).
-# Run with `julia --project=miniapps --startup-file=no <this file>`.
+# Crameri et al. (2012, Geophys. J. Int. 189, 38-54), cases 1 and 2, solved with variational DYREL and
+# a marker-chain free surface. Both have a 100 km thick stiff lid over a weaker mantle.
+# Case 1: a 7 km cosine topography relaxes as h(t) = 7 km · exp(-t / 14825 yr).
+# Case 2: a buoyant blob, 50 km in radius, rises below a flat lid and lifts the surface.
+# Run with `julia --project=miniapps --startup-file=no <this file> [case]`.
 # Select the backend with ENV["JULIA_JUSTRELAX_BACKEND"] (CPU, CUDA or AMDGPU).
 
 const backend_name = get(ENV, "JULIA_JUSTRELAX_BACKEND", "CPU")
@@ -47,11 +47,11 @@ const kyr = 1.0e3 * 365.25 * 3600 * 24
 
 topography_solution(t) = 7.0e3 * exp(-t / (14.825 * kyr))
 
-# 1: air, 2: lid, 3: mantle; `surface` holds the elevation at the cell vertices
-function init_phases!(phases, particles, surface, x0, dx)
+# 1: air, 2: lid, 3: mantle, 4: blob of radius `r_blob`; `surface` holds the elevation at the cell vertices
+function init_phases!(phases, particles, surface, x0, dx, r_blob)
     ni = size(phases)
 
-    @parallel_indices (i, j) function _init_phases!(phases, px, py, index, surface, x0, dx)
+    @parallel_indices (i, j) function _init_phases!(phases, px, py, index, surface, x0, dx, r_blob)
         @inbounds for ip in cellaxes(phases)
             @index(index[ip, i, j]) == 0 && continue
 
@@ -60,15 +60,19 @@ function init_phases!(phases, particles, surface, x0, dx)
             ω = (x - x0) / dx - (i - 1)
             h = surface[i] * (1 - ω) + surface[i + 1] * ω
             @index phases[ip, i, j] = y > h ? 1.0 : (y > -100.0e3 ? 2.0 : 3.0)
+            (x - 1400.0e3)^2 + (y + 400.0e3)^2 < r_blob^2 && (@index phases[ip, i, j] = 4.0)
         end
         return nothing
     end
 
-    return @parallel (@idx ni) _init_phases!(phases, particles.coords..., particles.index, surface, x0, dx)
+    return @parallel (@idx ni) _init_phases!(phases, particles.coords..., particles.index, surface, x0, dx, r_blob)
 end
 
-# Returns the times [yr], the maximum topography [m] and the analytical solution [m].
-function main(igg; nx = 128, ny = 64, dt = 1.0 * kyr, ttot = 100.0 * kyr, figdir = "Crameri2012_case1")
+# Returns the times [yr] and the maximum topography [m].
+function main(
+        igg; case = 1, nx = 128, ny = 64, dt = (case == 1 ? 1.0 : 20.0) * kyr,
+        ttot = (case == 1 ? 100.0 : 2.0e4) * kyr, figdir = "Crameri2012_case$(case)"
+    )
 
     # Physical domain: 700 km of rock below y = 0 and 100 km of air above
     thick_air = 100.0e3
@@ -87,17 +91,17 @@ function main(igg; nx = 128, ny = 64, dt = 1.0 * kyr, ttot = 100.0 * kyr, figdir
         CompositeRheology = CompositeRheology((LinearViscous(; η = η),)),
         Gravity = ConstantGravity(; g = 10.0),
     )
-    rheology = (material(1, 0.0, 1.0e18), material(2, 3.3e3, 1.0e23), material(3, 3.3e3, 1.0e21))
+    rheology = (material(1, 0.0, 1.0e18), material(2, 3.3e3, 1.0e23), material(3, 3.3e3, 1.0e21), material(4, 3.2e3, 1.0e20))
     air_phase = 1
 
     # Free surface and particles -------------------------
-    surface = PTArray(backend)([7.0e3 * cos(2π * x / lx) for x in xvi[1]])
+    surface = PTArray(backend)([(case == 1) * 7.0e3 * cos(2π * x / lx) for x in xvi[1]])
     chain = init_markerchain(backend_JP, 100, 15, 200, xvi[1], surface)
 
     particles = init_particles(backend_JP, 60, 80, 40, grid.xi_vel...)
     pPhases, = init_cell_arrays(particles, Val(1))
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
-    init_phases!(pPhases, particles, surface, origin[1], di[1])
+    init_phases!(pPhases, particles, surface, origin[1], di[1], case == 2 ? 50.0e3 : 0.0)
     update_phase_ratios!(phase_ratios, particles, pPhases)
 
     ϕ = RockRatio(backend, ni)
@@ -150,24 +154,24 @@ function main(igg; nx = 128, ny = 64, dt = 1.0 * kyr, ttot = 100.0 * kyr, figdir
 
         push!(times, it * dt)
         push!(topography, maximum(chain.h_vertices))
-        rem(it, 10) == 0 && println("t = $(it * dt / kyr) kyr: h = $(topography[end]) m, analytical $(topography_solution(it * dt)) m")
+        rem(it, 10) == 0 && println("t = $(it * dt / kyr) kyr: h = $(topography[end]) m")
     end
 
     if !isnothing(figdir)
         take(figdir)
         fig = Figure(size = (800, 600))
         ax = Axis(fig[1, 1]; xlabel = "t [kyr]", ylabel = "maximum topography [km]")
-        lines!(ax, times ./ kyr, topography_solution.(times) ./ 1.0e3; label = "analytical", linewidth = 3, color = :black)
+        case == 1 && lines!(ax, times ./ kyr, topography_solution.(times) ./ 1.0e3; label = "analytical", linewidth = 3, color = :black)
         scatter!(ax, times ./ kyr, topography ./ 1.0e3; label = "variational DYREL")
-        axislegend(ax; position = :rt)
-        save(joinpath(figdir, "Crameri2012_case1.png"), fig)
+        axislegend(ax; position = case == 1 ? :rt : :rb)
+        save(joinpath(figdir, "Crameri2012_case$(case).png"), fig)
     end
 
-    return times ./ (1.0e-3 * kyr), topography, topography_solution.(times)
+    return times ./ (1.0e-3 * kyr), topography
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     nx, ny = 128, 64
     igg = IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
-    main(igg; nx = nx, ny = ny)
+    main(igg; case = parse(Int, get(ARGS, 1, "1")), nx = nx, ny = ny)
 end

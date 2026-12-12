@@ -5,6 +5,11 @@
 # It uses a Drucker-Prager material model and compares the simulated stress
 # evolution with the analytical response of a Maxwell material.
 #
+# The setup is non-dimensional, with pure shear, no
+# gravity, and an elastic inclusion as the seed. It differs from the ASPECT shear-band
+# benchmarks after Kaus (2010) and Gerya (2019), which use dimensional parameters and a
+# weak viscous inclusion, so the results are not directly comparable.
+#
 # A higher-resolution run shows the localized shear-band evolution:
 #
 # ![Animated shear-band evolution: the stress, plastic-strain and strain-rate fields develop conjugate shear bands that cross the domain from the inclusion, and the stress history departs from the analytical Maxwell curve once the material yields](../assets/movies/DP_nx2058_2D.gif)

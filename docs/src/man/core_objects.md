@@ -5,6 +5,13 @@ once at the start of a script and threaded through the solver calls. This
 page introduces them; the field-by-field listing lives in each type's own
 docstring.
 
+![Object map: Geometry sizes StokesArrays, the Stokes iteration parameters, PhaseRatios, ThermalArrays and PTThermalCoeffs; these, the boundary conditions, the GeoParams rheology and the JustPIC phase ratios are the arguments of the Stokes solvers and of heatdiffusion_PT!](../assets/core_objects_map.svg)
+
+*How the core objects feed the Stokes and heat solvers; the grid is also passed to both solvers.*
+
+The rheology is a tuple of GeoParams `SetMaterialParams`, one per phase, and the
+boundary conditions are described in [Boundary conditions](boundary_conditions.md).
+
 ## StokesArrays
 
 `StokesArrays` holds everything the Stokes solver reads and writes:
@@ -73,7 +80,9 @@ off-diagonal (shear) components live at cell vertices; in 3D they live on
 edges (for example, `τ.xy` has size `(nx + 1, ny + 1, nz)`). Velocity and
 flux components live on the cell faces they cross.
 
-![Staggered grid stencil](../assets/staggered_grid_stencil.png)
+![Staggered-grid cell in 2D and 3D: pressure, temperature and normal stress at the cell center, shear stress at vertices (2D) or edge midpoints (3D), and each velocity component on the faces normal to it](../assets/staggered_grid_stencil.svg)
+
+*Staggered-grid layout of a 2D and a 3D cell.*
 
 This is also the layout `PhaseRatios` and the grid coordinates returned by
 [`Geometry`](@ref) (`xci` vs. `xvi`) follow — see [Grid generation](@ref).

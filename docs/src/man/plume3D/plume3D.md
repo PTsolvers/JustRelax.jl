@@ -2,6 +2,12 @@
 
 A thermal plume rising through a layered lithosphere. The complete, runnable script is at [`miniapps/convection/Plume3D/Plume3D.jl`](https://github.com/PTsolvers/JustRelax.jl/blob/main/miniapps/convection/Plume3D/Plume3D.jl); the sections below walk through it.
 
+The hot plume rises from the base of the box toward the cold lithosphere:
+
+![Cut-away view of the 3D box colored by temperature from about 290 K at the cold surface to 1900 K, with a narrow hot plume rising from the base toward the lithosphere](../../assets/Plume3D.png)
+
+*Temperature in a cut-away view of the 3D model.*
+
 # Initialize packages
 
 Load JustRelax and define the backend. Set `isCUDA = true` to run on a CUDA GPU, or load AMDGPU.jl and use `AMDGPUBackend` for an AMD GPU.
@@ -360,6 +366,3 @@ save_vtk(
     t = t
 )
 ```
-
-### Model snapshot
-![](../../assets/Plume3D.png)

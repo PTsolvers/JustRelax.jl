@@ -60,6 +60,33 @@ The package relies on other packages as building blocks and parallelisation tool
 
 Current publications, outreach and news can be found on the [GPU4GEO website](https://GPU4GEO.org).
 
+## Examples
+
+```@raw html
+<div class="jr-gallery">
+  <a href="man/subduction2D/subduction2D"><img src="./assets/Subduction2D_990.png" alt="Temperature, phase, strain rate and viscosity fields of the 2D subduction model"><span>Subduction 2D</span></a>
+  <a href="man/plume3D/plume3D"><img src="./assets/Plume3D.png" alt="Rising mantle plume in the 3D plume model"><span>Plume 3D</span></a>
+  <a href="man/ShearBand2D"><img src="./assets/ShearBand2D_thumbnail.png" alt="Conjugate shear bands in the second invariant of the strain rate, 2D visco-elasto-plastic shear-band model"><span>Shear bands</span></a>
+  <a href="man/Blankenbach"><img src="./assets/Blankenbach_resolution_study.png" alt="Resolution study of the Blankenbach thermal convection benchmark"><span>Blankenbach benchmark</span></a>
+</div>
+<style>
+.jr-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; margin: 16px 0; }
+.jr-gallery a { display: block; border: 1px solid var(--vp-c-divider); border-radius: 8px; overflow: hidden; text-decoration: none; }
+.jr-gallery a:hover { border-color: var(--vp-c-brand); }
+.jr-gallery img { width: 100%; height: 160px; object-fit: cover; display: block; }
+.jr-gallery span { display: block; padding: 8px 12px; color: var(--vp-c-text-1); font-weight: 500; }
+</style>
+```
+
+## Which solver?
+
+| Solver | Entry point | Use it for |
+|---|---|---|
+| Stokes | `solve!` | Visco-elasto-plastic Stokes flow with the accelerated pseudo-transient method and constant damping coefficients ([equations](man/equations_APT.md), [API](man/api/stokes.md)). |
+| Variational Stokes | `solve_VariationalStokes!` | Free surfaces tracked by a marker chain, with partly filled cells weighted by their rock ratio ([Variational Stokes](man/variational_stokes.md)). |
+| DYREL | `solve_DYREL!`, `solve_VariationalDYREL!` | Stokes flow with self-tuning damping coefficients; experimental ([DYREL](man/DYREL.md)). |
+| Thermal diffusion | `heatdiffusion_PT!` | Heat diffusion with radiogenic, shear and adiabatic heating sources ([equations](man/equations_basic.md), [API](man/api/thermal.md)). |
+
 ## How to Install JustRelax.jl?
 
 To install JustRelax.jl, one can simply add it using the Julia package manager by running the following command in the Julia REPL:

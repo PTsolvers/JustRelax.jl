@@ -34,6 +34,14 @@ using JustRelax.JustRelax3D
 
 :::
 
+Each submodule initializes its own ParallelStencil environment. A script that defines its own
+`@parallel` kernels calls `@init_parallel_stencil` with the matching backend and dimension, as in the
+miniapps.
+
+![Decision table: for CPU, Nvidia and AMD GPUs, the packages to load, the JustRelax and JustPIC backend tags, and for 2D and 3D the JustRelax submodule and the @init_parallel_stencil call with Threads, CUDA or AMDGPU and dimension 2 or 3](../assets/backend_selection.svg)
+
+*Packages, backend tags, submodule and ParallelStencil initialization for each backend and dimension.*
+
 ## Particle backend
 
 Particle advection is delegated to [JustPIC.jl](https://github.com/JuliaGeodynamics/JustPIC.jl), which dispatches on [KernelAbstractions.jl](https://github.com/JuliaGPU/KernelAbstractions.jl) backends. JustPIC binds no vendor tag of its own: `JustPIC.CPU` is KernelAbstractions' `CPU`, and the GPU tags come from CUDA.jl and AMDGPU.jl. Scripts therefore keep the JustRelax and the JustPIC backend in two separate constants:

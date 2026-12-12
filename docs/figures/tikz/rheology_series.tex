@@ -1,0 +1,60 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+\usepackage{amsmath, bm}
+\usetikzlibrary{decorations.pathmorphing, decorations.pathreplacing}
+
+% Dashpot from (#1) to (#2) along x, piston at the midpoint.
+\newcommand{\dashpot}[2]{%
+  \draw (#1) -- ++(0.55, 0) coordinate (dpL);
+  \draw (dpL) ++(0, 0.3) -- ++(0, -0.6) -- ++(0.9, 0) (dpL) ++(0, 0.3) -- ++(0.9, 0);
+  \draw (dpL) ++(0.55, 0.22) -- ++(0, -0.44) (dpL) ++(0.55, 0) -- (#2);
+}
+
+\begin{document}
+\begin{tikzpicture}
+  % stress applied at both ends
+  \draw[-{Stealth}] (0, 0) -- (-0.8, 0) node[left] {$\bm{\tau}$};
+  \fill[jrtext] (0, 0) circle (0.05);
+
+  % viscous: dashpot
+  \begin{scope}[jrblue]
+    \dashpot{0, 0}{2.0, 0}
+    \node[above, text = jrblue] at (1.0, 0.45) {$\eta_{\text{eff}}$};
+    \node[below, text = jrtext] at (1.0, -1.1) {${\dot{\bm{\varepsilon}}}^{\text{viscous}}$};
+  \end{scope}
+
+  % elastic: spring
+  \begin{scope}[jrgreen]
+    \draw (2.0, 0) -- (2.4, 0);
+    \draw[decorate, decoration = {zigzag, segment length = 2.6mm, amplitude = 2.2mm}]
+      (2.4, 0) -- (3.6, 0);
+    \draw (3.6, 0) -- (4.0, 0);
+    \node[above, text = jrgreen] at (3.0, 0.45) {$G$};
+    \node[below, text = jrtext] at (3.0, -1.1) {${\dot{\bm{\varepsilon}}}^{\text{elastic}}$};
+  \end{scope}
+
+  % plastic: friction slider in parallel with the regularization dashpot
+  \begin{scope}[jrred]
+    \draw (4.0, 0) -- (4.4, 0) (4.4, 0.55) -- (4.4, -0.55);
+    \draw (6.4, 0.55) -- (6.4, -0.55) (6.4, 0) -- (6.8, 0);
+    % slider
+    \draw (4.4, 0.55) -- (5.05, 0.55);
+    \draw (5.05, 0.25) rectangle (5.55, 0.85);
+    \draw[line width = 1.4pt] (5.7, 0.15) -- (5.7, 0.95);
+    \draw (5.7, 0.55) -- (6.4, 0.55);
+    % regularization dashpot
+    \dashpot{4.4, -0.55}{6.4, -0.55}
+    \node[above, text = jrred] at (5.4, 0.9) {$F$, $\dot\lambda$};
+    \node[right, text = jrred, font = \small] at (6.45, -0.75) {$\eta_{\text{reg}}$};
+    \node[below, text = jrtext] at (5.4, -1.1) {${\dot{\bm{\varepsilon}}}^{\text{plastic}}$};
+  \end{scope}
+
+  \fill[jrtext] (6.8, 0) circle (0.05);
+  \draw[-{Stealth}] (6.8, 0) -- (7.6, 0) node[right] {$\bm{\tau}$};
+
+  \draw[decorate, decoration = {brace, mirror, amplitude = 5pt}] (0, -1.75) -- (6.8, -1.75)
+    node[midway, below = 6pt] {${\dot{\bm{\varepsilon}}} =
+      {\dot{\bm{\varepsilon}}}^{\text{viscous}} + {\dot{\bm{\varepsilon}}}^{\text{elastic}}
+      + {\dot{\bm{\varepsilon}}}^{\text{plastic}}$};
+\end{tikzpicture}
+\end{document}

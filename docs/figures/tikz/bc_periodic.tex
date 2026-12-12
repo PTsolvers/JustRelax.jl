@@ -1,0 +1,52 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+\usepackage[T1]{fontenc}
+
+% One row of cells along a periodic x direction (left/right pair). Vy sits at
+% cell centers in x with a ghost column at each end; Vx sits on the vertical
+% cell faces, with Vx[1] and Vx[end] on the two walls.
+\tikzset{
+  vynode/.style = {fill = jrblue, draw = none, circle, minimum size = 6pt, inner sep = 0pt},
+  vxnode/.style = {fill = jrred, draw = none, circle, minimum size = 6pt, inner sep = 0pt},
+  copy/.style   = {draw = jrgreen, line width = 1pt, -{Stealth[length = 6pt]}},
+  wall/.style   = {draw = jrtext, line width = 2pt},
+  idx/.style    = {font = \scriptsize\ttfamily, text = jrtext},
+}
+
+\begin{document}
+\begin{tikzpicture}[x = 1.5cm, y = 1.5cm]
+  % ghost columns
+  \foreach \x in {-1, 5} {
+    \fill[jrtext, opacity = 0.12] (\x, 0) rectangle ++(1, 1);
+    \draw[hidden] (\x, 0) rectangle ++(1, 1);
+  }
+  \draw[cell] (0, 0) -- (2.3, 0) (0, 1) -- (2.3, 1) (2.7, 0) -- (5, 0) (2.7, 1) -- (5, 1);
+  \foreach \x in {1, 2, 3, 4} \draw[cell] (\x, 0) -- (\x, 1);
+  \node at (2.5, 0.5) {$\cdots$};
+  \draw[wall] (0, -0.12) -- (0, 1.12);
+  \draw[wall] (5, -0.12) -- (5, 1.12);
+  \node[font = \scriptsize\ttfamily, above] at (0, 1.12) {left};
+  \node[font = \scriptsize\ttfamily, above] at (5, 1.12) {right};
+
+  % Vy at cell centers
+  \foreach \x/\l in {-0.5/1, 0.5/2, 1.5/3, 3.5/end-2, 4.5/end-1, 5.5/end} {
+    \node[vynode] at (\x, 0.5) {};
+    \node[idx, below = 3pt] at (\x, 0.5) {\l};
+  }
+  % Vx on the walls
+  \node[vxnode] at (0, 0.5) {};
+  \node[vxnode] at (5, 0.5) {};
+
+  % ghost copies
+  \draw[copy] (4.5, 1.05) to[out = 140, in = 40] node[pos = 0.5, above, font = \small, text = jrtext]
+    {\texttt{Vy[1] = Vy[end-1]}} (-0.5, 1.05);
+  \draw[copy] (0.5, -0.05) to[out = -40, in = -140] node[pos = 0.5, below, font = \small, text = jrtext]
+    {\texttt{Vy[end] = Vy[2]}} (5.5, -0.05);
+  % legend
+  \begin{scope}[shift = {(-0.9, -1.55)}, every node/.style = {right, font = \small, text = jrtext}]
+    \node[vynode] at (0, 0) {}; \node at (0.15, 0) {$V_y$, with one ghost column at each end};
+    \node[vxnode] at (0, -0.35) {};
+    \node at (0.15, -0.35) {$V_x$ on the walls: \texttt{Vx[1] = Vx[end]}, one plane with one unknown};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

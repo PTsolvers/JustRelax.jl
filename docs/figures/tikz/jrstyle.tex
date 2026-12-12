@@ -1,0 +1,27 @@
+% Shared TikZ style for the JustRelax.jl documentation figures.
+% Figures have a transparent background and must read on both the light and
+% the dark Vitepress theme: use mid-saturation colors and the gray `jrtext`
+% for text and lines, never pure black or white.
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, calc, positioning}
+
+% Colors from docs/src/.vitepress/theme/style.css
+\definecolor{jrgreen}{HTML}{40A52F}   % --vp-c-brand
+\definecolor{jrblue}{HTML}{4063D8}    % --julia-blue
+\definecolor{jrred}{HTML}{CB3C33}     % --julia-red
+\definecolor{jrpurple}{HTML}{9558B2}  % --julia-purple
+\definecolor{jrtext}{HTML}{7A7A7A}    % text and outlines
+
+\tikzset{
+  every picture/.style = {line width = 0.8pt, draw = jrtext, text = jrtext,
+    line cap = round, line join = round},
+  cell/.style          = {draw = jrtext, line width = 1pt},
+  hidden/.style        = {draw = jrtext, dashed, line width = 0.6pt},
+  center node/.style   = {fill = jrgreen, draw = none, minimum size = 6pt,
+    inner sep = 0pt, rectangle},
+  vertex node/.style   = {fill = jrpurple, draw = none, minimum size = 6pt,
+    inner sep = 0pt, circle},
+  vx/.style            = {draw = jrred, line width = 2.4pt, line cap = butt},
+  vy/.style            = {draw = jrblue, line width = 2.4pt, line cap = butt},
+  vz/.style            = {draw = jrgreen!70!jrblue, line width = 2.4pt, line cap = butt},
+}

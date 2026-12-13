@@ -51,6 +51,7 @@ the corresponding page.
 - `sinking_block/` — dense block sinking through a viscous medium (`SinkingBlock2D.jl`,
   and a WENO5-advection variant).
 - `slab_detachment/SlabDetachment2D_DYREL.jl` — Schmalholz (2011) slab detachment with DYREL: necking width of a power-law slab against time.
+- `tosi/Tosi2D_DYREL.jl` — Tosi et al. (2015) viscoplastic thermal convection, cases 1 and 2, solved with DYREL; steady-state diagnostics vs published values.
 - `solcx/`, `solkz/`, `solvi/` — SolCx, SolKz, SolVi analytical Stokes solutions used
   as convergence benchmarks (each folder has the driver, the analytical `_solution.jl`,
   and a `viz*.jl` plotting script; `SolViEl.jl` adds elasticity).

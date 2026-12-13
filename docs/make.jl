@@ -166,7 +166,7 @@ makedocs(;
             "Latent heat" => "man/benchmarks/LatentHeat.md",
             "Blankenbach" => "man/benchmarks/Blankenbach.md",
             "van Keken" => "man/benchmarks/VanKeken.md",
-            "Crameri et al., case 1" => "man/benchmarks/Crameri.md",
+            "Crameri et al., cases 1-2" => "man/benchmarks/Crameri.md",
             "Shear Bands" => "man/benchmarks/ShearBand2D.md",
         ],
         "Publications" => "man/publications.md",

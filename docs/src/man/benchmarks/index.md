@@ -22,7 +22,7 @@ run them from the repository root with
 | [van Keken thermochemical](VanKeken.md) | 2D | DYREL | First Vrms peak vs published range | Page available |
 | [Rayleigh-Taylor, free surface](RayleighTaylorFreeSurface.md) | 2D | Variational | Drunken-sailor instability with and without stabilization | Page available |
 | [Crameri et al., case 1](Crameri.md) | 2D | Variational | Topography relaxation vs analytical decay | Page available |
-| Crameri et al., case 2 | 2D | Variational | Dynamic topography vs published range | Planned |
+| [Crameri et al., case 2](Crameri.md) | 2D | Variational | Dynamic topography vs published curves | Page available |
 | [Sinking block](SinkingBlock.md) | 2D | APT, DYREL | Sinking velocity vs viscosity contrast | Page available |
 | [Viscoelastic stress build-up](StressBuildUp.md) | 2D | APT, DYREL | Stress vs analytical Maxwell curve | Page available |
 | [Viscoelastic-plastic shear bands](ShearBand2D.md) | 2D | APT, DYREL, variational | Shear-band pattern, stress vs Maxwell curve | Page available |

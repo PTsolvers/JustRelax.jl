@@ -115,7 +115,7 @@ Status on 2026-12-12:
 |---|---|---|
 | 1 | Section, overview page, moved pages | |
 | 2 | SolCx, SolKz, SolVi, Burstedde, Taylor-Green | |
-| 3 | Sinking block, viscoelastic stress build-up, latent heat, van Keken (DYREL), Crameri case 1, simple shear, shear-band parameters (setup differs from ASPECT, stated on the page), Rayleigh-Taylor with free surface | van Keken with APT, Crameri case 2 |
+| 3 | Sinking block, viscoelastic stress build-up, latent heat, van Keken (DYREL), Crameri cases 1-2, simple shear, shear-band parameters (setup differs from ASPECT, stated on the page), Rayleigh-Taylor with free surface | van Keken with APT |
 | 4 | Rayleigh-Taylor growth rate, viscoelastic relaxation, Donea & Huerta, power-law channel flow, layered flow, viscosity grooves, regression tests (`test_dyrel_analytical2D.jl`) | The rest |
 | 5-7 | | All |
 

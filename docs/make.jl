@@ -164,6 +164,7 @@ makedocs(;
             "Viscoelastic relaxation" => "man/benchmarks/ViscoelasticRelaxation.md",
             "Viscoelastoplastic simple shear" => "man/benchmarks/SimpleShear.md",
             "Latent heat" => "man/benchmarks/LatentHeat.md",
+            "Onset of convection" => "man/benchmarks/OnsetOfConvection.md",
             "Blankenbach" => "man/benchmarks/Blankenbach.md",
             "van Keken" => "man/benchmarks/VanKeken.md",
             "Crameri et al., case 1" => "man/benchmarks/Crameri.md",

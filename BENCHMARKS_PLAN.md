@@ -45,7 +45,7 @@ chamber.
 
 | ASPECT benchmark | What is needed | Reference quantity |
 |---|---|---|
-| Onset of convection | Blankenbach script with a small sinusoidal perturbation, short run, scan Ra | Critical Ra (≈ 779.27 for free-slip, aspect ratio √2 cell) from the sign of the Vrms growth rate |
+| Onset of convection | Blankenbach script with a small sinusoidal perturbation, short run, scan Ra | Critical Ra from the sign of the Vrms growth rate: 8π⁴ ≈ 779.27 for a unit-aspect cell, 27π⁴/4 ≈ 657.51 for a √2 cell (free slip) |
 | Tosi et al. (2015), cases 1-2 (and 3-5 if cheap) | Blankenbach script plus a custom temperature/depth-dependent viscosity with a plastic stress limiter | Nu, Vrms, min/max viscosity tables |
 | Newton set: Tosi et al. | Same as above | Reuse page |
 | Rayleigh-Taylor instability (free slip) | Two-layer setup from the van Keken script | Analytical growth rate (Ramberg 1968) |
@@ -123,7 +123,7 @@ Status on 2026-12-12:
 | 1 | Section, overview page, moved pages | |
 | 2 | SolCx, SolKz, SolVi, Burstedde, Taylor-Green | |
 | 3 | Sinking block, viscoelastic stress build-up, latent heat, van Keken, Crameri case 1, simple shear, shear-band parameters (setup differs from ASPECT, stated on the page), Rayleigh-Taylor with free surface | Crameri case 2 |
-| 4 | Rayleigh-Taylor growth rate, viscoelastic relaxation, Donea & Huerta, power-law channel flow, layered flow, viscosity grooves, regression tests (`test_dyrel_analytical2D.jl`) | The rest |
+| 4 | Rayleigh-Taylor growth rate, viscoelastic relaxation, Donea & Huerta, power-law channel flow, layered flow, viscosity grooves, onset of convection, regression tests (`test_dyrel_analytical2D.jl`) | The rest |
 | 5-7 | | All |
 
 Open, to meet the DYREL-only rule:

@@ -41,7 +41,7 @@ else
     JustPIC.CPU
 end
 
-using GeoParams
+using GeoParams, CairoMakie
 
 # with k = π/a; the growth rate is in units of κ/ly²
 Ra_critical(a) = (π^2 / a^2 + π^2)^3 / (π^2 / a^2)
@@ -55,7 +55,7 @@ end
 # Returns the numerical and the analytical growth rate, in units of κ/ly²
 function convection_onset_DYREL(;
         Ra = 1.0e3, aspect = 1.0, ny = 32, nx = round(Int, aspect * ny), amplitude = 1.0e-2,
-        dt_nd = 2.5e-4, nt = 40, ϵ = 1.0e-8, init_MPI = true, finalize_MPI = false
+        dt_nd = 2.5e-4, nt = 40, ϵ = 1.0e-8, init_MPI = true, finalize_MPI = false, figdir = nothing
     )
     ni = nx, ny
     ly = 1.0e6
@@ -137,6 +137,20 @@ function convection_onset_DYREL(;
         @views thermal.T[2:(end - 1), 2:(end - 1)] .= T_WENO
         thermal_bcs!(thermal, thermal_bc)
     end
+
+    if !isnothing(figdir)
+        take(figdir)
+        x, y = xci[1] ./ ly, xci[2] ./ ly .+ 1
+        T = Array(thermal.T)[2:(end - 1), 2:(end - 1)]
+        δT = [(T[i, j] - Ttop) / ΔT - (1 - y[j]) for i in eachindex(x), j in eachindex(y)]
+        fig = Figure(size = (800, 500))
+        ax = Axis(fig[1, 1]; aspect = DataAspect(), title = "Ra = $(round(Ra; digits = 1)), t = $(nt * dt_nd) h²/κ", xlabel = "x / h", ylabel = "y / h")
+        hm = heatmap!(ax, x, y, δT; colormap = :vik)
+        Colorbar(fig[1, 2], hm; label = "temperature perturbation / ΔT")
+        s = 1:4:nx, 1:4:ny
+        arrows2d!(ax, x[s[1]], y[s[2]], Array(Vx_c)[s...], Array(Vy_c)[s...]; lengthscale = 0.1 / maximum(abs, Vy_c), align = :center, color = :black)
+        save(joinpath(figdir, "ConvectionOnset_DYREL.png"), fig)
+    end
     finalize_global_grid(; finalize_MPI = finalize_MPI)
 
     # the first half of the run is discarded as the transient
@@ -154,9 +168,33 @@ function convection_onset_sweep(; aspect = 1.0, Ras = Ra_critical(aspect) .* (0.
     return Ras, σ, Ra_c
 end
 
+# Growth rate against Ra, and critical Ra against the wavelength λ = 2·aspect, for each aspect ratio
+function convection_onset_figure(; aspects = (1.0, √2), figdir = "ConvectionOnset_DYREL", kwargs...)
+    take(figdir)
+    fig = Figure(size = (1000, 450))
+    ax1 = Axis(fig[1, 1]; xlabel = "Ra", ylabel = "growth rate [κ/h²]")
+    ax2 = Axis(fig[1, 2]; xlabel = "wavelength λ / h", ylabel = "critical Ra")
+    λ = range(1, 6; length = 200)
+    lines!(ax2, λ, Ra_critical.(λ ./ 2); color = :black, label = "linear stability")
+    results = map(enumerate(aspects)) do (n, aspect)
+        Ras, σ, Ra_c = convection_onset_sweep(; aspect, kwargs...)
+        label = "aspect ratio $(round(aspect; digits = 3))"
+        Ra = range(extrema(Ras)...; length = 2)
+        lines!(ax1, Ra, growth_rate.(Ra, aspect); color = Cycled(n), label)
+        scatter!(ax1, collect(Ras), collect(σ); color = Cycled(n))
+        scatter!(ax2, [2aspect], [Ra_c]; color = Cycled(n), label)
+        Ras, σ, Ra_c
+    end
+    hlines!(ax1, 0; color = :gray, linestyle = :dash)
+    axislegend(ax1; position = :lt)
+    axislegend(ax2; position = :ct)
+    save(joinpath(figdir, "ConvectionOnset_DYREL_sweep.png"), fig)
+    return results
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
-    for aspect in (1.0, √2)
-        Ras, σ, Ra_c = convection_onset_sweep(; aspect)
+    convection_onset_DYREL(; Ra = 1.2 * Ra_critical(√2), aspect = √2, figdir = "ConvectionOnset_DYREL")
+    for (aspect, (Ras, σ, Ra_c)) in zip((1.0, √2), convection_onset_figure())
         for (Ra, s) in zip(Ras, σ)
             println("aspect = $aspect, Ra = $Ra: growth rate = $s κ/h², analytical = $(growth_rate(Ra, aspect)) κ/h²")
         end

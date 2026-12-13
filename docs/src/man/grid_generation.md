@@ -74,6 +74,33 @@ grid = Geometry(Array, xv, yv; distributed = false)
 grid.xvi[1]
 ```
 
+The example below compares a uniform grid with a nonuniform one that is refined
+around `x = 0.5` and towards the top boundary, both built from vertex coordinates:
+
+```@example spacing
+using JustRelax, CairoMakie
+include(joinpath(pkgdir(JustRelax), "docs", "figures", "makie", "style.jl")) # hide
+set_theme!(JR_THEME) # hide
+
+uniform = Geometry(Array, range(0, 1, 33), range(-1, 0, 17); distributed = false)
+
+s  = range(-1, 1, 33)
+xv = @. 0.5 + 0.5 * sinh(2.5s) / sinh(2.5)   # finest around x = 0.5
+yv = .-range(1, 0, 17) .^ 1.8                # finest towards y = 0
+refined = Geometry(Array, xv, yv; distributed = false)
+
+fig = Figure(size = (800, 330))
+for (k, (grid, title)) in enumerate(((uniform, "uniform"), (refined, "nonuniform")))
+    ax = Axis(fig[1, k]; title, aspect = DataAspect(), xlabel = "x", ylabel = "y")
+    vlines!(ax, grid.xvi[1]; color = JR_COLORS.text, linewidth = 0.8)
+    hlines!(ax, grid.xvi[2]; color = JR_COLORS.text, linewidth = 0.8)
+    limits!(ax, 0, 1, -1, 0)
+end
+fig
+```
+
+*Cell boundaries (`grid.xvi`) of a uniform and a nonuniform grid with the same number of cells.*
+
 ## MPI-distributed grids
 
 For distributed runs, initialize `ImplicitGlobalGrid` first and then construct the grid exactly as in serial:
@@ -88,6 +115,17 @@ grid = Geometry((nx, ny), (1.0e6, 3.0e5); origin = (0.0, -3.0e5))
 ```
 
 Here `grid.xci`, `grid.xvi`, and `grid.xi_vel` correspond to the local rank, while the spacing is computed from the global grid dimensions returned by `ImplicitGlobalGrid`.
+
+ImplicitGlobalGrid splits the global grid into one local grid per rank. With its
+default overlap of two cells, neighboring local grids share two cells along each
+split direction: the global number of cells is `nx_g() = dims * (nx - 2) + 2`, and
+local cell `i` of the rank at Cartesian coordinate `c` is global cell
+`c * (nx - 2) + i`. The outermost local cell next to a neighbor is a halo cell:
+`update_halo!` fills it with the neighbor's copy of the same global cell.
+
+![Global grid of 10 cells split into two ranks of 6 cells that overlap by two cells; the halo cell of each rank receives the neighbor's interior copy through update_halo!](../assets/mpi_grid_halo.svg)
+
+*Two-rank decomposition along x with ImplicitGlobalGrid's default overlap of two cells.*
 
 ## Particle initialization
 

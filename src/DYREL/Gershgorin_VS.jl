@@ -52,15 +52,9 @@ end
     return ϕij / (inv(ηij) + invGdt)
 end
 
-# Vertex viscosity seen by the variational operator. `compute_stress_DYREL!` builds the
-# vertex stress from the harmonic mean of the four surrounding center viscosities, clamped
-# at the domain border, so the Gershgorin bound must sample that same combination for the
-# preconditioner to describe the operator being iterated.
-Base.@propagate_inbounds @inline function η_vertex(η, ni, periodic, i, j)
-    return harm_clamped(η, clamped_indices(ni, periodic, i, j)...)
-end
-
-function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, phase_ratios, ϕ::JustRelax.RockRatio, rheology, di, dt, ρgy = nothing)
+# The vertex stress of `compute_stress_DYREL!` uses the vertex viscosity `ηv` evaluated at the
+# vertices, so the bound samples `ηv` too for the preconditioner to describe the operator.
+function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, phase_ratios, ϕ::JustRelax.RockRatio, rheology, di, dt, ρgy = nothing)
     ni = size(η)
     # Fixed 256-thread blocks avoid heuristic rounding above the GPU kernel limit.
     @parallel (@idx ni) (cld(ni[1], 32), cld(ni[2], 8), 1) (32, 8, 1) _Gershgorin_Stokes2D_SchurComplement!(
@@ -69,6 +63,7 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, γ_e
         λmaxVx,
         λmaxVy,
         η,
+        ηv,
         γ_eff,
         di.center,
         di.vertex,
@@ -84,14 +79,11 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, γ_e
 end
 
 @parallel_indices (i, j) function _Gershgorin_Stokes2D_SchurComplement!(
-        Dx, Dy, λmaxVx, λmaxVy, η, γ_eff, di_center, di_vertex, di_velocity,
+        Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, di_center, di_vertex, di_velocity,
         phase_vertex, phase_center, ϕ::JustRelax.RockRatio, rheology, dt, ρgy
     )
 
     ni = size(η)
-    # A direction is periodic exactly when its momentum block carries a row per cell rather than
-    # one per interior face, so the shapes of `Dx`/`Dy` are the flags -- no extra argument.
-    periodic = (size(Dx, 1) == ni[1], size(Dy, 2) == ni[2])
 
     phase = phase_vertex[i + 1, j + 1]
     GN = fn_ratio(get_shear_modulus, rheology, phase)
@@ -101,8 +93,8 @@ end
     GW = fn_ratio(get_shear_modulus, rheology, phase)
 
 
-    ηN = η_vertex(η, ni, periodic, i + 1, j + 1)
-    ηS = η_vertex(η, ni, periodic, i + 1, j)
+    ηN = ηv[i + 1, j + 1]
+    ηS = ηv[i + 1, j]
     ηW = η[i, j]
 
     # Powell-Hestenes penalty coefficient using the same effective weighting as the
@@ -163,8 +155,8 @@ end
     GE = GN # reuse cached value
 
     ηS = η[i, j]
-    ηW = η_vertex(η, ni, periodic, i, j + 1)
-    ηE = η_vertex(η, ni, periodic, i + 1, j + 1)
+    ηW = ηv[i, j + 1]
+    ηE = ηv[i + 1, j + 1]
     # Powell-Hestenes penalty coupling; γW already carries the ϕ.center[i, j] weights.
     γS = γW # reuse cached value
 
@@ -222,9 +214,9 @@ end
 end
 
 function Gershgorin_variational!(::Val{2}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing)
-    Gershgorin_Stokes2D_SchurComplement!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy, stokes.viscosity.η, dyrel.γ_eff, phases, ϕ, rheology, di, dt, ρg)
-    # At a rank seam `η_vertex` clamps the outermost vertex onto the local cells, so the face
-    # rows next to it get a one-sided bound while the neighbor computes the same rows from the
+    Gershgorin_Stokes2D_SchurComplement!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phases, ϕ, rheology, di, dt, ρg)
+    # At a rank seam the outermost vertex viscosity is evaluated from the clamped local cells, so
+    # the face rows next to it get a one-sided bound while the neighbor computes the same rows from the
     # full stencil. Take them from the neighbor; otherwise the two copies of a shared face relax
     # with different pseudo-time steps. Overlap-1 directions carry no halo and are skipped. A
     # single rank has no seam, and its arrays need not match the global grid it initialized.

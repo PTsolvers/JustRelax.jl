@@ -5,6 +5,14 @@ This two-dimensional model reproduces the thermal-convection benchmark of
 It couples Stokes flow, pseudo-transient thermal diffusion, and particle-based
 subgrid diffusion to follow a temperature anomaly in a viscous mantle.
 
+The temperature field settles into a single convection cell, and the
+root-mean-square velocity and surface Nusselt number converge with grid
+resolution:
+
+![Blankenbach benchmark: temperature field at 1350 and 4500 Myr, and the root-mean-square velocity and top Nusselt number against time for grids from 32 × 32 to 256 × 256, whose curves converge as resolution increases](../assets/Blankenbach_resolution_study.png)
+
+*Temperature field and benchmark diagnostics at four grid resolutions.*
+
 Run the miniapp from the repository root with
 
 ```sh
@@ -14,12 +22,8 @@ julia --project=miniapps --startup-file=no miniapps/benchmarks/stokes2D/Blankenb
 ## Imports and backends
 
 ````julia
-const isCUDA = false
-# const isCUDA = true
-````
+const isCUDA = false # set to true to run on a CUDA GPU
 
-
-````julia
 @static if isCUDA
     using CUDA
 end
@@ -289,8 +293,7 @@ Plot the initial temperature and viscosity depth profiles.
         fig
     end
 
-    T_buffer = thermal.T[2:(end - 1), 2:(end - 1)]
-    centroid2particle!(pT, T_buffer, particles)
+    centroid2particle!(pT, thermal.T, particles)
     pT0.data .= pT.data
 
     local Vx_v, Vy_v
@@ -389,7 +392,7 @@ Buffer arrays to compute velocity rms
         @views dt₀[:, end] .= dt₀[:, end - 1]
         centroid2particle!(subgrid_arrays.dt₀, dt₀, particles)
         subgrid_diffusion_centroid!(
-            pT, T_buffer, thermal.ΔT, subgrid_arrays, particles, dt
+            pT, thermal.T, thermal.ΔT, subgrid_arrays, particles, dt
         )
 ````
 
@@ -452,12 +455,13 @@ $$
 6. Interpolate particle temperature back to the thermal grid.
 
 ````julia
-        particle2centroid!(T_buffer, pT, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
-        @views thermal.T[2:(end - 1), 2:(end - 1)] .= T_buffer
+        particle2centroid!(thermal.T, pT, particles)
         flow_bcs!(stokes, flow_bcs) # apply boundary conditions
 ````
 
 7. Write snapshots and time-series figures at the requested interval.
+
+::: details Output: VTK files and figures
 
 ````julia
         if it == 1 || rem(it, 200) == 0 || it == nit
@@ -549,6 +553,11 @@ Make Makie figure
             l2 = lines!(ax22, trms ./ (1.0e6 * (365.25 * 24 * 60 * 60)), Nu_top)
             save(joinpath(figdir, "Time_Series_V_Nu.png"), fig2)
         end
+````
+
+:::
+
+````julia
         it += 1
         t += dt
 ````
@@ -559,7 +568,7 @@ Make Makie figure
     end
 ````
 
-Plot horizontally averaged temperature and viscosity profiles.
+::: details Horizontally averaged temperature and viscosity profiles
 
 ````julia
     Tmean = @zeros(ny + 1)
@@ -584,7 +593,11 @@ Plot horizontally averaged temperature and viscosity profiles.
         save(joinpath(figdir, "Mean_profiles_$(it).png"), fig)
         fig
     end
+````
 
+:::
+
+````julia
     @show Urms[Int64(nit)] Nu_top[Int64(nit)]
 
     finalize_global_grid(; finalize_MPI = finalize_MPI)
@@ -614,12 +627,6 @@ end
 
 main2D(igg; figdir = figdir, ar = ar, nx = nx, ny = ny, nit = nit, do_vtk = do_vtk);
 ````
-
-## Reference results
-
-This resolution study compares the benchmark diagnostics across grid sizes.
-
-![Blankenbach resolution study](../assets/Blankenbach_resolution_study.png)
 
 ---
 

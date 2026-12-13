@@ -96,6 +96,16 @@ open(joinpath(@__DIR__, "src", "man", "contributing.md"), "w") do io
         println(io, line)
     end
 end
+# Fail on Markdown image links whose relative target does not exist.
+for (root, _, files) in walkdir(joinpath(@__DIR__, "src")), file in filter(endswith(".md"), files)
+    md = joinpath(root, file)
+    for m in eachmatch(r"!\[[^\]]*\]\(([^)\s]+)", read(md, String))
+        target = m[1]
+        occursin("://", target) || isfile(joinpath(root, target)) ||
+            error("$md: image target $target does not exist")
+    end
+end
+
 @info "Making documentation..."
 
 makedocs(;

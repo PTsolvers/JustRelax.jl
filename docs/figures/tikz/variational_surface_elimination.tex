@@ -1,0 +1,117 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+\usepackage[T1]{fontenc}
+
+% Reduced liquid system below a marker-chain surface. The DOF states are those
+% of isvalid_c, isvalid_vx and isvalid_vy for the drawn surface, with each
+% fraction the rock area of the control volume of that location: the cell for
+% P, and a cell-sized box centered on the face for Vx and Vy. The chain is
+% linear between its heights at the grid vertices.
+\tikzset{
+  rock/.style    = {fill = jrpurple, fill opacity = 0.18, draw = none},
+  chain/.style   = {draw = jrtext, line width = 1.2pt},
+  marker/.style  = {fill = jrtext, draw = none, circle, minimum size = 3.5pt, inner sep = 0pt},
+  vxon/.style    = {vx},
+  vyon/.style    = {vy},
+  vxoff/.style   = {draw = jrred, line width = 1pt, opacity = 0.8, line cap = butt},
+  vyoff/.style   = {draw = jrblue, line width = 1pt, opacity = 0.8, line cap = butt},
+  pkeep/.style   = {center node},
+  pdrop/.style   = {draw = jrred, line width = 1.2pt, cross out, minimum size = 7pt, inner sep = 0pt},
+  lbl/.style     = {font = \small, text = jrtext},
+}
+\usetikzlibrary{shapes.misc}
+\newcommand{\pcell}[3]{\node[p#3] at (#1, #2) {};}
+\newcommand{\vxface}[3]{\draw[vx#3] (#1 - 0.14, #2) -- (#1 + 0.14, #2);}
+\newcommand{\vyface}[3]{\draw[vy#3] (#1, #2 - 0.14) -- (#1, #2 + 0.14);}
+
+\begin{document}
+\begin{tikzpicture}[scale = 1.35]
+  \fill[rock] (0, 0) -- plot coordinates {(0.0, 1.756) (0.5, 2.057) (1.0, 2.357) (1.5, 2.542) (2.0, 2.727) (2.5, 2.677) (3.0, 2.628) (3.5, 2.376) (4.0, 2.123) (4.5, 1.831) (5.0, 1.539) (5.5, 1.396) (6.0, 1.253) (6.5, 1.350) (7.0, 1.448)} -- (7, 0) -- cycle;
+  \draw[cell] (0, 0) grid (7, 3);
+  \draw[chain] plot coordinates {(0.0, 1.756) (0.5, 2.057) (1.0, 2.357) (1.5, 2.542) (2.0, 2.727) (2.5, 2.677) (3.0, 2.628) (3.5, 2.376) (4.0, 2.123) (4.5, 1.831) (5.0, 1.539) (5.5, 1.396) (6.0, 1.253) (6.5, 1.350) (7.0, 1.448)};
+  \foreach \p in {{(0.0, 1.756)}, {(0.5, 2.057)}, {(1.0, 2.357)}, {(1.5, 2.542)}, {(2.0, 2.727)}, {(2.5, 2.677)}, {(3.0, 2.628)}, {(3.5, 2.376)}, {(4.0, 2.123)}, {(4.5, 1.831)}, {(5.0, 1.539)}, {(5.5, 1.396)}, {(6.0, 1.253)}, {(6.5, 1.350)}, {(7.0, 1.448)}}
+    \node[marker] at \p {};
+  \pcell{0.5}{0.5}{keep}
+  \pcell{0.5}{1.5}{keep}
+  \pcell{0.5}{2.5}{drop}
+  \pcell{1.5}{0.5}{keep}
+  \pcell{1.5}{1.5}{keep}
+  \pcell{1.5}{2.5}{keep}
+  \pcell{2.5}{0.5}{keep}
+  \pcell{2.5}{1.5}{keep}
+  \pcell{2.5}{2.5}{keep}
+  \pcell{3.5}{0.5}{keep}
+  \pcell{3.5}{1.5}{keep}
+  \pcell{3.5}{2.5}{keep}
+  \pcell{4.5}{0.5}{keep}
+  \pcell{4.5}{1.5}{keep}
+  \pcell{4.5}{2.5}{drop}
+  \pcell{5.5}{0.5}{keep}
+  \pcell{5.5}{1.5}{keep}
+  \pcell{6.5}{0.5}{keep}
+  \pcell{6.5}{1.5}{drop}
+  \vxface{0}{0.5}{on}
+  \vxface{0}{1.5}{on}
+  \vxface{0}{2.5}{on}
+  \vxface{1}{0.5}{on}
+  \vxface{1}{1.5}{on}
+  \vxface{1}{2.5}{on}
+  \vxface{2}{0.5}{on}
+  \vxface{2}{1.5}{on}
+  \vxface{2}{2.5}{on}
+  \vxface{3}{0.5}{on}
+  \vxface{3}{1.5}{on}
+  \vxface{3}{2.5}{on}
+  \vxface{4}{0.5}{on}
+  \vxface{4}{1.5}{on}
+  \vxface{4}{2.5}{on}
+  \vxface{5}{0.5}{on}
+  \vxface{5}{1.5}{on}
+  \vxface{5}{2.5}{off}
+  \vxface{6}{0.5}{on}
+  \vxface{6}{1.5}{on}
+  \vxface{6}{2.5}{off}
+  \vxface{7}{0.5}{on}
+  \vxface{7}{1.5}{on}
+  \vxface{7}{2.5}{off}
+  \vyface{0.5}{0}{on}
+  \vyface{0.5}{1}{on}
+  \vyface{0.5}{2}{on}
+  \vyface{0.5}{3}{off}
+  \vyface{1.5}{0}{on}
+  \vyface{1.5}{1}{on}
+  \vyface{1.5}{2}{on}
+  \vyface{1.5}{3}{on}
+  \vyface{2.5}{0}{on}
+  \vyface{2.5}{1}{on}
+  \vyface{2.5}{2}{on}
+  \vyface{2.5}{3}{on}
+  \vyface{3.5}{0}{on}
+  \vyface{3.5}{1}{on}
+  \vyface{3.5}{2}{on}
+  \vyface{3.5}{3}{on}
+  \vyface{4.5}{0}{on}
+  \vyface{4.5}{1}{on}
+  \vyface{4.5}{2}{on}
+  \vyface{4.5}{3}{off}
+  \vyface{5.5}{0}{on}
+  \vyface{5.5}{1}{on}
+  \vyface{5.5}{2}{on}
+  \vyface{5.5}{3}{off}
+  \vyface{6.5}{0}{on}
+  \vyface{6.5}{1}{on}
+  \vyface{6.5}{2}{off}
+  \vyface{6.5}{3}{off}
+
+  % legend
+  \begin{scope}[shift = {(7.6, 2.8)}, every node/.style = {lbl, right}]
+    \node[marker] at (0, 0) {}; \node at (0.25, 0) {marker chain};
+    \node[pkeep] at (0, -0.5) {}; \node at (0.25, -0.5) {$P$ retained};
+    \node[pdrop] at (0, -1.0) {}; \node at (0.25, -1.0) {$P$ eliminated, \texttt{P = RP = 0}};
+    \draw[vx] (-0.14, -1.5) -- (0.14, -1.5); \draw[vy] (0.4, -1.64) -- (0.4, -1.36);
+    \node at (0.55, -1.5) {active face, $\phi > 0$};
+    \draw[vxoff] (-0.14, -2.0) -- (0.14, -2.0); \draw[vyoff] (0.4, -2.14) -- (0.4, -1.86);
+    \node at (0.55, -2.0) {inactive face, $\phi = 0$};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

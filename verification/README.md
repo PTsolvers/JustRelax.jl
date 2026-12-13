@@ -317,6 +317,23 @@ by the entry `src/DYREL/Gershgorin.jl` computes for that position (`normal_entry
 given: that the kernels compute the stresses `closure_pairing` assumes from the velocities, and
 the identification of the grid energy with the matrix `A` of `dyrel_nodes_stable`.
 
+`FSSA.lean` covers the free-surface stabilization term `θ dt (Vn min(∂n(ρg), 0) + Vh·∇h(ρg))` of
+the normal momentum rows. For an interface inside the control volume of a face the normal part is
+the exact change of `-av(ρg)` when the interface moves by `Vn dt` (`cvLoad_shift`). It adds
+`θ fsDiag` to the diagonal (`res_eq`), the pseudo-time step with `free_surface_pseudotime` takes
+it at the new velocity without moving the fixed point (`ptStep_implicit`, `ptStep_fixed_iff`), and
+`apply_free_surface_diagonal!` stores the row bound of the stabilized row (`rowsum_update`,
+`lam_le`). An unclipped gradient loses the diagonal once `dt ≥ a / G` where density increases
+upward (`diag_nonpos_iff`); the clipped one keeps it (`diag_clip_pos`). The horizontal part raises
+the absolute row sum by `θ dt Σ w |g|` (`horizontal_rowsum`). In a cut cell the face below the
+surface cell carries the share `1 - f` of the density jump, and taking over the share of a face
+above that is not a degree of freedom restores the whole jump (`face_below_share`, `handdown`).
+One time step of a surface mode with relaxation rate `k` multiplies its amplitude by
+`amp θ (k dt)` (`step_eq`): stable for every `dt` exactly when `θ ≥ 1/2` (`abs_amp_lt_one`,
+`amp_le_neg_one`), sign-preserving for every `dt` only at `θ = 1` (`amp_neg_iff`, `amp_one_pos`),
+second-order accurate only at `θ = 1/2` (`amp_expansion`), and slower than the exact decay at
+`θ = 1` (`exp_lt_amp_one`).
+
 ## Enthalpy formulation
 
 `Enthalpy.lean` models one cell of the enthalpy formulation of `heatdiffusion_PT!`

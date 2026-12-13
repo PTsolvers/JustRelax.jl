@@ -664,7 +664,8 @@ end
         @test Array(stokes.R.Rx) ≈ Rx_ref
         @test Array(stokes.R.Ry) ≈ Ry_ref
 
-        # free-surface form: ρgy independent of y gives no stabilization term
+        # free-surface form: ρgy independent of y leaves only the horizontal advection
+        # dt Vx ∂x(ρgy), averaged over the four interior x-faces next to each Vy node
         Vx0 = [0.1 * sin(i + j) for i in 1:(nx + 1), j in 1:(ny + 2)]
         Vy0 = [0.2 * cos(i - j) for i in 1:(nx + 2), j in 1:(ny + 1)]
         copyto!(stokes.V.Vx, Vx0); copyto!(stokes.V.Vy, Vy0)
@@ -672,8 +673,9 @@ end
         @parallel (@idx ni) JR2K.compute_Res!(
             Rx2, Ry2, @velocity(stokes)..., fields..., grid._di.center, grid._di.vertex, 0.4,
         )
+        Vx∂ρg∂x(i, j) = sum(-0.3 * Vx0[f, r + 1] for f in (i, i + 1), r in (j, j + 1) if 1 < f ≤ nx) / 4
         @test Array(Rx2) ≈ Rx_ref
-        @test Array(Ry2) ≈ Ry_ref
+        @test Array(Ry2) ≈ Ry_ref .+ 0.4 .* [Vx∂ρg∂x(i, j) for i in 1:nx, j in 1:(ny - 1)]
 
         # ρgy linear in y: -∂y(ρg) dt Vy stabilization and the body force evaluated midway
         # between the two adjacent centers

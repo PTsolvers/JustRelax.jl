@@ -31,7 +31,7 @@ the corresponding page.
 - `RunStokesBench2D.jl` — entry point that dispatches across the 2D Stokes benchmark suite.
 - `StickyAirSubduction/` — subduction with a sticky-air free surface (`Subduction2D.jl`,
   `VariationalSubduction2D.jl` with variational free-surface stabilization; rheology files alongside).
-- `VanKeken/VanKeken.jl` — Van Keken et al. subduction benchmark.
+- `VanKeken/VanKeken.jl` — van Keken et al. (1997) thermochemical Rayleigh-Taylor benchmark.
 - `Volcano2D/` — caldera/volcano collapse (`Caldera2D.jl`, `Caldera2D_DYREL.jl`; setup and rheology alongside).
 - `elastic_buildup/` — viscoelastic stress build-up under constant strain rate,
   with and without phases (`Elastic_BuildUp.jl`, `Elastic_BuildUp_phases_incompressible.jl`).

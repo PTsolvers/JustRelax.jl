@@ -126,8 +126,6 @@ Status on 2026-12-12:
 | 4 | Rayleigh-Taylor growth rate, viscoelastic relaxation, Donea & Huerta, power-law channel flow, layered flow, viscosity grooves, regression tests (`test_dyrel_analytical2D.jl`) | The rest |
 | 5-7 | | All |
 
-`test/test_VanKeken.jl` still uses a 1 × 1 box instead of the published width of 0.9142.
-
 Open, to meet the DYREL-only rule:
 
 - `Blankenbach.md` and `ShearBand2D.md` are Literate pages built on APT scripts

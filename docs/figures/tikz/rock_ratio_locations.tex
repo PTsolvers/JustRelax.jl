@@ -1,0 +1,42 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+\usepackage[T1]{fontenc}
+
+% RockRatio fields of a 2D grid of nx x ny cells. Each fraction is the rock
+% (liquid) share of the control volume around its location; the Vx and Vy
+% control volumes are cell-sized boxes centered on the face.
+\tikzset{
+  cv/.style  = {line width = 1pt, dashed},
+  lbl/.style = {font = \small, text = jrtext},
+}
+
+\begin{document}
+\begin{tikzpicture}[scale = 1.6]
+  \draw[cell] (0, 0) grid (3, 2);
+  % control volumes of one Vx and one Vy face
+  \fill[jrred, opacity = 0.12] (0.5, 1) rectangle (1.5, 2);
+  \draw[cv, draw = jrred] (0.5, 1) rectangle (1.5, 2);
+  \fill[jrblue, opacity = 0.12] (2, 0.5) rectangle (3, 1.5);
+  \draw[cv, draw = jrblue] (2, 0.5) rectangle (3, 1.5);
+  \foreach \x in {0, ..., 3} \foreach \y in {0.5, 1.5} \draw[vx] (\x - 0.15, \y) -- (\x + 0.15, \y);
+  \foreach \x in {0.5, 1.5, 2.5} \foreach \y in {0, 1, 2} \draw[vy] (\x, \y - 0.15) -- (\x, \y + 0.15);
+  \foreach \x in {0, ..., 3} \foreach \y in {0, 1, 2} \node[vertex node] at (\x, \y) {};
+  \foreach \x in {0.5, 1.5, 2.5} \foreach \y in {0.5, 1.5} \node[center node] at (\x, \y) {};
+  \draw[-{Stealth}] (-0.45, -0.45) -- ++(0.4, 0) node[right, font = \scriptsize] {$x$};
+  \draw[-{Stealth}] (-0.45, -0.45) -- ++(0, 0.4) node[above, font = \scriptsize] {$y$};
+
+  % legend
+  \begin{scope}[shift = {(3.6, 1.85)}, every node/.style = {lbl, right}]
+    \node[center node] at (0, 0) {};
+    \node at (0.15, 0) {$\phi$\texttt{.center}, \texttt{(nx, ny)}: $P$, $\tau_{xx}$, $\tau_{yy}$};
+    \node[vertex node] at (0, -0.4) {};
+    \node at (0.15, -0.4) {$\phi$\texttt{.vertex}, \texttt{(nx+1, ny+1)}: $\tau_{xy}$};
+    \draw[vx] (-0.12, -0.8) -- (0.12, -0.8);
+    \node at (0.15, -0.8) {$\phi$\texttt{.Vx}, \texttt{(nx+1, ny)}: $V_x$};
+    \draw[vy] (0, -1.32) -- (0, -1.08);
+    \node at (0.15, -1.2) {$\phi$\texttt{.Vy}, \texttt{(nx, ny+1)}: $V_y$};
+    \draw[cv, draw = jrtext] (-0.12, -1.7) rectangle (0.12, -1.5);
+    \node at (0.15, -1.6) {control volume of a face fraction};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

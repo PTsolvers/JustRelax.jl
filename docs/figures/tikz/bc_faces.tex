@@ -1,0 +1,42 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+
+\begin{document}
+\begin{tikzpicture}[face/.style = {font = \small\ttfamily, text = jrtext}]
+  % 2D box: x to the right, y up.
+  \begin{scope}
+    \node[font = \small] at (1.75, 3.55) {2D};
+    \draw[cell] (0, 0) rectangle (3.5, 2.8);
+    \node[face, left]  at (0, 1.4)   {left};
+    \node[face, right] at (3.5, 1.4) {right};
+    \node[face, above] at (1.75, 2.8) {top};
+    \node[face, below] at (1.75, 0)   {bot};
+    \node[font = \scriptsize, align = left] at (1.75, -1.25)
+      {left/right: $x$ min/max\\bot/top: $y$ min/max};
+    \draw[-{Stealth}] (-0.9, -0.6) -- ++(0.6, 0) node[right, font = \scriptsize] {$x$};
+    \draw[-{Stealth}] (-0.9, -0.6) -- ++(0, 0.6) node[above, font = \scriptsize] {$y$};
+  \end{scope}
+
+  % 3D box: x to the right, y into the page, z up.
+  \begin{scope}[xshift = 6.6cm, x = {(1cm, 0cm)}, y = {(0.5cm, 0.35cm)}, z = {(0cm, 1cm)}]
+    \node[font = \small] at (1.75, 1.5, 4.0) {3D};
+    \draw[hidden] (0, 3, 0) -- (3.5, 3, 0) (0, 3, 0) -- (0, 3, 2.8) (0, 3, 0) -- (0, 0, 0);
+    \draw[cell] (0, 0, 0) -- (3.5, 0, 0) -- (3.5, 0, 2.8) -- (0, 0, 2.8) -- cycle
+      (3.5, 0, 0) -- (3.5, 3, 0) -- (3.5, 3, 2.8) -- (3.5, 0, 2.8)
+      (0, 0, 2.8) -- (0, 3, 2.8) -- (3.5, 3, 2.8);
+    % visible faces: label at the face center
+    \node[face] at (1.75, 0, 1.4)   {front};
+    \node[face] at (3.5, 1.5, 1.4)  {right};
+    \node[face] at (1.75, 1.5, 2.8) {top};
+    % faces hidden in this view: label next to their outer edge
+    \node[face, left]  at (0, 0, 1.4)    {left};
+    \node[face, above] at (1.75, 3, 2.8) {back};
+    \node[face, below] at (1.75, 0, 0)   {bot};
+    \node[font = \scriptsize, align = left] at (1.75, 0, -1.25)
+      {left/right: $x$ min/max\\front/back: $y$ min/max\\bot/top: $z$ min/max};
+    \draw[-{Stealth}] (-1.2, 0, -0.6) -- ++(0.6, 0, 0) node[right, font = \scriptsize] {$x$};
+    \draw[-{Stealth}] (-1.2, 0, -0.6) -- ++(0, 1.2, 0) node[right, font = \scriptsize] {$y$};
+    \draw[-{Stealth}] (-1.2, 0, -0.6) -- ++(0, 0, 0.6) node[above, font = \scriptsize] {$z$};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

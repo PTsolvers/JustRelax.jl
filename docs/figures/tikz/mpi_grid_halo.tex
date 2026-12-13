@@ -1,0 +1,59 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+\usepackage[T1]{fontenc}
+
+% Two ranks along x with ImplicitGlobalGrid's default overlap of 2 cells:
+% local cell i of rank r is global cell r * (nx - 2) + i, and the outermost
+% local cell next to a neighbor is a halo cell filled by update_halo!.
+\tikzset{
+  r0/.style    = {fill = jrblue, fill opacity = 0.18, draw = none},
+  r1/.style    = {fill = jrgreen, fill opacity = 0.22, draw = none},
+  halo/.style  = {pattern = north east lines, pattern color = jrtext},
+  idx/.style   = {font = \scriptsize\ttfamily, text = jrtext},
+  lbl/.style   = {font = \small, text = jrtext},
+  xchg/.style  = {draw = jrred, line width = 1pt, -{Stealth[length = 6pt]}},
+}
+\usetikzlibrary{patterns, decorations.pathreplacing}
+
+\begin{document}
+\begin{tikzpicture}[scale = 0.8]
+  % global grid, nx_g = 2 * (6 - 2) + 2 = 10 cells
+  \node[lbl, anchor = west] at (-0.1, 4.6) {global grid, \texttt{nx\_g() = 10}};
+  \fill[r0] (0, 0) rectangle (6, 3);
+  \fill[r1] (4, 0) rectangle (10, 3);
+  \draw[cell] (0, 0) grid (10, 3);
+  \foreach \i in {1, ..., 10} \node[idx] at (\i - 0.5, -0.3) {\i};
+  \draw[decorate, decoration = {brace, amplitude = 5pt}] (0, 3.15) -- node[lbl, above = 5pt] {rank 0} (6, 3.15);
+  \draw[decorate, decoration = {brace, amplitude = 5pt, mirror}] (4, -0.6) -- node[lbl, below = 5pt] {rank 1} (10, -0.6);
+  \node[lbl, align = left, anchor = west] at (10.4, 1.5) {overlap of 2 cells:\\global cells 5 and 6\\belong to both ranks};
+
+  % local grids, nx = 6 cells each
+  \begin{scope}[yshift = -5.6cm]
+    \fill[r0] (0, 0) rectangle (6, 3);
+    \fill[halo] (5, 0) rectangle (6, 3);
+    \draw[cell] (0, 0) grid (6, 3);
+    \foreach \i in {1, ..., 6} \node[idx] at (\i - 0.5, -0.3) {\i};
+    \node[lbl, above] at (3, 3) {rank 0, \texttt{nx = 6}};
+
+    \begin{scope}[xshift = 7cm]
+      \fill[r1] (0, 0) rectangle (6, 3);
+      \fill[halo] (0, 0) rectangle (1, 3);
+      \draw[cell] (0, 0) grid (6, 3);
+      \foreach \i in {1, ..., 6} \node[idx] at (\i - 0.5, -0.3) {\i};
+      \node[lbl, above] at (3, 3) {rank 1, \texttt{nx = 6}};
+    \end{scope}
+
+    % update_halo!: each halo cell receives the neighbor's interior copy
+    \draw[xchg] (8.5, 1.9) to[out = 150, in = 30] (5.5, 1.9);
+    \draw[xchg] (4.5, 1.1) to[out = -30, in = -150] (7.5, 1.1);
+    \node[lbl, text = jrred] at (6.5, -1.05) {\texttt{update\_halo!}};
+  \end{scope}
+
+  % legend
+  \begin{scope}[shift = {(14.4, -3.4)}, every node/.style = {lbl, right}]
+    \fill[halo] (0, -0.2) rectangle (0.5, 0.2); \draw[cell] (0, -0.2) rectangle (0.5, 0.2);
+    \node at (0.6, 0) {halo cell};
+    \draw[xchg] (0, -0.8) -- (0.5, -0.8); \node at (0.6, -0.8) {copy from neighbor};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

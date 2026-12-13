@@ -33,6 +33,8 @@ they read on both the light and the dark site theme.
 | `plot_vrms` of the same miniapp on the `vrms_*.txt` files of that run and of `polydiapirs(igg; nx = 64, tmax = 140.0, seed)` for seeds 1234, 1 and 2 (resize to 900 px with `sips`) | `assets/benchmark_polydiapirism_vrms.png` | `man/benchmarks/Polydiapirism.md` |
 | `miniapps/benchmarks/stokes2D/tosi/Tosi2D_DYREL.jl 64 1 2`, figure `Tosi_fields.png` | `assets/benchmark_tosi_fields.png` | `man/benchmarks/Tosi.md` |
 | `miniapps/benchmarks/stokes2D/tosi/Tosi2D_DYREL.jl 64 1 2`, figure `Tosi_diagnostics.png` | `assets/benchmark_tosi_diagnostics.png` | `man/benchmarks/Tosi.md` |
+| `miniapps/benchmarks/stokes3D/nsinker/NSinker_DYREL.jl` (no argument), figure `NSinker_DYREL_R1e+04.png` (resize to 1200 px with `sips`) | `assets/benchmark_nsinker_fields.png` | `man/benchmarks/NSinker.md` |
+| `nsinker_study()` of the same miniapp, figure `NSinker_DYREL_iterations.png` (resize to 900 px with `sips`) | `assets/benchmark_nsinker_iterations.png` | `man/benchmarks/NSinker.md` |
 | `tikz/pic_cycle.tex` | `assets/pic_cycle.svg` | `man/advection.md` |
 | `tikz/marker_chain.tex` | `assets/marker_chain.svg` | `man/advection.md` |
 | `tikz/rheology_series.tex` | `assets/rheology_series.svg` | `man/constitutive_equations.md` |

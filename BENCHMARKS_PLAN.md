@@ -130,8 +130,8 @@ Status on 2026-12-12:
 
 Open, to meet the DYREL-only rule:
 
-- `Blankenbach.md` and `ShearBand2D.md` are Literate pages built on APT scripts
-  (`solve!`, `PTStokesCoeffs`); regenerate both from DYREL scripts.
+- `Blankenbach.md` is a Literate page built on an APT script
+  (`solve!`, `PTStokesCoeffs`); regenerate it from a DYREL script.
 
 1. **Skeleton.** Add the section, overview page, and template; move the two
    existing pages. Build docs.

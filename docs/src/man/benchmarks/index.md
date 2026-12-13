@@ -25,7 +25,7 @@ run them from the repository root with
 | Crameri et al., case 2 | 2D | Variational | Dynamic topography vs published range | Planned |
 | [Sinking block](SinkingBlock.md) | 2D | DYREL | Sinking velocity vs viscosity contrast | Page available |
 | [Viscoelastic stress build-up](StressBuildUp.md) | 2D | DYREL | Stress vs analytical Maxwell curve | Page available |
-| [Viscoelastic-plastic shear bands](ShearBand2D.md) | 2D | DYREL, variational | Shear-band pattern, stress vs Maxwell curve | Page available |
+| [Viscoelastic-plastic shear bands](ShearBand2D.md) | 2D | DYREL | Shear-band pattern, stress vs Maxwell curve | Page available |
 | [Viscoelastoplastic simple shear](SimpleShear.md) | 2D | DYREL | Stress vs analytical solution | Page available |
 | [Latent heat (cooling sill)](LatentHeat.md) | 1D | Thermal diffusion | Temperature vs analytical solution; enthalpy vs temperature formulation | Page available |
 | Onset of convection | 2D | DYREL | Critical Rayleigh number | Planned |

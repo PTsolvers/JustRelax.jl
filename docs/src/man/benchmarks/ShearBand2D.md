@@ -46,7 +46,6 @@ const isCUDA = false
 end
 
 using JustRelax, JustRelax.JustRelax2D
-using Pkg; Pkg.activate("miniapps")
 
 const backend = @static if isCUDA
     JustRelax.CUDABackend # Options: CPUBackend, CUDABackend, AMDGPUBackend

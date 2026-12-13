@@ -29,7 +29,7 @@ run them from the repository root with
 | [Viscoelastoplastic simple shear](SimpleShear.md) | 2D | DYREL | Stress vs analytical solution | Page available |
 | [Latent heat (cooling sill)](LatentHeat.md) | 1D | Thermal diffusion | Temperature vs analytical solution; enthalpy vs temperature formulation | Page available |
 | [Onset of convection](OnsetOfConvection.md) | 2D | DYREL | Growth rate and critical Rayleigh number vs linear stability | Page available |
-| Tosi et al. (2015) | 2D | DYREL | Nusselt number, Vrms, viscosity range | Planned |
+| [Tosi et al. (2015), cases 1-2](Tosi.md) | 2D | DYREL | Nusselt number, Vrms, viscosity range vs published values | Page available |
 | [Rayleigh-Taylor instability](RayleighTaylor.md) | 2D | DYREL | Growth rate vs Ramberg (1968) | Page available |
 | Polydiapirism | 2D | DYREL | Qualitative, Weinberg & Schmeling (1992) | Planned |
 | [Stokes' law](StokesLaw.md) | 3D | DYREL | Sinking velocity vs Stokes' law with wall correction | Page available |

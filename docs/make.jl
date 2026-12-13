@@ -167,6 +167,7 @@ makedocs(;
             "Latent heat" => "man/benchmarks/LatentHeat.md",
             "Onset of convection" => "man/benchmarks/OnsetOfConvection.md",
             "Blankenbach" => "man/benchmarks/Blankenbach.md",
+            "Tosi et al." => "man/benchmarks/Tosi.md",
             "van Keken" => "man/benchmarks/VanKeken.md",
             "Crameri et al., cases 1-2" => "man/benchmarks/Crameri.md",
             "Shear Bands" => "man/benchmarks/ShearBand2D.md",

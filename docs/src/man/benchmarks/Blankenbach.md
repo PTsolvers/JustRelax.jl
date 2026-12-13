@@ -10,30 +10,33 @@ solver (`solve_DYREL!`); temperature is advanced with pseudo-transient
 thermal diffusion and carried by particles with subgrid diffusion.
 
 A temperature anomaly starts a single convection cell, whose root-mean-square
-velocity and surface Nusselt number oscillate with decaying amplitude about
-the published steady-state values:
+velocity and surface Nusselt number oscillate with decaying amplitude and
+settle at the published steady-state values:
 
-![Blankenbach benchmark, case 1a: temperature field at 1350 and 4500 Myr on the 64 × 64 grid, and the root-mean-square velocity and top Nusselt number against time for 32 × 32, 48 × 48 and 64 × 64 grids, with the published steady-state values as dashed lines](../../assets/Blankenbach_resolution_study.png)
+![Blankenbach benchmark, case 1a: temperature field at 1350 and 9000 Myr on the 64 × 64 grid, and the root-mean-square velocity and top Nusselt number against time for 32 × 32, 48 × 48 and 64 × 64 grids, with the published steady-state values as dashed lines](../../assets/Blankenbach_resolution_study.png)
 
 *Temperature field (64 × 64) and benchmark diagnostics at three grid
 resolutions, solved with DYREL.*
 
-Values at the end of the run (4500 Myr) against the steady-state values of
-Blankenbach et al. (1989), ``Nu = 4.884409`` and ``V_{\mathrm{rms}} = 42.864947``.
-The drift is the range of each diagnostic over the last 500 Myr:
+The table compares the mean over the last 500 Myr of the run (8500 to
+9000 Myr) with the steady-state values of Blankenbach et al. (1989),
+``Nu = 4.884409`` and ``V_{\mathrm{rms}} = 42.864947``. The range is the
+difference between the largest and smallest value over the same interval:
 
-| Grid | ``Nu`` | Error | ``Nu`` drift | ``V_{\mathrm{rms}}`` | Error | ``V_{\mathrm{rms}}`` drift |
-|---|---|---|---|---|---|---|
-| 32 × 32 | 4.778 | −2.2 % | 0.14 | 42.50 | −0.85 % | 0.85 |
-| 48 × 48 | 4.807 | −1.6 % | 0.17 | 42.70 | −0.39 % | 0.61 |
-| 64 × 64 | 4.815 | −1.4 % | 0.15 | 42.68 | −0.44 % | 0.64 |
+| Grid | ``Nu`` | Error | ``Nu`` range | ``V_{\mathrm{rms}}`` | Error | ``V_{\mathrm{rms}}`` range | Wall time |
+|---|---|---|---|---|---|---|---|
+| 32 × 32 | 4.834 | −1.04 % | 0.086 | 43.01 | +0.33 % | 0.066 | 4.4 min |
+| 48 × 48 | 4.853 | −0.65 % | 0.066 | 43.05 | +0.44 % | 0.028 | 9.7 min |
+| 64 × 64 | 4.856 | −0.57 % | 0.053 | 43.06 | +0.46 % | 0.023 | 20 min |
 
-The run ends before the oscillation has decayed: the drift is larger than
-the difference from the published values, so the table does not measure the
-spatial convergence rate. The ``Nu`` error decreases with resolution; the
-``V_{\mathrm{rms}}`` error is below 1 % on all grids. The diffusive time-step
-limit makes the number of steps grow as ``n^2`` (647 steps on the 32 × 32
-grid, 2586 on the 64 × 64 grid), which bounds the CPU resolution study.
+The flow is steady over the last 500 Myr: ``V_{\mathrm{rms}}`` varies by less
+than 0.1 %, and the ``Nu`` range is step-to-step noise from the transfer of
+particle temperatures to the grid, without a trend. The ``Nu`` error decreases
+with resolution. ``V_{\mathrm{rms}}`` converges to a value about 0.5 % above
+the published one: the difference between successive grids falls from 0.05
+to 0.007 while the error does not decrease. Wall times are for 3 CPU threads.
+The diffusive time-step limit makes the number of steps grow as ``n^2``
+(1293 steps on the 32 × 32 grid, 5171 on the 64 × 64 grid).
 
 Run the miniapp from the repository root with
 
@@ -43,7 +46,7 @@ julia --project=miniapps --startup-file=no miniapps/DYREL2D/Blankenbach2D/Benchm
 
 where the optional argument is the number of cells in each direction
 (default 64). Add `snapshots` after it to save the temperature field at 1350
-and 4500 Myr.
+and 9000 Myr.
 
 ## Imports and backends
 
@@ -311,7 +314,7 @@ applies to the dimensionless momentum and continuity residuals.
 Each iteration updates buoyancy and viscosity, solves Stokes with DYREL,
 advances thermal and subgrid diffusion, advects particles, and records the
 Nusselt number and root-mean-square velocity. The run stops after
-4500 Myr, a dimensionless time ``t \kappa / H^2 \approx 0.14``.
+9000 Myr, a dimensionless time ``t \kappa / H^2 \approx 0.28``.
 
 ````julia
     t, it = 0.0, 1
@@ -332,7 +335,7 @@ crosses each target.
 
 ````julia
     seconds_per_Myr = 1.0e6 * 365.25 * 24 * 60 * 60
-    tmax = 4500.0 * seconds_per_Myr
+    tmax = 9000.0 * seconds_per_Myr
     snapshot_targets = sort(collect(snapshot_fracs) .* tmax)
 
     while t ≤ tmax
@@ -629,7 +632,7 @@ end
 
 main2D(
     igg; figdir = figdir, data_dir = data_dir, ar = ar, nx = nx, ny = ny, do_vtk = do_vtk,
-    snapshot_fracs = save_snapshots ? (0.3, 1.0) : ()
+    snapshot_fracs = save_snapshots ? (0.15, 1.0) : ()
 );
 ````
 

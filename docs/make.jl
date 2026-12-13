@@ -20,9 +20,9 @@ Literate.markdown(
 # The miniapps link figures as `../assets/`, one level above `man/`; these pages sit in `man/benchmarks/`.
 fix_assets(text) = replace(text, "](../assets/" => "](../../assets/")
 Literate.markdown(
-    joinpath(JR_root_dir, "miniapps", "benchmarks", "stokes2D", "shear_band", "ShearBand2D.jl"),
+    joinpath(JR_root_dir, "miniapps", "DYREL2D", "shear_band", "ShearBand2D_DYREL.jl"),
     joinpath(@__DIR__, "src", "man", "benchmarks");
-    documenter = false, execute = false, postprocess = fix_assets,
+    name = "ShearBand2D", documenter = false, execute = false, postprocess = fix_assets,
 )
 
 Literate.markdown(

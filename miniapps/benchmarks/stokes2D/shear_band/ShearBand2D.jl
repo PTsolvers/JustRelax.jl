@@ -10,10 +10,6 @@
 # benchmarks after Kaus (2010) and Gerya (2019), which use dimensional parameters and a
 # weak viscous inclusion, so the results are not directly comparable.
 #
-# A higher-resolution run shows the localized shear-band evolution:
-#
-# ![Animated shear-band evolution: the stress, plastic-strain and strain-rate fields develop conjugate shear bands that cross the domain from the inclusion, and the stress history departs from the analytical Maxwell curve once the material yields](../assets/movies/DP_nx2058_2D.gif)
-#
 # Run this miniapp from the repository root with
 #
 # ```sh

@@ -124,7 +124,7 @@ faster under-converged solve as a numerical improvement.
 
 ## Literate-sourced miniapps
 
-`benchmarks/thermal_diffusion/diffusion/diffusion2D_periodic.jl`, `benchmarks/stokes2D/shear_band/ShearBand2D.jl` and `benchmarks/stokes2D/Blankenbach2D/Benchmark2D_sgd.jl` generate documentation pages through `docs/make.jl`; editing them changes the page. In them:
+`benchmarks/thermal_diffusion/diffusion/diffusion2D_periodic.jl`, `DYREL2D/shear_band/ShearBand2D_DYREL.jl` and `benchmarks/stokes2D/Blankenbach2D/Benchmark2D_sgd.jl` generate documentation pages through `docs/make.jl`; editing them changes the page. In them:
 
 - Open with a `#` title and a short description of what the model does and how to run it.
 - A single `#` comment becomes rendered markdown (narrative). Use `##` for a comment that must stay inside the code block.

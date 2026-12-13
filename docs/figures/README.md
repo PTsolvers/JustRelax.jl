@@ -23,7 +23,8 @@ they read on both the light and the dark site theme.
 | `tikz/core_objects_map.tex` | `assets/core_objects_map.svg` | `man/core_objects.md` |
 | `tikz/backend_selection.tex` | `assets/backend_selection.svg` | `man/backend.md` |
 | `tikz/checkpoint_restart.tex` | `assets/checkpoint_restart.svg` | `man/checkpointing.md`, `man/restart.md` |
-| last frame of `assets/movies/DP_nx2058_2D.gif`, strain-rate panel (`convert 'DP_nx2058_2D.gif' -coalesce`, crop, resize to 480 px) | `assets/ShearBand2D_thumbnail.png` | `index.md` |
+| `miniapps/DYREL2D/shear_band/ShearBand2D_DYREL.jl`, final-step figure `20.png` | `assets/benchmark_shear_band.png` | `man/benchmarks/ShearBand2D.md` |
+| strain-rate panel of `assets/benchmark_shear_band.png` (crop, resize to 600 px with `sips`) | `assets/ShearBand2D_thumbnail.png` | `index.md` |
 | `tikz/pic_cycle.tex` | `assets/pic_cycle.svg` | `man/advection.md` |
 | `tikz/marker_chain.tex` | `assets/marker_chain.svg` | `man/advection.md` |
 | `tikz/rheology_series.tex` | `assets/rheology_series.svg` | `man/constitutive_equations.md` |

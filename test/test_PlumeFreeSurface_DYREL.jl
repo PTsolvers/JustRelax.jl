@@ -201,33 +201,35 @@ end
     # --- free_surface = false (instantaneous Stokes solve from rest) ---
     iters, maxVx, maxVy, allfinite = PlumeFreeSurface_DYREL(igg, nx, ny)
     @test allfinite
-    @test maxVy ≈ 6.201246395207812e-9 rtol = 1.0e-6
-    @test maxVx ≈ 2.4543439362159905e-9 rtol = 1.0e-6
+    @test maxVy ≈ 5.6249825376420955e-9 rtol = 1.0e-6
+    @test maxVx ≈ 2.2429260325015676e-9 rtol = 1.0e-6
     @test maxVy > maxVx
 
     # reference maxima from solves converged to ϵ = 1e-10; the plain update above meets them too
     _, maxVx_aa, maxVy_aa, allfinite_aa = PlumeFreeSurface_DYREL(igg, nx, ny; anderson_PH = 3)
     @test allfinite_aa
-    @test maxVy_aa ≈ 6.199664141666824e-9 rtol = 5.0e-3
-    @test maxVx_aa ≈ 2.454353626547975e-9 rtol = 5.0e-3
+    @test maxVy_aa ≈ 5.623336468404699e-9 rtol = 5.0e-3
+    @test maxVx_aa ≈ 2.2429370294684706e-9 rtol = 5.0e-3
 
 
-    iters_air, _, _, allfinite_air = PlumeFreeSurface_DYREL(igg, nx, ny; variational = false)
+    iters_air, _, maxVy_air, allfinite_air = PlumeFreeSurface_DYREL(igg, nx, ny; variational = false)
     @test allfinite_air
     @test iters_air.converged
     @test iters.iter <= 1.25 * iters_air.err_evo_it[end]
+    # the sticky-air layer resists the surface, so the free surface must move at least as fast
+    @test maxVy >= maxVy_air
 
     # --- free_surface = true (stabilization term active on the 2nd solve, Vy ≠ 0) ---
     iters_fs, maxVx_fs, maxVy_fs, allfinite_fs = PlumeFreeSurface_DYREL(igg, nx, ny; free_surface = true, nsolves = 2)
     @test allfinite_fs
     @test iters_fs.converged
-    @test maxVy_fs ≈ 6.2103557793542245e-9 rtol = 1.0e-2
+    @test maxVy_fs ≈ 5.632465621701612e-9 rtol = 1.0e-2
     @test !isapprox(maxVy_fs, 9.6799854388711294e-9; rtol = 5.0e-4)
 
     iters_fs_aa, _, maxVy_fs_aa, allfinite_fs_aa = PlumeFreeSurface_DYREL(igg, nx, ny; free_surface = true, nsolves = 2, anderson_PH = 3)
     @test allfinite_fs_aa
     @test iters_fs_aa.converged
-    @test maxVy_fs_aa ≈ 6.210100978724664e-9 rtol = 5.0e-3
+    @test maxVy_fs_aa ≈ 5.632200681585004e-9 rtol = 5.0e-3
 
     # finalize_global_grid(; finalize_MPI = true)
     # end

@@ -96,6 +96,16 @@ open(joinpath(@__DIR__, "src", "man", "contributing.md"), "w") do io
         println(io, line)
     end
 end
+# Fail on Markdown image links whose relative target does not exist.
+for (root, _, files) in walkdir(joinpath(@__DIR__, "src")), file in filter(endswith(".md"), files)
+    md = joinpath(root, file)
+    for m in eachmatch(r"!\[[^\]]*\]\(([^)\s]+)", read(md, String))
+        target = m[1]
+        occursin("://", target) || isfile(joinpath(root, target)) ||
+            error("$md: image target $target does not exist")
+    end
+end
+
 @info "Making documentation..."
 
 makedocs(;
@@ -153,6 +163,7 @@ makedocs(;
                 "Checkpointing" => "man/checkpointing.md",
                 "Restart" => "man/restart.md",
             ],
+            "Profiling solves" => "man/profiling.md",
         ],
         "API reference" => Any[
             "Stokes" => "man/api/stokes.md",
@@ -160,6 +171,7 @@ makedocs(;
             "Boundary conditions" => "man/api/boundary_conditions.md",
             "Rheology and phases" => "man/api/rheology_phases.md",
             "I/O and checkpointing" => "man/api/io.md",
+            "Profiling" => "man/api/profiling.md",
             "Grid" => "man/api/grid.md",
             "Index" => "man/listfunctions.md",
         ],

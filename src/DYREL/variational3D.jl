@@ -1,10 +1,5 @@
 # Three-dimensional reduced-space DYREL kernels. Stress and pressure weights
 # enter the momentum operator once; eliminated rows never participate in DR.
-@inline valid_stress(::Nothing, location, I...) = true
-@inline valid_stress(ϕ::JustRelax.RockRatio, ::Val{:center}, I...) = isvalid_c(ϕ, I...)
-@inline valid_stress(ϕ::JustRelax.RockRatio, ::Val{:yz}, I...) = isvalid_yz(ϕ, I...)
-@inline valid_stress(ϕ::JustRelax.RockRatio, ::Val{:xz}, I...) = isvalid_xz(ϕ, I...)
-@inline valid_stress(ϕ::JustRelax.RockRatio, ::Val{:xy}, I...) = isvalid_xy(ϕ, I...)
 
 @parallel_indices (i, j, k) function update_valid_c_mask!(mask::AbstractArray{T, 3}, ϕ::JustRelax.RockRatio) where {T}
     mask[i, j, k] = isvalid_c(ϕ, i, j, k)

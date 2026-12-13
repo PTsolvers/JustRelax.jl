@@ -34,6 +34,7 @@ node_modules
 .*.sw[omp]
 
 *.png
+!docs/src/assets/*.png
 *.h5
 *.jld2
 *.csv

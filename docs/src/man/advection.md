@@ -23,18 +23,24 @@ phase_ratios = PhaseRatios(backend, nphases, ni)
 
 `grid.xi_vel` stores the staggered velocity coordinates used to initialize particles. In most cases you should pass `grid.xi_vel...` directly to `init_particles` instead of rebuilding the velocity grids manually from `xci`, `xvi`, and `di`.
 
-JustPIC 0.7.3 uses ghosted particle grids by default for particle-to-grid and
-particle-to-centroid interpolation. When exchanging data with a ghost-free
+JustPIC uses ghosted particle grids by default for grid-to-particle,
+particle-to-grid and particle-to-centroid interpolation. When exchanging data with a ghost-free
 buffer such as `T_buffer`, disable the corresponding ghost dimensions
 explicitly. For example, in 2D use `ghost_1 = false, ghost_2 = false` (and add
 `ghost_3 = false` in 3D).
 
 ## Typical particle operations
 
+Each time step moves material information between the grid and the particles:
+
+![Particle-in-cell cycle of one time step: the Stokes and thermal solves on the grid, grid2particle! to the particles, advection! and move_particles! to move them, inject_particles_phase! to refill sparse cells, then update_phase_ratios! and particle2grid! back to the grid](../assets/pic_cycle.svg)
+
+*Particle-in-cell cycle of one time step: green runs on the grid, purple on the particles, blue transfers between them.*
+
 The common particle operations are:
 
 ```julia
-grid2particle!(pT, T_buffer, particles)
+grid2particle!(pT, T_buffer, particles; ghost_1 = false, ghost_2 = false)
 particle2grid!(T_buffer, pT, particles; ghost_1 = false, ghost_2 = false)
 
 advection!(particles, RungeKutta2(), @velocity(stokes), dt)
@@ -66,6 +72,11 @@ subgrid_diffusion!(pT, T_buffer, thermal.ΔT[2:end-1, :], subgrid_arrays, partic
 
 For a 2D free surface represented by a `JustPIC.MarkerChain`, the chain must be
 advanced with the same velocity field and timestep as the material particles.
+
+![Marker chain along a free surface over a grid of 6 by 3 cells: markers along the surface, the surface height at each cell vertex, rock particles below, air particles above, and one air particle below the surface marked for removal](../assets/marker_chain.svg)
+
+*Marker-chain free surface: the chain separates air from rock particles and stores the surface height at the cell vertices.*
+
 The recommended robust update is semi-Lagrangian:
 
 ```julia

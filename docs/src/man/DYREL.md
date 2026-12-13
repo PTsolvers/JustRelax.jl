@@ -5,9 +5,13 @@
 > The 3D variational path requires a uniform, nonperiodic grid. See also
 > [variational Stokes](./variational_stokes.md).
 
-Instead of using the Accelerated Pseudo-Transient method, where the damping coefficients are constant throughout the PT iterations (as in [Räss et al., 2022](https://gmd.copernicus.org/articles/15/5757/2022/)), we can use a self-tuning version of the APT method based on the approach described in [Duretz et al., 2025](https://egusphere.copernicus.org/preprints/2025/egusphere-2025-5641/).
+Instead of using the Accelerated Pseudo-Transient method, where the damping
+coefficients are constant throughout the PT iterations (as in [Räss et al.,
+2022](https://doi.org/10.5194/gmd-15-5757-2022)), we can use a self-tuning
+version of APT based on [Duretz et al. (2026)](https://doi.org/10.5194/gmd-19-5343-2026),
+published in *Geoscientific Model Development*.
 
-# Usage
+## Usage
 
 To use this solver, only two changes are needed with respect to the scripts using the APT solver described in previous examples:
 
@@ -77,13 +81,8 @@ where the solver keyword arguments are:
 - `viscosity_relaxation` $\rightarrow$ relaxation coefficient $\nu$ for the viscosity, applied in log space: $\eta \leftarrow \eta_{old}^{1-\nu}\,\eta_{new}^{\nu}$, so stiffening and weakening by the same factor relax equally fast. `viscosity_relaxation=1` means no relaxation.
 - `linear_viscosity` $\rightarrow$ if the rheology is linear (viscosity will not be updated during the solver iterations).
 - `viscosity_cutoff` $\rightarrow$ viscosity is clamped so that $\text{viscosity_cutoff}_1 \leq \eta \leq \text{viscosity_cutoff}_2$.
-- `free_surface` $\rightarrow$ include the density-gradient free-surface stabilization in both the momentum residual and the self-tuned vertical pseudo-transient coefficients. The default is `false`.
+- `free_surface` $\rightarrow$ include the [free-surface stabilization](@ref "Free-surface stabilization") in the momentum residual, the vertical diagonal preconditioner `Dy` and its Gershgorin row bound. The default is `false`.
 - `anderson_PH` $\rightarrow$ depth $m$ of the Anderson acceleration of the Powell--Hestenes pressure update. The default `0` takes the plain update.
-
-When `free_surface=true`, DYREL adds the local diagonal
-$-\Delta t\,\partial_y(\rho g_y)$ to `Dy` and to the corresponding Gershgorin
-row bound whenever the pseudo-transient coefficients are refreshed. The same
-term is used by the Powell--Hestenes and dynamic-relaxation residual kernels.
 
 ## Anderson acceleration of the Powell--Hestenes loop
 
@@ -124,6 +123,10 @@ solve_DYREL!(
     anderson_PH = 3,
 )
 ```
+
+![Error against iteration count for one plastic time step of the shear-band benchmark: the accelerated pseudo-transient solver decays steadily and reaches the tolerance after about 1500 iterations, DYREL after about 1300 with a sawtooth from its Powell–Hestenes pressure updates, and DYREL with Anderson acceleration after about 900](../assets/residual_convergence.svg)
+
+*Error history of one plastic time step of the 32 × 32 shear-band benchmark, each solver measured by its own convergence criterion against the tolerance 10⁻⁶ (dashed).*
 
 ## Variational DYREL
 
@@ -187,6 +190,13 @@ contrast at the surface.
 See [variational Stokes](./variational_stokes.md) for marker-chain ordering,
 mask construction, and the mathematical reference.
 
-# Examples
+## Examples
 
 Examples of a set of miniapps using this solver can be found in [this folder](https://github.com/PTsolvers/JustRelax.jl/tree/main/miniapps/DYREL2D).
+
+## Reference
+
+Duretz, T., de Montserrat, A., Sevilla, R., Räss, L., Utkin, I., and Spang, A.
+(2026). Automatic tuning of iterative pseudo-transient solvers for modeling
+the deformation of heterogeneous media. *Geoscientific Model Development*, 19,
+5343–5362. [https://doi.org/10.5194/gmd-19-5343-2026](https://doi.org/10.5194/gmd-19-5343-2026).

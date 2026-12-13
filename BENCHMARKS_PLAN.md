@@ -54,7 +54,6 @@ chamber.
 | NSinker | `stokes3D/shear_band/MultipleInclusions3D.jl` as a starting point | Iteration count vs viscosity contrast (solver robustness, no analytical solution) |
 | Slab detachment | Power-law slab hanging in a linear mantle, free slip | Necking width vs time, Schmalholz (2011) |
 | Newton set: nonlinear channel flow | Power-law channel, Dirichlet inflow/outflow profile | Analytical velocity profile |
-| Newton set: Spiegelman et al. (2016) | Viscoplastic compression, velocity boundary conditions | Convergence behaviour, shear-band angle |
 | Layered flow with viscosity contrast | Two-layer flow with analytical solution | L2 velocity error |
 | Donea & Huerta | Manufactured body force written into the `ρg` arrays, no slip | L2 velocity/pressure convergence |
 | Viscosity grooves | Manufactured solution, same approach | L2 convergence |
@@ -85,6 +84,7 @@ All five unlock together once a surface-load boundary condition exists.
 | Grain size, anelasticity | Grain size pinned state, Yamauchi & Takei |
 | Surface processes | Diffusion of hill |
 | Method-specific to ASPECT | van Keken with VOF, van Keken adaptive smoothing |
+| DYREL does not converge (Drucker-Prager cases at 5 and 12.5 mm/yr stall at order-one residuals) | Newton set: Spiegelman et al. (2016) |
 | Belongs in JustPIC docs | Particle distribution, particle integration scheme, advection stabilization, finite strain, rigid shear |
 
 ## 2. Docs structure
@@ -97,7 +97,7 @@ All five unlock together once a surface-load boundary condition exists.
   - Stokes, buoyancy-driven: sinking block, Rayleigh-Taylor, polydiapirism, NSinker, slab detachment.
   - Free surface: Rayleigh-Taylor with free surface, Crameri cases 1-2.
   - Thermal convection: onset of convection, Blankenbach, van Keken, Tosi et al.
-  - Rheology: stress build-up, relaxation, simple shear, bending beam, shear bands, nonlinear channel flow, Spiegelman et al.
+  - Rheology: stress build-up, relaxation, simple shear, bending beam, shear bands, nonlinear channel flow.
   - Thermal: diffusion, latent heat.
 - Move `man/Blankenbach.md` and `man/ShearBand2D.md` from "Examples" into the
   new section. Both are Literate-generated; change only the output path in
@@ -135,7 +135,7 @@ Status on 2026-12-12:
 4. **Tier B, cheap** (onset of convection, Rayleigh-Taylor growth rate,
    viscoelastic relaxation, Donea & Huerta, viscosity grooves, layered flow,
    Stokes' law, nonlinear channel flow).
-5. **Tier B, expensive** (Tosi, slab detachment, Spiegelman, NSinker,
+5. **Tier B, expensive** (Tosi, slab detachment, NSinker,
    polydiapirism, bending beam). One PR each.
 6. **Tier C** after the surface-load boundary condition lands.
 7. Stretch: Buiter wedges.

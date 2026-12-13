@@ -36,7 +36,6 @@ run them from the repository root with
 | NSinker | 3D | DYREL | Iteration count vs viscosity contrast | Planned |
 | [Slab detachment](SlabDetachment.md) | 2D | DYREL | Necking width vs time, Schmalholz (2011) | Page available |
 | [Power-law channel flow](ChannelFlow.md) | 2D | DYREL | L2 velocity error vs resolution | Page available |
-| Spiegelman et al. (2016) | 2D | DYREL | Nonlinear convergence, shear-band angle | Planned |
 | [Layered flow](LayeredFlow.md) | 2D | DYREL | L2 velocity error vs resolution | Page available |
 | [Donea & Huerta](DoneaHuerta.md) | 2D | DYREL | L2 velocity/pressure error vs resolution | Page available |
 | [Viscosity grooves](ViscosityGrooves.md) | 2D | DYREL | L2 velocity/pressure error vs resolution | Page available |

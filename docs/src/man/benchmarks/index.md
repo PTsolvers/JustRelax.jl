@@ -33,7 +33,7 @@ run them from the repository root with
 | [Rayleigh-Taylor instability](RayleighTaylor.md) | 2D | DYREL | Growth rate vs Ramberg (1968) | Page available |
 | [Polydiapirism](Polydiapirism.md) | 2D | DYREL | Density snapshots and Vrms vs ASPECT, qualitative | Page available |
 | [Stokes' law](StokesLaw.md) | 3D | DYREL | Sinking velocity vs Stokes' law with wall correction | Page available |
-| NSinker | 3D | DYREL | Iteration count vs viscosity contrast | Planned |
+| [NSinker](NSinker.md) | 3D | DYREL | Iteration count vs viscosity contrast | Page available |
 | [Slab detachment](SlabDetachment.md) | 2D | DYREL | Necking width vs time, Schmalholz (2011) | Page available |
 | [Power-law channel flow](ChannelFlow.md) | 2D | DYREL | L2 velocity error vs resolution | Page available |
 | [Layered flow](LayeredFlow.md) | 2D | DYREL | L2 velocity error vs resolution | Page available |

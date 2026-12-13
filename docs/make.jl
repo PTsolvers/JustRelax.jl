@@ -159,6 +159,7 @@ makedocs(;
             "Viscosity grooves" => "man/benchmarks/ViscosityGrooves.md",
             "Stokes' law" => "man/benchmarks/StokesLaw.md",
             "Rayleigh-Taylor" => "man/benchmarks/RayleighTaylor.md",
+            "NSinker" => "man/benchmarks/NSinker.md",
             "Slab detachment" => "man/benchmarks/SlabDetachment.md",
             "Polydiapirism" => "man/benchmarks/Polydiapirism.md",
             "Rayleigh-Taylor, free surface" => "man/benchmarks/RayleighTaylorFreeSurface.md",

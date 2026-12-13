@@ -61,6 +61,7 @@ the corresponding page.
 - `RunStokesBench3D.jl` — entry point that dispatches across the 3D Stokes benchmark suite.
 - `StickyAirSubduction/Subduction3D.jl` — 3D sticky-air subduction (setup/rheology alongside).
 - `burstedde/Burstedde.jl` — Burstedde manufactured-solution benchmark (with `vizBurstedde.jl`).
+- `nsinker/NSinker_DYREL.jl` — NSinker solver-robustness test with DYREL: dense, viscous spheres in a no-slip unit cube; iterations vs viscosity contrast.
 - `shear_band/` — 3D shear localization (`ShearBand3D.jl`, MPI variant, and `MultipleInclusions3D.jl`).
 - `shear_heating/Shearheating3D.jl` — 3D shear heating (rheology in `Shearheating_rheology.jl`).
 - `solvi/SolVi3D.jl` — 3D SolVi analytical benchmark (with `vizSolVi3D.jl`).

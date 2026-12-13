@@ -61,3 +61,6 @@ The second peak, near t = 900–1000, has not converged at these resolutions.
 DYREL solver, tolerance ``10^{-8}``, particles advected with a second-order Runge-Kutta
 scheme, CPU backend, single process. The time step follows the Courant condition, so it
 shrinks with the cell size: the table shows the combined error in space and time.
+
+The regression test `test/test_VanKeken.jl` runs the same setup at 32² up to t = 300 and
+checks the height and time of the first peak to within 1%.

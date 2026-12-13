@@ -145,7 +145,7 @@ else
     @testset "DYREL viscosity residual on 2 ranks" begin
         @test nranks == 2
         ni = (9, 16) # global 16 × 16 with an overlap of 2
-        igg = IGG(init_global_grid(ni..., 1; dimx = 2, dimy = 1, dimz = 1, init_MPI = false)...)
+        igg = IGG(init_global_grid(ni..., 1; dimx = 2, dimy = 1, dimz = 1, init_MPI = false, select_device = false)...)
         η, _, info = @suppress powerlaw_inclusion(igg; variational = false, ni)
         @test info.converged
         # the single-rank value of the sum of log η

@@ -126,11 +126,6 @@ Status on 2026-12-12:
 | 4 | Rayleigh-Taylor growth rate, viscoelastic relaxation, Donea & Huerta, power-law channel flow, layered flow, viscosity grooves, onset of convection, regression tests (`test_dyrel_analytical2D.jl`) | The rest |
 | 5-7 | | All |
 
-Open, to meet the DYREL-only rule:
-
-- `Blankenbach.md` is a Literate page built on an APT script
-  (`solve!`, `PTStokesCoeffs`); regenerate it from a DYREL script.
-
 1. **Skeleton.** Add the section, overview page, and template; move the two
    existing pages. Build docs.
 2. **Tier A, analytical Stokes** (SolCx, SolKz, SolVi, Burstedde, Taylor-Green).

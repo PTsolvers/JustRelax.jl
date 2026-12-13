@@ -1,23 +1,49 @@
 # Blankenbach thermal-convection benchmark
 
-This two-dimensional model reproduces the thermal-convection benchmark of
-[Blankenbach et al. (1989)](https://academic.oup.com/gji/article/98/1/23/622167).
-It couples Stokes flow, pseudo-transient thermal diffusion, and particle-based
-subgrid diffusion to follow a temperature anomaly in a viscous mantle.
+This two-dimensional model reproduces case 1a of the steady-state
+thermal-convection benchmark of
+[Blankenbach et al. (1989)](https://doi.org/10.1111/j.1365-246X.1989.tb05511.x):
+isoviscous convection at Rayleigh number ``Ra = 10^4`` in a square box with
+free-slip walls, fixed temperatures at the top and bottom, and insulating
+sides. The Stokes equations are solved with the self-tuned dynamic relaxation
+solver (`solve_DYREL!`); temperature is advanced with pseudo-transient
+thermal diffusion and carried by particles with subgrid diffusion.
 
-The temperature field settles into a single convection cell, and the
-root-mean-square velocity and surface Nusselt number converge with grid
-resolution:
+A temperature anomaly starts a single convection cell, whose root-mean-square
+velocity and surface Nusselt number oscillate with decaying amplitude about
+the published steady-state values:
 
-![Blankenbach benchmark: temperature field at 1350 and 4500 Myr, and the root-mean-square velocity and top Nusselt number against time for grids from 32 × 32 to 256 × 256, whose curves converge as resolution increases](../../assets/Blankenbach_resolution_study.png)
+![Blankenbach benchmark, case 1a: temperature field at 1350 and 4500 Myr on the 64 × 64 grid, and the root-mean-square velocity and top Nusselt number against time for 32 × 32, 48 × 48 and 64 × 64 grids, with the published steady-state values as dashed lines](../../assets/Blankenbach_resolution_study.png)
 
-*Temperature field and benchmark diagnostics at four grid resolutions.*
+*Temperature field (64 × 64) and benchmark diagnostics at three grid
+resolutions, solved with DYREL.*
+
+Values at the end of the run (4500 Myr) against the steady-state values of
+Blankenbach et al. (1989), ``Nu = 4.884409`` and ``V_{\mathrm{rms}} = 42.864947``.
+The drift is the range of each diagnostic over the last 500 Myr:
+
+| Grid | ``Nu`` | Error | ``Nu`` drift | ``V_{\mathrm{rms}}`` | Error | ``V_{\mathrm{rms}}`` drift |
+|---|---|---|---|---|---|---|
+| 32 × 32 | 4.778 | −2.2 % | 0.14 | 42.50 | −0.85 % | 0.85 |
+| 48 × 48 | 4.807 | −1.6 % | 0.17 | 42.70 | −0.39 % | 0.61 |
+| 64 × 64 | 4.815 | −1.4 % | 0.15 | 42.68 | −0.44 % | 0.64 |
+
+The run ends before the oscillation has decayed: the drift is larger than
+the difference from the published values, so the table does not measure the
+spatial convergence rate. The ``Nu`` error decreases with resolution; the
+``V_{\mathrm{rms}}`` error is below 1 % on all grids. The diffusive time-step
+limit makes the number of steps grow as ``n^2`` (647 steps on the 32 × 32
+grid, 2586 on the 64 × 64 grid), which bounds the CPU resolution study.
 
 Run the miniapp from the repository root with
 
 ```sh
-julia --project=miniapps --startup-file=no miniapps/benchmarks/stokes2D/Blankenbach2D/Benchmark2D_sgd.jl
+julia --project=miniapps --startup-file=no miniapps/DYREL2D/Blankenbach2D/Benchmark2D_DYREL.jl 64
 ```
+
+where the optional argument is the number of cells in each direction
+(default 64). Add `snapshots` after it to save the temperature field at 1350
+and 4500 Myr.
 
 ## Imports and backends
 
@@ -29,7 +55,6 @@ const isCUDA = false # set to true to run on a CUDA GPU
 end
 
 using JustRelax, JustRelax.JustRelax2D, JustRelax.DataIO
-using Pkg; Pkg.activate("miniapps")
 
 const backend = @static if isCUDA
     JustRelax.CUDABackend # Options: CPUBackend, CUDABackend, AMDGPUBackend
@@ -60,30 +85,20 @@ using Printf, LinearAlgebra, GeoParams, CairoMakie
 ````
 
 The material parameters are defined in
-[`Blankenbach_Rheology.jl`](https://github.com/PTsolvers/JustRelax.jl/blob/main/miniapps/benchmarks/stokes2D/Blankenbach2D/Blankenbach_Rheology.jl).
+[`Blankenbach_Rheology.jl`](https://github.com/PTsolvers/JustRelax.jl/blob/main/miniapps/benchmarks/stokes2D/Blankenbach2D/Blankenbach_Rheology.jl):
+``\rho_0 = 4000`` kg/m³, ``\alpha = 2.5 \times 10^{-5}`` 1/K, ``g = 10`` m/s²,
+``k = 5`` W/m/K, ``c_p = 1250`` J/kg/K and ``\eta = 10^{23}`` Pa s. With
+``\Delta T = 1000`` K across a ``1000`` km box, the thermal diffusivity is
+``\kappa = 10^{-6}`` m²/s and ``Ra = \rho_0 g \alpha \Delta T H^3 / (\kappa \eta) = 10^4``.
 
 ````julia
-include(joinpath(@__DIR__, "Blankenbach_Rheology.jl"))
+include(joinpath(@__DIR__, "..", "..", "benchmarks", "stokes2D", "Blankenbach2D", "Blankenbach_Rheology.jl"))
 ````
 
 ## Helper functions
 
-Copy the interior `x` values of an array into a halo field.
-
-````julia
-function copyinn_x!(A, B)
-
-    @parallel function f_x(A, B)
-        @all(A) = @inn_x(B)
-        return nothing
-    end
-
-    return @parallel f_x(A, B)
-end
-````
-
 Initialize the conductive thermal profile between the 273 K surface and the
-1273 K basal temperature.
+1273 K base, including the ghost columns.
 
 ````julia
 @parallel_indices (i, j) function init_T!(T, y)
@@ -91,12 +106,12 @@ Initialize the conductive thermal profile between the 273 K surface and the
 
     dTdZ = (1273 - 273) / 1000.0e3
     offset = 273.0e0
-    T[i + 1, j + 1] = (depth) * dTdZ + offset
+    T[i, j + 1] = (depth) * dTdZ + offset
     return nothing
 end
 ````
 
-Add the rectangular thermal perturbation that drives the convection.
+Add a 20 K square anomaly of half-width `r` centered at `(xc, yc)`.
 
 ````julia
 function rectangular_perturbation!(T, xc, yc, r, xvi)
@@ -115,21 +130,21 @@ end
 ## Model setup and solution
 
 ````julia
-function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", do_vtk = false, finalize_MPI = true)
+function main2D(igg; ar = 1, nx = 32, ny = 32, figdir = "figs2D", data_dir = "Blankenbach_DYREL_data", do_vtk = false, finalize_MPI = true, snapshot_fracs = ())
 ````
 
 ### Model domain
 
-The domain is `1000 km` high and has aspect ratio `ar`. `Geometry`
-provides the staggered cell-center and vertex coordinates.
+The domain is a `1000 km` square. `Geometry` provides the staggered
+cell-center and vertex coordinates.
 
 ````julia
-    ly = 1000.0e3               # domain length in y
+    ly = 1000.0e3             # domain length in y
     lx = ly                   # domain length in x
     ni = nx, ny               # number of cells
     li = lx, ly               # domain length in x- and y-
     di = @. li / ni           # grid step in x- and -y
-    origin = 0.0, -ly             # origin coordinates
+    origin = 0.0, -ly         # origin coordinates
     grid = Geometry(ni, li; origin = origin)
     (; xci, xvi) = grid # nodes at the center and vertices of the cells
 ````
@@ -138,9 +153,7 @@ provides the staggered cell-center and vertex coordinates.
 
 ### Material properties
 
-The benchmark uses the single-phase material configuration from
-`Blankenbach_Rheology.jl`. Its thermal diffusivity sets the diffusive
-time-step limit.
+The thermal diffusivity sets the diffusive time-step limit.
 
 ````julia
     rheology = init_rheologies()
@@ -178,17 +191,8 @@ temperature
 
 ### Stokes and thermal state
 
-Allocate the Stokes and thermal fields together with their
-pseudo-transient coefficients.
-
 ````julia
     stokes = StokesArrays(backend, ni)
-    pt_stokes = PTStokesCoeffs(li, di; ϵ_abs = 1.0e-4, ϵ_rel = 1.0e-4, CFL = 1 / √2.1)
-````
-
-----------------------------------------------------
-
-````julia
     thermal = ThermalArrays(backend, ni)
 ````
 
@@ -196,22 +200,22 @@ Initialize the conductive profile and impose fixed temperatures at the
 top and bottom, with insulating sidewalls.
 
 ````julia
-    @parallel (@idx ni) init_T!(thermal.T, xci[2])
-    Ttop = thermal.T[1, end]
-    Tbot = thermal.T[1, 1]
+    @parallel (@idx (nx + 2, ny)) init_T!(thermal.T, xci[2])
+    Tbot = -xvi[2][1] * (1273 - 273) / 1000.0e3 + 273.0e0
+    Ttop = 273.0e0
     thermal_bc = TemperatureBoundaryConditions(;
         no_flux = (left = true, right = true, top = false, bot = false),
         constant_value = (left = false, right = false, top = Ttop, bot = Tbot),
     )
 ````
 
-The perturbation is centered at 600 km depth and spans 200 km in each
-direction despite the helper's historical `rectangular` name.
+The 20 K anomaly is centered on the left wall at 600 km depth and is
+200 km wide in each direction.
 
 ````julia
     xc_anomaly = 0.0    # origin of thermal anomaly
     yc_anomaly = -600.0e3  # origin of thermal anomaly
-    r_anomaly = 100.0e3    # radius of perturbation
+    r_anomaly = 100.0e3    # half-width of the anomaly
     rectangular_perturbation!(thermal.T, xc_anomaly, yc_anomaly, r_anomaly, xci)
     thermal_bcs!(thermal, thermal_bc)
     thermal.Told .= thermal.T
@@ -219,11 +223,10 @@ direction despite the helper's historical `rectangular` name.
 
 ----------------------------------------------------
 
-The printed Rayleigh number characterizes the relative importance of
-buoyancy and viscous resistance for this setup.
+Check the Rayleigh number of the setup.
 
 ````julia
-    ΔT = thermal.T[1, 1] - thermal.T[1, end]
+    ΔT = Tbot - Ttop
     Ra = (rheology[1].Density[1].ρ0 * rheology[1].Gravity[1].g * rheology[1].Density[1].α * ΔT * ly^3.0) /
         (κ * rheology[1].CompositeRheology[1].elements[1].η)
     @show Ra
@@ -235,7 +238,6 @@ Initialize buoyancy and viscosity from the thermal field.
 
 ````julia
     ρg = @zeros(ni...), @zeros(ni...)
-    η = @ones(ni...)
     compute_ρg!(ρg[2], phase_ratios, rheology, args)
     compute_viscosity!(
         stokes, phase_ratios, args, rheology, (-Inf, Inf)
@@ -260,10 +262,17 @@ Use free-slip velocity boundaries and synchronize the velocity halos.
     update_halo!(@velocity(stokes)...)
 ````
 
+`DYREL` holds the dynamic-relaxation state: damping and step sizes are
+derived from the current viscosity and grid spacing. The tolerance `ϵ`
+applies to the dimensionless momentum and continuity residuals.
+
+````julia
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-4)
+````
+
 ### Output
 
-Create the figure directory and, optionally, a VTK directory for
-ParaView output.
+::: details Output directories and initial profiles
 
 ````julia
     if do_vtk
@@ -271,43 +280,38 @@ ParaView output.
         take(vtk_dir)
     end
     take(figdir)
-````
+    !isdir(data_dir) && mkpath(data_dir)
 
-----------------------------------------------------
-
-Plot the initial temperature and viscosity depth profiles.
-
-````julia
     fig = let
-        Yv = [y for x in xvi[1], y in xvi[2]][:]
         Y = [y for x in xci[1], y in xci[2]][:]
         fig = Figure(size = (1200, 900))
         ax1 = Axis(fig[1, 1], aspect = 2 / 3, title = "T")
         ax2 = Axis(fig[1, 2], aspect = 2 / 3, title = "log10(η)")
         scatter!(ax1, Array(thermal.T[2:(end - 1), 2:(end - 1)][:]), Y ./ 1.0e3)
-        scatter!(ax2, Array(log10.(η[:])), Y ./ 1.0e3)
+        scatter!(ax2, Array(log10.(stokes.viscosity.η[:])), Y ./ 1.0e3)
         ylims!(ax1, minimum(xvi[2]) ./ 1.0e3, 0)
         ylims!(ax2, minimum(xvi[2]) ./ 1.0e3, 0)
         hideydecorations!(ax2)
         save(joinpath(figdir, "initial_profile.png"), fig)
         fig
     end
+````
 
+:::
+
+````julia
+    T_buffer = thermal.T[2:(end - 1), 2:(end - 1)]
+    dt₀ = similar(thermal.T)
     centroid2particle!(pT, thermal.T, particles)
     pT0.data .= pT.data
-
-    local Vx_v, Vy_v
-    if do_vtk
-        Vx_v = @zeros(ni .+ 1...)
-        Vy_v = @zeros(ni .+ 1...)
-    end
 ````
 
 ### Advancing one time step
 
-Each iteration updates buoyancy and viscosity, solves Stokes, advances
-thermal and subgrid diffusion, advects particles, and records the Nusselt
-number and root-mean-square velocity.
+Each iteration updates buoyancy and viscosity, solves Stokes with DYREL,
+advances thermal and subgrid diffusion, advects particles, and records the
+Nusselt number and root-mean-square velocity. The run stops after
+4500 Myr, a dimensionless time ``t \kappa / H^2 \approx 0.14``.
 
 ````julia
     t, it = 0.0, 1
@@ -321,10 +325,17 @@ Buffer arrays to compute velocity rms
 ````julia
     Vx_v = @zeros(ni .+ 1...)
     Vy_v = @zeros(ni .+ 1...)
+````
 
-    dt₀ = similar(thermal.T)
+Snapshot times (temperature-field checkpoints), consumed in order as `t`
+crosses each target.
 
-    while it ≤ nit
+````julia
+    seconds_per_Myr = 1.0e6 * 365.25 * 24 * 60 * 60
+    tmax = 4500.0 * seconds_per_Myr
+    snapshot_targets = sort(collect(snapshot_fracs) .* tmax)
+
+    while t ≤ tmax
         @show it
 ````
 
@@ -338,27 +349,33 @@ Buffer arrays to compute velocity rms
 
 ------------------------------
 
-2. Solve Stokes and select an adaptive time step.
+2. Solve Stokes with DYREL and select an adaptive time step.
+`linear_viscosity = true` skips the nonlinear viscosity updates of a
+constant-viscosity material; `iterMax` bounds each dynamic-relaxation
+solve. A solve that does not reach `ϵ` stops the run.
 
 ````julia
-        solve!(
+        out = solve_DYREL!(
             stokes,
-            pt_stokes,
-            grid,
-            flow_bcs,
             ρg,
+            dyrel,
+            flow_bcs,
             phase_ratios,
             rheology,
             args,
-            Inf,
+            grid,
+            dt,
             igg;
             kwargs = (;
+                verbose_PH = true,
+                verbose_DR = false,
                 iterMax = 150.0e3,
                 nout = 200,
+                linear_viscosity = true,
                 viscosity_cutoff = (-Inf, Inf),
-                verbose = true,
             )
         )
+        out.converged || error("DYREL did not converge at time step $it (error $(out.err))")
         dt = compute_dt(stokes, di, dt_diff)
 ````
 
@@ -422,28 +439,36 @@ update phase ratios
         update_phase_ratios!(phase_ratios, particles, pPhases)
 ````
 
-5. Record the Nusselt number and root-mean-square velocity.
+5. Record the Nusselt number at the top surface,
+
+```math
+Nu = \frac{H}{L \Delta T} \int_0^L \frac{\partial T}{\partial z}\,\mathrm{d}x,
+```
+
+with the gradient between the top cell center and its ghost.
 
 ````julia
-        Nu_it = (ly / (1000.0 * lx)) *
+        Nu_it = (ly / (ΔT * lx)) *
             sum(((abs.(thermal.T[2:(end - 1), end] - thermal.T[2:(end - 1), end - 1])) ./ di[2]) .* di[1])
         push!(Nu_top, Nu_it)
 ````
 
 -------------------------------------------
 
-Compute the dimensionless root-mean-square velocity:
+Compute the dimensionless root-mean-square velocity, integrated with
+the trapezoidal rule on the cell vertices:
 
-$$
-U_{\mathrm{rms}} = \frac{H \rho_0 c_p}{k}
+```math
+V_{\mathrm{rms}} = \frac{H \rho_0 c_p}{k}
 \sqrt{\frac{1}{LH} \int_\Omega (v_x^2 + v_y^2)\,\mathrm{d}\Omega}.
-$$
+```
 
 ````julia
         Urms_it = let
             velocity2vertex!(Vx_v, Vy_v, stokes.V.Vx, stokes.V.Vy)
-            @. Vx_v .= hypot.(Vx_v, Vy_v) # we reuse Vx_v to store the velocity magnitude
-            sqrt(sum(Vx_v .^ 2 .* prod(di)) / lx / ly) *
+            @. Vx_v = Vx_v^2 + Vy_v^2 # we reuse Vx_v to store the squared velocity magnitude
+            V2 = @views sum(Vx_v[1:(end - 1), 1:(end - 1)] .+ Vx_v[2:end, 1:(end - 1)] .+ Vx_v[1:(end - 1), 2:end] .+ Vx_v[2:end, 2:end]) / 4
+            sqrt(V2 * prod(di) / lx / ly) *
                 ((ly * rheology[1].Density[1].ρ0 * rheology[1].HeatCapacity[1].Cp) / rheology[1].Conductivity[1].k)
         end
         push!(Urms, Urms_it)
@@ -452,10 +477,12 @@ $$
 
 -------------------------------------------
 
-6. Interpolate particle temperature back to the thermal grid.
+6. Interpolate particle temperature back to the cell centers; the
+ghost cells keep the boundary conditions.
 
 ````julia
-        particle2centroid!(thermal.T, pT, particles)
+        particle2centroid!(T_buffer, pT, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
+        @views thermal.T[2:(end - 1), 2:(end - 1)] .= T_buffer
         flow_bcs!(stokes, flow_bcs) # apply boundary conditions
 ````
 
@@ -464,7 +491,7 @@ $$
 ::: details Output: VTK files and figures
 
 ````julia
-        if it == 1 || rem(it, 200) == 0 || it == nit
+        if it == 1 || rem(it, 200) == 0
 
             if do_vtk
                 velocity2vertex!(Vx_v, Vy_v, @velocity(stokes)...)
@@ -506,7 +533,7 @@ Make particles plottable
             ppx, ppy = p
             pxv = ppx.data[:] ./ 1.0e3
             pyv = ppy.data[:] ./ 1.0e3
-            clr = pT.data[:] #pPhases.data[:]
+            clr = pT.data[:]
             idxv = particles.index.data[:]
 ````
 
@@ -514,27 +541,14 @@ Make Makie figure
 
 ````julia
             fig = Figure(size = (900, 900), title = "t = $t")
-            ax1 = Axis(fig[1, 1], aspect = ar, title = "T [K]  (t=$(t / (1.0e6 * 3600 * 24 * 365.25)) Myrs)")
+            ax1 = Axis(fig[1, 1], aspect = ar, title = "T [K]  (t=$(t / seconds_per_Myr) Myrs)")
             ax2 = Axis(fig[2, 1], aspect = ar, title = "Vy [m/s]")
             ax3 = Axis(fig[1, 3], aspect = ar, title = "Vx [m/s]")
             ax4 = Axis(fig[2, 3], aspect = ar, title = "T [K]")
-````
-
-````julia
             h1 = heatmap!(ax1, xci[1] .* 1.0e-3, xci[2] .* 1.0e-3, Array(thermal.T[2:(end - 1), 2:(end - 1)]), colormap = :lajolla, colorrange = (273, 1273))
-````
-
-````julia
             h2 = heatmap!(ax2, xvi[1] .* 1.0e-3, xvi[2] .* 1.0e-3, Array(stokes.V.Vy), colormap = :batlow)
-````
-
-````julia
             h3 = heatmap!(ax3, xvi[1] .* 1.0e-3, xvi[2] .* 1.0e-3, Array(stokes.V.Vx), colormap = :batlow)
-````
-
-````julia
             h4 = scatter!(ax4, Array(pxv[idxv]), Array(pyv[idxv]), color = Array(clr[idxv]), colormap = :lajolla, colorrange = (273, 1273), markersize = 3)
-            #h4  = heatmap!(ax4, xci[1].*1e-3, xci[2].*1e-3, Array(log10.(η)) , colormap=:batlow)
             hidexdecorations!(ax1)
             hidexdecorations!(ax2)
             hidexdecorations!(ax3)
@@ -544,13 +558,12 @@ Make Makie figure
             Colorbar(fig[2, 4], h4)
             linkaxes!(ax1, ax2, ax3, ax4)
             save(joinpath(figdir, "$(it).png"), fig)
-            fig
 
             fig2 = Figure(size = (900, 1200), title = "Time Series")
             ax21 = Axis(fig2[1, 1], aspect = 3, title = L"V_{RMS}")
             ax22 = Axis(fig2[2, 1], aspect = 3, title = L"Nu_{top}")
-            l1 = lines!(ax21, trms ./ (1.0e6 * (365.25 * 24 * 60 * 60)), Urms)
-            l2 = lines!(ax22, trms ./ (1.0e6 * (365.25 * 24 * 60 * 60)), Nu_top)
+            lines!(ax21, trms ./ seconds_per_Myr, Urms)
+            lines!(ax22, trms ./ seconds_per_Myr, Nu_top)
             save(joinpath(figdir, "Time_Series_V_Nu.png"), fig2)
         end
 ````
@@ -564,41 +577,29 @@ Make Makie figure
 
 ------------------------------
 
+Save the temperature field as `t` crosses each requested snapshot time.
+
 ````julia
+        if !isempty(snapshot_targets) && t >= snapshot_targets[1]
+            target = popfirst!(snapshot_targets)
+            fname = joinpath(data_dir, "snapshot_$(round(Int, target / seconds_per_Myr))Myr_$(nx)x$(ny).jld2")
+            checkpointing_jld2(
+                data_dir, stokes, thermal, t, it, fname;
+                xci = Array.(xci), xvi = Array.(xvi)
+            )
+        end
     end
+
+    @show Urms[end] Nu_top[end]
 ````
 
-::: details Horizontally averaged temperature and viscosity profiles
+Save the time series and the final fields.
 
 ````julia
-    Tmean = @zeros(ny + 1)
-    Emean = @zeros(ny)
-
-    let
-        for j in 1:(ny + 1)
-            Tmean[j] = sum(thermal.T[2:(end - 1), j]) / (nx + 1)
-        end
-        for j in 1:ny
-            Emean[j] = sum(η[:, j]) / nx
-        end
-        Y = [y for x in xci[1], y in xci[2]][:]
-        fig = Figure(size = (1200, 900))
-        ax1 = Axis(fig[1, 1], aspect = 2 / 3, title = "⟨T⟩")
-        ax2 = Axis(fig[1, 2], aspect = 2 / 3, title = "⟨log10(η)⟩")
-        lines!(ax1, Tmean, xvi[2] ./ 1.0e3)
-        lines!(ax2, log10.(Emean), xci[2] ./ 1.0e3)
-        ylims!(ax1, minimum(xvi[2]) ./ 1.0e3, 0)
-        ylims!(ax2, minimum(xvi[2]) ./ 1.0e3, 0)
-        hideydecorations!(ax2)
-        save(joinpath(figdir, "Mean_profiles_$(it).png"), fig)
-        fig
-    end
-````
-
-:::
-
-````julia
-    @show Urms[Int64(nit)] Nu_top[Int64(nit)]
+    checkpointing_jld2(
+        data_dir, stokes, thermal, t, it, joinpath(data_dir, "final_$(nx)x$(ny).jld2");
+        Urms = Urms, Nu_top = Nu_top, trms = trms, xci = Array.(xci), xvi = Array.(xvi)
+    )
 
     finalize_global_grid(; finalize_MPI = finalize_MPI)
 
@@ -608,24 +609,28 @@ end
 
 ## Run configuration
 
-Configure the output directory, optional VTK output, domain aspect ratio,
-resolution, and number of time steps for a standalone benchmark run.
+Configure the output directories, optional VTK output, resolution (first
+command-line argument), and snapshot output.
 
 ````julia
-figdir = "Blankenbach_subgrid"
+figdir = "Blankenbach_DYREL"
+data_dir = "Blankenbach_DYREL_data"
 do_vtk = false # set to true to generate VTK files for ParaView
 ar = 1 # aspect ratio
-n = 64
+n = length(ARGS) >= 1 ? parse(Int, ARGS[1]) : 64
 nx = n
 ny = n
-nit = 6.0e3
+save_snapshots = "snapshots" in ARGS
 igg = if !(JustRelax.MPI.Initialized()) # initialize (or not) MPI grid
     IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
 else
     igg
 end
 
-main2D(igg; figdir = figdir, ar = ar, nx = nx, ny = ny, nit = nit, do_vtk = do_vtk);
+main2D(
+    igg; figdir = figdir, data_dir = data_dir, ar = ar, nx = nx, ny = ny, do_vtk = do_vtk,
+    snapshot_fracs = save_snapshots ? (0.3, 1.0) : ()
+);
 ````
 
 ---

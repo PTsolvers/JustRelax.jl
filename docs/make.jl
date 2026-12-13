@@ -26,7 +26,7 @@ Literate.markdown(
 )
 
 Literate.markdown(
-    joinpath(JR_root_dir, "miniapps", "benchmarks", "stokes2D", "Blankenbach2D", "Benchmark2D_sgd.jl"),
+    joinpath(JR_root_dir, "miniapps", "DYREL2D", "Blankenbach2D", "Benchmark2D_DYREL.jl"),
     joinpath(@__DIR__, "src", "man", "benchmarks");
     name = "Blankenbach", documenter = false, execute = false,
     postprocess = text -> rstrip(fix_assets(text)) * "\n",

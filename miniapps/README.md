@@ -48,6 +48,7 @@ the corresponding page.
   `Shearheating2D_Plitho.jl`; rheology in `Shearheating_rheology.jl`).
 - `sinking_block/` — dense block sinking through a viscous medium (`SinkingBlock2D.jl`,
   and a WENO5-advection variant).
+- `slab_detachment/SlabDetachment2D_DYREL.jl` — Schmalholz (2011) slab detachment with DYREL: necking width of a power-law slab against time.
 - `solcx/`, `solkz/`, `solvi/` — SolCx, SolKz, SolVi analytical Stokes solutions used
   as convergence benchmarks (each folder has the driver, the analytical `_solution.jl`,
   and a `viz*.jl` plotting script; `SolViEl.jl` adds elasticity).

@@ -160,6 +160,7 @@ makedocs(;
             "Stokes' law" => "man/benchmarks/StokesLaw.md",
             "Rayleigh-Taylor" => "man/benchmarks/RayleighTaylor.md",
             "Slab detachment" => "man/benchmarks/SlabDetachment.md",
+            "Polydiapirism" => "man/benchmarks/Polydiapirism.md",
             "Rayleigh-Taylor, free surface" => "man/benchmarks/RayleighTaylorFreeSurface.md",
             "Sinking block" => "man/benchmarks/SinkingBlock.md",
             "Viscoelastic stress build-up" => "man/benchmarks/StressBuildUp.md",

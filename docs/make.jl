@@ -157,6 +157,7 @@ makedocs(;
             "Power-law channel flow" => "man/benchmarks/ChannelFlow.md",
             "Layered flow" => "man/benchmarks/LayeredFlow.md",
             "Viscosity grooves" => "man/benchmarks/ViscosityGrooves.md",
+            "Stokes' law" => "man/benchmarks/StokesLaw.md",
             "Rayleigh-Taylor" => "man/benchmarks/RayleighTaylor.md",
             "Rayleigh-Taylor, free surface" => "man/benchmarks/RayleighTaylorFreeSurface.md",
             "Sinking block" => "man/benchmarks/SinkingBlock.md",

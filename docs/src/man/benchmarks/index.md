@@ -32,7 +32,7 @@ run them from the repository root with
 | Tosi et al. (2015) | 2D | DYREL | Nusselt number, Vrms, viscosity range | Planned |
 | [Rayleigh-Taylor instability](RayleighTaylor.md) | 2D | DYREL | Growth rate vs Ramberg (1968) | Page available |
 | Polydiapirism | 2D | DYREL | Qualitative, Weinberg & Schmeling (1992) | Planned |
-| Stokes' law | 3D | DYREL | Terminal velocity vs Stokes' law | Planned |
+| [Stokes' law](StokesLaw.md) | 3D | DYREL | Sinking velocity vs Stokes' law with wall correction | Page available |
 | NSinker | 3D | DYREL | Iteration count vs viscosity contrast | Planned |
 | Slab detachment | 2D | DYREL | Necking width vs time, Schmalholz (2011) | Planned |
 | [Power-law channel flow](ChannelFlow.md) | 2D | DYREL | L2 velocity error vs resolution | Page available |

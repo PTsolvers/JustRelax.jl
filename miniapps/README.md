@@ -60,6 +60,7 @@ the corresponding page.
 - `shear_band/` — 3D shear localization (`ShearBand3D.jl`, MPI variant, and `MultipleInclusions3D.jl`).
 - `shear_heating/Shearheating3D.jl` — 3D shear heating (rheology in `Shearheating_rheology.jl`).
 - `solvi/SolVi3D.jl` — 3D SolVi analytical benchmark (with `vizSolVi3D.jl`).
+- `stokes_law/StokesLaw_DYREL.jl` — sphere sinking in a free-slip box with DYREL, compared with Stokes' law and its wall correction.
 - `taylor_green/TaylorGreen.jl` — 3D Taylor-Green vortex benchmark (with `vizTaylorGreen.jl`).
 
 ## `benchmarks/thermal_diffusion/diffusion/` — pure heat diffusion

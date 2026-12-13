@@ -31,8 +31,6 @@ the decay of an initial stress. ASPECT has an equivalent
 julia --project=miniapps --startup-file=no miniapps/DYREL2D/elastic_buildup/Elastic_BuildUp_DYREL.jl
 ```
 
-The APT version is `miniapps/benchmarks/stokes2D/elastic_buildup/Elastic_BuildUp.jl`.
-
 ## Results
 
 ![Deviatoric stress against time: the DYREL solution and the analytical curve rise together toward 200 MPa](../../assets/benchmark_stress_buildup.png)

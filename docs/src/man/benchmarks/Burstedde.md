@@ -36,8 +36,6 @@ julia --project=miniapps --startup-file=no miniapps/DYREL3D/benchmarks/RunStokes
 ```
 
 `error_norms(stokes, geometry)` returns the L2 errors of ``P``, ``v_x``, ``v_y``, ``v_z``.
-The APT version is `miniapps/benchmarks/stokes3D/burstedde/Burstedde.jl`
-(driver `miniapps/benchmarks/stokes3D/RunStokesBench3D.jl`).
 
 ## Results
 

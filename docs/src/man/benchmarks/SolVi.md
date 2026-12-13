@@ -30,9 +30,7 @@ julia --project=miniapps --startup-file=no miniapps/DYREL2D/solvi/SolVi_DYREL.jl
 ```
 
 For a resolution sweep, set `benchmark = :solvi` in
-`miniapps/DYREL2D/RunStokesBench2D_DYREL.jl`. The APT version is
-`miniapps/benchmarks/stokes2D/solvi/SolVi.jl`; 3D versions are
-`miniapps/benchmarks/stokes3D/solvi/SolVi3D.jl` and
+`miniapps/DYREL2D/RunStokesBench2D_DYREL.jl`. The 3D version is
 `miniapps/DYREL3D/benchmarks/solvi/SolVi_DYREL_3D.jl`.
 
 ## Results

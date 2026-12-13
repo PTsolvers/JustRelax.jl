@@ -29,8 +29,7 @@ root-mean-square velocity.
 julia --project=miniapps --startup-file=no miniapps/DYREL2D/VanKeken/VanKeken_DYREL.jl 64
 ```
 
-The argument is the number of cells in each direction. The APT version is
-`miniapps/benchmarks/stokes2D/VanKeken/VanKeken.jl`; the results below are for DYREL only.
+The argument is the number of cells in each direction.
 
 ## Results
 

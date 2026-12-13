@@ -32,8 +32,7 @@ julia --project=miniapps --startup-file=no miniapps/DYREL2D/sinking_block/Sinkin
 ```
 
 The script runs one 128² model with ``\eta_2 = 10^{23}`` Pa s and prints the block
-velocity; `sinking_block2D` takes `δρ` and `η_block` as keyword arguments. The APT
-version is `miniapps/benchmarks/stokes2D/sinking_block/SinkingBlock2D.jl`.
+velocity; `sinking_block2D` takes `δρ` and `η_block` as keyword arguments.
 
 ## Results
 

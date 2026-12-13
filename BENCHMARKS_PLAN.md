@@ -5,6 +5,13 @@ Goal: add a "Benchmarks" section to the JustRelax.jl manual, modelled on the
 reproducing every ASPECT benchmark that JustRelax can run with no or minimal
 changes to `src/`.
 
+**Solvers.** Every benchmark is run with DYREL (`solve_DYREL!`) or its
+variational version (`solve_VariationalDYREL!`) only. The accelerated
+pseudo-transient (APT) solvers are not benchmarked: no APT runs, figures,
+tables, or comparison curves on the benchmark pages, and no new APT miniapps.
+Where only an APT script exists (paths under `miniapps/benchmarks/` in the
+tables below), it is a starting point for a DYREL script, not the benchmark.
+
 Feasibility below comes from the ASPECT index, the miniapp and test file names,
 and the exported boundary conditions. Items marked **verify** were not run or
 read in detail; confirm them before starting that page.
@@ -115,11 +122,16 @@ Status on 2026-12-12:
 |---|---|---|
 | 1 | Section, overview page, moved pages | |
 | 2 | SolCx, SolKz, SolVi, Burstedde, Taylor-Green | |
-| 3 | Sinking block, viscoelastic stress build-up, latent heat, van Keken (DYREL), Crameri case 1, simple shear, shear-band parameters (setup differs from ASPECT, stated on the page), Rayleigh-Taylor with free surface | van Keken with APT, Crameri case 2 |
+| 3 | Sinking block, viscoelastic stress build-up, latent heat, van Keken, Crameri case 1, simple shear, shear-band parameters (setup differs from ASPECT, stated on the page), Rayleigh-Taylor with free surface | Crameri case 2 |
 | 4 | Rayleigh-Taylor growth rate, viscoelastic relaxation, Donea & Huerta, power-law channel flow, layered flow, viscosity grooves, regression tests (`test_dyrel_analytical2D.jl`) | The rest |
 | 5-7 | | All |
 
 `test/test_VanKeken.jl` still uses a 1 × 1 box instead of the published width of 0.9142.
+
+Open, to meet the DYREL-only rule:
+
+- `Blankenbach.md` and `ShearBand2D.md` are Literate pages built on APT scripts
+  (`solve!`, `PTStokesCoeffs`); regenerate both from DYREL scripts.
 
 1. **Skeleton.** Add the section, overview page, and template; move the two
    existing pages. Build docs.
@@ -141,8 +153,6 @@ under about a minute on CPU.
 
 ## 4. Open decisions
 
-- Primary solver on each page: recommend DYREL where a DYREL script exists,
-  with APT mentioned as the alternative script, to avoid doubling every figure.
 - Figure storage: follow the convention set by the recent docs-figures PR
   (#632).
 - Whether to deduplicate `miniapps/benchmarks/` and `miniapps/DYREL2D/` copies

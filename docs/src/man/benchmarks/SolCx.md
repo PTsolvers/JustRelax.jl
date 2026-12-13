@@ -28,7 +28,7 @@ julia --project=miniapps --startup-file=no miniapps/DYREL2D/solcx/SolCx_DYREL.jl
 
 For a resolution sweep, set `benchmark = :solcx` in
 `miniapps/DYREL2D/RunStokesBench2D_DYREL.jl`. That driver plots L1 errors; the results
-below are L2 errors. The APT version is `miniapps/benchmarks/stokes2D/solcx/SolCx.jl`.
+below are L2 errors.
 
 ## Results
 

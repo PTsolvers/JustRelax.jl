@@ -112,7 +112,7 @@ Page template (one per benchmark, short):
 3. How to run: path to the miniapp and the one-line command.
 4. Results: one field figure and one quantitative figure or table (error
    convergence, or diagnostic vs published value).
-5. Notes: solver used (APT, DYREL, variational), resolution, backend.
+5. Notes: solver used (DYREL or variational DYREL), resolution, backend.
 
 ## 3. Work order
 
@@ -125,6 +125,7 @@ Status on 2026-12-12:
 | 3 | Sinking block, viscoelastic stress build-up, latent heat, van Keken, Crameri cases 1-2, simple shear, shear-band parameters (setup differs from ASPECT, stated on the page), Rayleigh-Taylor with free surface | |
 | 4 | Rayleigh-Taylor growth rate, viscoelastic relaxation, Donea & Huerta, power-law channel flow, layered flow, viscosity grooves, onset of convection, Stokes' law, regression tests (`test_dyrel_analytical2D.jl`, `test_dyrel_analytical3D.jl`) | The rest |
 | 5-7 | | All |
+| 8 | | All (last) |
 
 1. **Skeleton.** Add the section, overview page, and template; move the two
    existing pages. Build docs.
@@ -138,6 +139,11 @@ Status on 2026-12-12:
    polydiapirism, bending beam). One PR each.
 6. **Tier C** after the surface-load boundary condition lands.
 7. Stretch: Buiter wedges.
+8. **Final rerun.** Once every other step is done, rerun all benchmarks on the
+   final code and regenerate every figure, table, and quoted number. The pages
+   written in steps 2-4 predate the residual-based stopping test of
+   `solve_DYREL!` and the `γfact = 50` setting of the Rayleigh-Taylor
+   free-surface script.
 
 Per benchmark, the deliverable is: miniapp under `miniapps/benchmarks/` (new
 ones only) listed in `miniapps/README.md`, docs page, figures, and a

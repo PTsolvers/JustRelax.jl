@@ -47,6 +47,15 @@ const kyr = 1.0e3 * 365.25 * 3600 * 24
 
 topography_solution(t) = 7.0e3 * exp(-t / (14.825 * kyr))
 
+# Case 2, maximum topography [m] of the free-surface codes of Crameri et al. (2012): the sample
+# nearest to each time in the curves distributed with ASPECT (benchmarks/crameri_et_al/case_2)
+const case2_times = [0.2, 1.0, 2.0, 5.0, 10.0, 15.0, 20.0] .* 1.0e3 # kyr
+const case2_published = (
+    UNDERWORLD = [224, 287, 342, 506, 730, 814, 803],
+    SULEC = [224, 286, 341, 506, 735, 834, 823],
+    MILAMIN_VEP = [223, 284, 337, 515, 748, 838, 832],
+)
+
 # 1: air, 2: lid, 3: mantle, 4: blob of radius `r_blob`; `surface` holds the elevation at the cell vertices
 function init_phases!(phases, particles, surface, x0, dx, r_blob)
     ni = size(phases)
@@ -70,7 +79,7 @@ end
 
 # Returns the times [yr] and the maximum topography [m].
 function main(
-        igg; case = 1, nx = 128, ny = 64, dt = (case == 1 ? 1.0 : 20.0) * kyr,
+        igg; case = 1, nx = 128, ny = 64, dt = (case == 1 ? 1.0 : 100.0) * kyr,
         ttot = (case == 1 ? 100.0 : 2.0e4) * kyr, figdir = "Crameri2012_case$(case)"
     )
 
@@ -162,9 +171,24 @@ function main(
         fig = Figure(size = (800, 600))
         ax = Axis(fig[1, 1]; xlabel = "t [kyr]", ylabel = "maximum topography [km]")
         case == 1 && lines!(ax, times ./ kyr, topography_solution.(times) ./ 1.0e3; label = "analytical", linewidth = 3, color = :black)
-        scatter!(ax, times ./ kyr, topography ./ 1.0e3; label = "variational DYREL")
+        if case == 1
+            scatter!(ax, times ./ kyr, topography ./ 1.0e3; label = "variational DYREL")
+        else
+            lines!(ax, times ./ kyr, topography ./ 1.0e3; label = "variational DYREL", linewidth = 3, color = :black)
+            for (name, h) in pairs(case2_published)
+                scatter!(ax, case2_times, h ./ 1.0e3; label = string(name), markersize = 12)
+            end
+        end
         axislegend(ax; position = case == 1 ? :rt : :rb)
         save(joinpath(figdir, "Crameri2012_case$(case).png"), fig)
+
+        # Vertical velocity and free surface at the final time
+        fig = Figure(size = (1000, 400))
+        ax = Axis(fig[1, 1]; aspect = DataAspect(), xlabel = "x [km]", ylabel = "y [km]", title = "t = $(round(times[end] / (1.0e3 * kyr); digits = 2)) Myr")
+        hm = heatmap!(ax, grid_vxi[2][1] ./ 1.0e3, grid_vxi[2][2] ./ 1.0e3, Array(stokes.V.Vy) .* (100 * 365.25 * 3600 * 24); colormap = :vik)
+        lines!(ax, xvi[1] ./ 1.0e3, Array(chain.h_vertices) ./ 1.0e3; color = :black, linewidth = 2)
+        Colorbar(fig[1, 2], hm; label = "Vy [cm/yr]")
+        save(joinpath(figdir, "Crameri2012_case$(case)_field.png"), fig)
     end
 
     return times ./ (1.0e-3 * kyr), topography

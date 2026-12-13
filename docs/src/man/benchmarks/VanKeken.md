@@ -68,4 +68,4 @@ gave peaks of 0.003271 to 0.003389 at t = 235.7 to 243.0, after 174 to 191 time 
 and a further 64² run gave 0.003194 at t = 223.4, after 430 time steps.
 
 The regression test `test/test_VanKeken.jl` runs the same setup at 32² up to t = 300 and
-checks the height and time of the first peak to within 1%.
+checks the height and time of the first peak to within 5%.

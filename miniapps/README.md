@@ -39,6 +39,8 @@ the corresponding page.
   benchmark (`Crameri2D.jl`), Rayleigh-Taylor instability (`RayleighTaylor2D.jl` and a
   variational-Stokes variant), and a plume rising to a free surface (`PlumeFreeSurface_2D.jl`
   and a variational-Stokes variant).
+- `polydiapirs/Polydiapirs_DYREL.jl` — polydiapirism, a three-layer Rayleigh-Taylor instability
+  (Weinberg & Schmeling, 1992), with DYREL and particles; `aspect_vrms.dat` holds the ASPECT Vrms curve.
 - `shear_band/` — localized shear band formation: Drucker-Prager (`ShearBand2D.jl`),
   Drucker-Prager cap (`ShearBand2D_DPCap.jl`), power-law rheology (`ShearBand2D_PowerLaw.jl`),
   strain softening (`ShearBand2D_softening.jl`), MPI (`ShearBand2D_MPI.jl`), variational

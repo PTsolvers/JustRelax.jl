@@ -33,6 +33,8 @@ The argument is the number of cells in each direction.
 
 ## Results
 
+![Density at 64² cells and t = 209, just before the first peak: the light layer rises as a plume along the left wall and thins away from it, and the root-mean-square velocity up to that time](../../assets/benchmark_van_keken_field.png)
+
 ![Root-mean-square velocity against time at three resolutions, with a close-up of the first peak and the range of the published values](../../assets/benchmark_van_keken.png)
 
 First peak of the root-mean-square velocity:
@@ -61,6 +63,9 @@ The second peak, near t = 900–1000, has not converged at these resolutions.
 DYREL solver, tolerance ``10^{-8}``, particles advected with a second-order Runge-Kutta
 scheme, CPU backend, single process. The time step follows the Courant condition, so it
 shrinks with the cell size: the table shows the combined error in space and time.
+The particles start at random positions, so repeated runs differ: three further 32² runs
+gave peaks of 0.003271 to 0.003389 at t = 235.7 to 243.0, after 174 to 191 time steps,
+and a further 64² run gave 0.003194 at t = 223.4, after 430 time steps.
 
 The regression test `test/test_VanKeken.jl` runs the same setup at 32² up to t = 300 and
 checks the height and time of the first peak to within 1%.

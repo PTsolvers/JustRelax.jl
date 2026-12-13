@@ -39,6 +39,8 @@ The script adapts the time step to the flow. The runs below call `main` with
 
 ## Results
 
+![Material phases and velocity at 500 kyr in the stabilized run with a 10 kyr step: air above y = -100 km (dark), the dense layer below it (light gray), the mantle (white), the marker chain at the surface (red line), and velocity vectors showing the flow that pulls the dense layer down at the sides](../../assets/benchmark_rayleigh_taylor_free_surface_field.png)
+
 ![Highest surface elevation against time with and without stabilization, and depth of the dense layer against time](../../assets/benchmark_rayleigh_taylor_free_surface.png)
 
 Highest surface elevation:
@@ -58,4 +60,6 @@ the depth of the dense layer is within 0.02%.
 ## Notes
 
 Variational DYREL solver, tolerance ``10^{-6}``, CPU backend, single process. The curves
-are not compared with the published ones point by point.
+are not compared with the published ones point by point. The particles start at random
+positions, so repeated runs differ slightly: a second stabilized run with a 10 kyr step
+gave 69 m at 90 kyr and 89 m at 500 kyr.

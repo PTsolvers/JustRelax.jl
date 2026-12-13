@@ -25,6 +25,8 @@ they read on both the light and the dark site theme.
 | `tikz/checkpoint_restart.tex` | `assets/checkpoint_restart.svg` | `man/checkpointing.md`, `man/restart.md` |
 | `miniapps/DYREL2D/shear_band/ShearBand2D_DYREL.jl`, final-step figure `20.png` | `assets/benchmark_shear_band.png` | `man/benchmarks/ShearBand2D.md` |
 | strain-rate panel of `assets/benchmark_shear_band.png` (crop, resize to 600 px with `sips`) | `assets/ShearBand2D_thumbnail.png` | `index.md` |
+| `miniapps/DYREL2D/VanKeken/VanKeken_DYREL.jl` (no argument, 64²), figure `50.png` (resize to 900 px with `sips`) | `assets/benchmark_van_keken_field.png` | `man/benchmarks/VanKeken.md` |
+| `main(igg, 64, 64; nsteps = 50, dt = 10 kyr, fixed_dt = true, free_surface = true)` of `miniapps/DYREL2D/free_surface_stabilization/RayleighTaylor2D_VariationalDYREL.jl`, figure `50.png` (resize to 900 px with `sips`) | `assets/benchmark_rayleigh_taylor_free_surface_field.png` | `man/benchmarks/RayleighTaylorFreeSurface.md` |
 | `tikz/pic_cycle.tex` | `assets/pic_cycle.svg` | `man/advection.md` |
 | `tikz/marker_chain.tex` | `assets/marker_chain.svg` | `man/advection.md` |
 | `tikz/rheology_series.tex` | `assets/rheology_series.svg` | `man/constitutive_equations.md` |

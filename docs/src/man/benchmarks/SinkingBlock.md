@@ -61,4 +61,6 @@ blocks.
 ## Notes
 
 DYREL solver, tolerance ``10^{-6}``, CPU backend, single process. Material is carried by
-particles, and cells cut by the block boundary mix both phases.
+particles, and cells cut by the block boundary mix both phases. The particles start at
+random positions within each cell, so repeated runs differ: by up to 3 % at 32² and by
+less than 1 % at 64².

@@ -20,7 +20,7 @@ Three of these scripts are also the source of documentation pages, generated
 with Literate.jl by `docs/make.jl`:
 `benchmarks/thermal_diffusion/diffusion/diffusion2D_periodic.jl`,
 `DYREL2D/shear_band/ShearBand2D_DYREL.jl`, and
-`benchmarks/stokes2D/Blankenbach2D/Benchmark2D_sgd.jl`. Edits to them change
+`DYREL2D/Blankenbach2D/Benchmark2D_DYREL.jl`. Edits to them change
 the corresponding page.
 
 ## `benchmarks/stokes2D/` — 2D Stokes flow benchmarks
@@ -103,6 +103,7 @@ instead of manually-tuned pseudo-transient parameters (see the "Self-tuned APT
 solver" docs page).
 
 - `StickyAirSubduction/` — sticky-air subduction (`Subduction2D.jl` and DYREL/non-dimensionalized variants; setup/rheology alongside).
+- `Blankenbach2D/Benchmark2D_DYREL.jl` — Blankenbach et al. (1989) case 1a, Nusselt number and Vrms vs resolution.
 - `convection/` — layered convection with DYREL (`GlobalConvection2D_DYREL_refined.jl`,
   `Layered_convection2D_DYREL.jl`, `Layered_convection2D_DYREL_refined.jl`; rheology in
   `Layered_rheology.jl`/`GlobalConvection_rheology.jl`).

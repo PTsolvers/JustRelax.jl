@@ -106,6 +106,7 @@ solver" docs page).
 - `convection/` — layered convection with DYREL (`GlobalConvection2D_DYREL_refined.jl`,
   `Layered_convection2D_DYREL.jl`, `Layered_convection2D_DYREL_refined.jl`; rheology in
   `Layered_rheology.jl`/`GlobalConvection_rheology.jl`).
+- `convection_onset/ConvectionOnset_DYREL.jl` — onset of convection: Vrms growth rate and critical Rayleigh number compared with linear stability.
 - `donea_huerta/DoneaHuerta_DYREL.jl` — Donea & Huerta manufactured solution with a resolution sweep.
 - `channel_flow/PowerLawChannel_DYREL.jl` — power-law flow in a periodic channel against the analytical velocity profile.
 - `variable_viscosity/VariableViscosity_DYREL.jl` — layered flow and viscosity grooves, two analytical solutions with a prescribed viscosity.

@@ -28,7 +28,7 @@ run them from the repository root with
 | [Viscoelastic-plastic shear bands](ShearBand2D.md) | 2D | APT, DYREL, variational | Shear-band pattern, stress vs Maxwell curve | Page available |
 | [Viscoelastoplastic simple shear](SimpleShear.md) | 2D | DYREL | Stress vs analytical solution | Page available |
 | [Latent heat (cooling sill)](LatentHeat.md) | 1D | Thermal diffusion | Temperature vs analytical solution; enthalpy vs temperature formulation | Page available |
-| Onset of convection | 2D | APT | Critical Rayleigh number | Planned |
+| [Onset of convection](OnsetOfConvection.md) | 2D | DYREL | Growth rate and critical Rayleigh number vs linear stability | Page available |
 | Tosi et al. (2015) | 2D | APT | Nusselt number, Vrms, viscosity range | Planned |
 | [Rayleigh-Taylor instability](RayleighTaylor.md) | 2D | DYREL | Growth rate vs Ramberg (1968) | Page available |
 | Polydiapirism | 2D | APT | Qualitative, Weinberg & Schmeling (1992) | Planned |

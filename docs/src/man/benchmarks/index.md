@@ -13,9 +13,9 @@ run them from the repository root with
 
 | Benchmark | Dim. | Solver(s) | Compared | Status |
 |---|---|---|---|---|
-| [SolCx](SolCx.md) | 2D | DYREL | L2 velocity/pressure error vs resolution | Page available |
-| [SolKz](SolKz.md) | 2D | DYREL | L2 velocity/pressure error vs resolution | Page available |
-| [Inclusion (SolVi)](SolVi.md) | 2D, 3D | DYREL | L2 error vs analytical inclusion solution | Page available |
+| [SolCx](SolCx.md) | 2D | DYREL | L1 velocity/pressure error vs resolution | Page available |
+| [SolKz](SolKz.md) | 2D | DYREL | L1 velocity/pressure error vs resolution | Page available |
+| [Inclusion (SolVi)](SolVi.md) | 2D, 3D | DYREL | L1 error vs analytical inclusion solution | Page available |
 | [Burstedde](Burstedde.md) | 3D | DYREL | L2 error vs manufactured solution | Page available |
 | [Taylor-Green](TaylorGreen.md) | 3D | DYREL | L2 velocity/pressure error vs resolution | Page available |
 | [Blankenbach](Blankenbach.md) | 2D | DYREL | Nusselt number and Vrms vs published values | Page available |
@@ -43,6 +43,9 @@ run them from the repository root with
 | Viscoelastic sheared torsion | 2D | DYREL | Analytical solution | Planned |
 | [Bending beam](BendingBeam.md) | 2D | DYREL | Beam-tip deflection and recovery, Keller et al. (2013) | Page available |
 | Brittle wedges, Buiter et al. | 2D | DYREL | Wedge taper, shear-band angles | Planned |
+
+The SolCx, SolKz, and SolVi pages report L1 errors, the norm for which T. Duretz et al. (2011),
+[doi:10.1029/2011GC003567](https://doi.org/10.1029/2011GC003567), give the expected orders.
 
 Script paths are relative to `miniapps/`. "Planned" entries list the intended
 solver; it may change when the script is written.

@@ -54,8 +54,8 @@ the corresponding page.
 - `slab_detachment/SlabDetachment2D_DYREL.jl` — Schmalholz (2011) slab detachment with DYREL: necking width of a power-law slab against time.
 - `tosi/Tosi2D_DYREL.jl` — Tosi et al. (2015) viscoplastic thermal convection, cases 1 and 2, solved with DYREL; steady-state diagnostics vs published values.
 - `solcx/`, `solkz/`, `solvi/` — SolCx, SolKz, SolVi analytical Stokes solutions used
-  as convergence benchmarks (each folder has the driver, the analytical `_solution.jl`,
-  and a `viz*.jl` plotting script; `SolViEl.jl` adds elasticity).
+  as convergence benchmarks (each folder has the solver script
+  and a `viz*.jl` script with the analytical solution, error norms, and plots; `SolViEl.jl` adds elasticity).
 
 ## `benchmarks/stokes3D/` — 3D Stokes flow benchmarks
 

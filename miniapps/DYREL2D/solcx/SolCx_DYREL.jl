@@ -19,7 +19,7 @@ include("../../benchmarks/stokes2D/solcx/vizSolCx.jl")
 function solCx_density(xci, ni)
     xc, yc = xci
     ρ = @zeros(ni...)
-    # matches Stokes2D_SolCx_Zhong1996's reference density: ρ = sin(π*y)*cos(π*x)
+    # Opposite sign to Stokes2D_SolCx_Zhong1996's forcing; vizSolCx.jl negates its (p, V).
     @parallel_indices (i, j) function _density!(ρ, xc, yc)
         ρ[i, j] = sin(π * yc[j]) * cos(π * xc[i])
         return nothing
@@ -72,9 +72,9 @@ function solCx_DYREL(;
     update_halo!(@velocity(stokes)...)
 
     !isnothing(figdir) && take(figdir)
-    # γ = γfact times the local viscosity: a penalty scaled by the domain-mean viscosity stalls
-    # above ϵ at this viscosity contrast. γfact ≈ 20 sits in the robust range reported by
-    # Duretz et al. 2026 (GMD 19, 5343).
+    # `global_penalty = false` scales γ by the local viscosity (γ = γfact·η), so γfact is the
+    # numerical bulk-to-shear ratio; a penalty scaled by the domain-mean viscosity stalls above ϵ
+    # at Δη = 1e6. γfact ≈ 20 sits in the robust range reported by Duretz et al. 2026 (GMD 19, 5343).
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ, γfact, global_penalty = false)
 
     iters = solve_DYREL!(
@@ -97,6 +97,7 @@ function solCx_DYREL(;
             total_iterMax = 5.0e3 * nx,
             nout = 100,
             rel_drop = 0.1,
+            anderson_PH = 3,
             linear_viscosity = true,
             viscosity_cutoff = (-Inf, Inf),
         )
@@ -117,20 +118,23 @@ function solCx_DYREL(;
     return (ni = ni, xci = xci, xvi = xvi, li = li, di = di), stokes, iters
 end
 
-# ϵ = 1e-7: the L2_p curve is only meaningful while the solver error sits below the
+# Even cell counts put the viscosity jump on the vertices, odd counts on the pressure nodes.
+# With phase ratios from control-volume fractions, the velocity converges at second order on
+# both; the pressure at second order on even grids and first order on odd grids.
+# ϵ = 1e-7: the pressure curve is only meaningful while the solver error sits below the
 # discretization error, which shrinks with resolution (see multiple_solKz_DYREL)
 function multiple_solCx_DYREL(; Δη = 1.0e6, nrange::UnitRange = 6:10, ϵ = 1.0e-7)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
-        nx = ny = 2^i - 1
+        nx = ny = 2^i
         geometry, stokes, = solCx_DYREL(; Δη, nx, ny, ϵ, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
-        L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; Δη)
+        L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; order = 1, Δη)
         push!(L2_vx, L2_vxi)
         push!(L2_vy, L2_vyi)
         push!(L2_p, L2_pi)
     end
 
-    nx = @. 2^nrange - 1
+    nx = @. 2^nrange
     h = @. (1 / nx)
 
     f = Figure(; fontsize = 28)
@@ -146,7 +150,7 @@ function multiple_solCx_DYREL(; Δη = 1.0e6, nrange::UnitRange = 6:10, ϵ = 1.0
     lines!(ax, h, (L2_p); linewidth = 3, label = "P")
     axislegend(ax; position = :lt)
     ax.xlabel = "h"
-    ax.ylabel = "L2 norm"
+    ax.ylabel = "L1 norm"
 
     save(joinpath(@__DIR__, "SolCx_DYREL_error.png"), f)
 

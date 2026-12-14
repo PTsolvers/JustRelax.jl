@@ -22,7 +22,7 @@ read in detail; confirm them before starting that page.
 
 | ASPECT benchmark | JustRelax script | Existing test | Notes |
 |---|---|---|---|
-| SolCx | `miniapps/benchmarks/stokes2D/solcx/SolCx.jl`, `miniapps/DYREL2D/solcx/SolCx_DYREL.jl` | `test_SolBenchmarks_DYREL.jl` | L2 error vs resolution via `RunStokesBench2D.jl` (`runtype = :multiple`) |
+| SolCx | `miniapps/benchmarks/stokes2D/solcx/SolCx.jl`, `miniapps/DYREL2D/solcx/SolCx_DYREL.jl` | `test_SolBenchmarks_DYREL.jl` | L1 error vs resolution via `RunStokesBench2D.jl` (`runtype = :multiple`) |
 | SolKz | `stokes2D/solkz/SolKz.jl`, `DYREL2D/solkz/SolKz_DYREL.jl` | same | `SolKz_DYREL_VS_convergence.jl` already does a convergence study |
 | "Inclusion" (SolVi) | `stokes2D/solvi/SolVi.jl`, `stokes3D/solvi/SolVi3D.jl`, DYREL variants | same | Also `SolViEl.jl` (viscoelastic inclusion, not in ASPECT) |
 | Burstedde | `stokes3D/burstedde/Burstedde.jl`, `DYREL3D/benchmarks/burstedde/` | **verify** | 3D |

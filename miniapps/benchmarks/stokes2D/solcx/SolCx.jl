@@ -108,18 +108,20 @@ function solCx(
     return (ni = ni, xci = xci, xvi = xvi, li = li, di = di), stokes, iters, ρ
 end
 
+# `solve!` averages the center viscosity arithmetically to the vertices, so the velocity
+# converges at first order.
 function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
-        nx = ny = 2^i - 1
+        nx = ny = 2^i
         geometry, stokes, = solCx(Δη; nx, ny, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
-        L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; Δη)
+        L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; order = 1, Δη)
         push!(L2_vx, L2_vxi)
         push!(L2_vy, L2_vyi)
         push!(L2_p, L2_pi)
     end
 
-    nx = @. 2^nrange - 1
+    nx = @. 2^nrange
     h = @. (1 / nx)
 
     # Plotting
@@ -136,7 +138,7 @@ function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10)
     lines!(ax, h, (L2_p); linewidth = 3, label = "P")
     axislegend(ax; position = :lt)
     ax.xlabel = "h"
-    ax.ylabel = "L2 norm"
+    ax.ylabel = "L1 norm"
 
     save("SolCx_error.png", f)
 

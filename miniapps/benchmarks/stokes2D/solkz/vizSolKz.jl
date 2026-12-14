@@ -1,7 +1,7 @@
 using ParallelStencil.FiniteDifferences2D
 using ExactFieldSolutions
 
-# reference solution: Stokes2D_SolKz_Zhong1996 (Zhong, 1996), matching the density/viscosity
+# reference solution: Stokes2D_SolKz_Zhong1996 (Revenaugh and Parsons, 1987), matching the density/viscosity
 # fields used in solKz_density/solKz_viscosity (SolKz.jl): ρ = -sin(km*y)*cos(3π*x), η = exp(2B*y).
 # Δη maps to B via η(y=1) = exp(2B) = Δη.
 solkz_params(Δη, km) = (Δη = Δη, B = log(Δη) / 2, km = km, n = 3, σ = 1.0)

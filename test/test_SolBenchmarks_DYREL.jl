@@ -175,7 +175,7 @@ function solkz_density(xci, ni; km = 2)
     return ρ
 end
 
-function run_solkz(igg, nx, ny; variational, Δη = 1.0e6, km = 2, γfact = 3, ϵ = 1.0e-6, anderson_PH = 0)
+function run_solkz(igg, nx, ny; variational, Δη = 1.0e6, km = 2, γfact = 3, ϵ = 1.0e-6, anderson_PH = 0, global_penalty = true)
     ni = nx, ny
     li = 1.0, 1.0
     grid = Geometry(ni, li; origin = (0.0, 0.0))
@@ -196,7 +196,7 @@ function run_solkz(igg, nx, ny; variational, Δη = 1.0e6, km = 2, γfact = 3, �
     args = (; T = @zeros(ni .+ 2...), P = @zeros(ni...), dt = dt, η_target = η_target, ρ_target = ρ)
     flow_bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
 
-    return solve_sol_benchmark(rheology, phase_ratios, args, flow_bcs, grid, dt, igg; γfact, ϵ, iterMax = 5.0e3 * nx, variational, anderson_PH)
+    return solve_sol_benchmark(rheology, phase_ratios, args, flow_bcs, grid, dt, igg; γfact, ϵ, iterMax = 5.0e3 * nx, variational, anderson_PH, global_penalty)
 end
 
 # ------------------------------------------------------------------------------------ #
@@ -220,9 +220,11 @@ function solvi_init_phases!(phase_ratios, xci, xvi, circle)
     return nothing
 end
 
-solvi_params(Δη, rc, εbg) = (mm = 1.0, mc = Δη, rc, gr = 0.0, er = -εbg)
+# analytical solution for an inclusion of radius rc at the center of the domain [0, lx] × [0, ly]
+solvi_solution(; Δη = 1.0e3, rc = 0.2, εbg = 1.0, lx = 2.0, ly = 2.0) =
+    X -> Stokes2D_Schmid2003_circle((X[1] - lx / 2, X[2] - ly / 2); params = (mm = 1.0, mc = Δη, rc, gr = 0.0, er = -εbg))
 
-function run_solvi(igg, nx, ny; variational, Δη = 1.0e-3, lx = 2.0, ly = 2.0, rc = 0.2, εbg = 1.0, ϵ = 1.0e-8)
+function run_solvi(igg, nx, ny; variational, Δη = 1.0e3, lx = 2.0, ly = 2.0, rc = 0.2, εbg = 1.0, ϵ = 1.0e-8)
     ni = nx, ny
     li = lx, ly
     grid = Geometry(ni, li; origin = (0.0, 0.0))
@@ -252,8 +254,8 @@ function run_solvi(igg, nx, ny; variational, Δη = 1.0e-3, lx = 2.0, ly = 2.0, 
         free_slip = (left = false, right = false, top = false, bot = false),
         no_slip = (left = false, right = false, top = false, bot = false),
     )
-    params = solvi_params(Δη, rc, εbg)
-    V(x, y) = Stokes2D_Schmid2003_circle((x - lx / 2, y - ly / 2); params).V
+    sol = solvi_solution(; Δη, rc, εbg, lx, ly)
+    V(x, y) = sol((x, y)).V
 
     stokes = StokesArrays(backend_JR, ni)
     ρg = @zeros(ni...), @zeros(ni...)
@@ -266,16 +268,16 @@ function run_solvi(igg, nx, ny; variational, Δη = 1.0e-3, lx = 2.0, ly = 2.0, 
     kwargs = (;
         verbose_PH = false, verbose_DR = false,
         iterMax = 100.0e3, total_iterMax = 200.0e3, nout = 100,
-        linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
+        linear_viscosity = true, viscosity_cutoff = (-Inf, Inf), anderson_PH = 3,
     )
 
     if variational
         ϕ = RockRatio(backend_JR, ni)
         update_rock_ratio!(ϕ, phase_ratios, 0)
-        dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ)
+        dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ, global_penalty = false)
         iters = solve_VariationalDYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg; kwargs)
     else
-        dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ)
+        dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ, global_penalty = false)
         iters = solve_DYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg; kwargs)
     end
     return stokes, iters
@@ -361,16 +363,17 @@ end
             @test iters.converged
             @test iters_vs.converged
             @test all(isfinite, Array(stokes.P)) && all(isfinite, Array(stokes_vs.P))
-            solvi = X -> Stokes2D_Schmid2003_circle((X[1] - 1.0, X[2] - 1.0); params = solvi_params(1.0e-3, 0.2, 1.0))
+            # The inclusion radius spans 3.2 cells, so the pressure error is of the order of the
+            # pressure itself. Measured: 1.49 (P), 1.17e-2 (Vx, Vy) for both solvers.
             for s in (stokes, stokes_vs)
-                e = analytical_error(s, (nx, ny), solvi; li = (2.0, 2.0))
-                @test e.P < 0.25
-                @test e.Vx < 5.0e-3
-                @test e.Vy < 5.0e-3
+                e = analytical_error(s, (nx, ny), solvi_solution(); li = (2.0, 2.0))
+                @test e.P < 1.6
+                @test e.Vx < 1.3e-2
+                @test e.Vy < 1.3e-2
             end
             # reference maxima from solves converged to ϵ = 1e-11
-            @test maximum(abs, Array(stokes.P)) ≈ 2.7119274449727504 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 2.7119274449727504 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes.P)) ≈ 6.593898000671224 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 6.593898000671224 rtol = 1.0e-6
         end
 
         finalize_global_grid(; finalize_MPI = false)
@@ -402,18 +405,19 @@ end
         @test o.Vy > 1.8
         @test o.P > 0.9
 
-        # measured: 1.76 (Vx), 1.97 (Vy), 1.93 (P)
+        # measured: 1.76 (Vx), 1.97 (Vy), 1.99 (P)
         solkz = X -> Stokes2D_SolKz_Zhong1996(X; params = (Δη = 1.0e6, B = log(1.0e6) / 2, km = 2, n = 3, σ = 1.0))
-        o = observed_order((igg, n) -> run_solkz(igg, n, n; variational = false, anderson_PH = 3), (32, 64), solkz)
+        run = (igg, n) -> run_solkz(igg, n, n; variational = false, γfact = 20, global_penalty = false, anderson_PH = 3)
+        o = observed_order(run, (32, 64), solkz)
         @test o.Vx > 1.5
         @test o.Vy > 1.5
         @test o.P > 1.5
 
-        # The inclusion boundary does not follow the grid. Measured: 1.40 (velocity), 0.85 (P)
-        solvi = X -> Stokes2D_Schmid2003_circle((X[1] - 1.0, X[2] - 1.0); params = solvi_params(1.0e-3, 0.2, 1.0))
-        o = observed_order((igg, n) -> run_solvi(igg, n, n; variational = false), (63, 127), solvi; li = (2.0, 2.0))
-        @test o.Vx > 1.2
-        @test o.Vy > 1.2
+        # The inclusion boundary does not follow the grid, and the order between two grids varies
+        # with the staircase that represents it. Measured: 1.29 (velocity), 0.78 (P)
+        o = observed_order((igg, n) -> run_solvi(igg, n, n; variational = false), (64, 128), solvi_solution(); li = (2.0, 2.0))
+        @test o.Vx > 1.1
+        @test o.Vy > 1.1
         @test o.P > 0.6
     end
 

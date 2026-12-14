@@ -28,43 +28,48 @@ julia --project=miniapps --startup-file=no miniapps/DYREL2D/solcx/SolCx_DYREL.jl
 ```
 
 For a resolution sweep, set `benchmark = :solcx` in
-`miniapps/DYREL2D/RunStokesBench2D_DYREL.jl`.
+`miniapps/DYREL2D/RunStokesBench2D_DYREL.jl`. The tables and figures below come from
+`docs/figures/makie/sol_benchmarks.jl` (see `docs/figures/README.md`).
 
 ## Results
 
-![SolCx at 127 × 127 cells: numerical and analytical vertical velocity and pressure, and their absolute difference, which is largest next to the viscosity jump at x = 0.5](../../assets/benchmark_solcx_fields.png)
+![SolCx at 128 × 128 cells: numerical and analytical vertical velocity and pressure, and their absolute difference, which is largest next to the viscosity jump at x = 0.5](../../assets/benchmark_solcx_fields.png)
 
-![SolCx L2 error against grid spacing for pressure and both velocity components](../../assets/benchmark_solcx_convergence.png)
+![SolCx L1 error against grid spacing for pressure and both velocity components, on even grids (solid) and odd grids (dashed)](../../assets/benchmark_solcx_convergence.png)
 
-Discrete L2 errors ``\sqrt{\sum e^2\,\Delta A}``, computed by `solcx_error` in
-`miniapps/benchmarks/stokes2D/solcx/vizSolCx.jl`. With an even number of cells, the jump
-lies on cell faces, and the vertices on it are half in each phase:
+Discrete L1 errors ``\sum |e|\,\Delta A``. With an even number of cells, the jump lies on
+cell faces, and the vertices on it are half in each phase:
 
 | Cells | ``P`` | ``v_x`` | ``v_y`` | DYREL iterations |
 |---|---|---|---|---|
-| 32² | 2.77e-4 | 1.03e-5 | 1.74e-5 | 1800 |
-| 64² | 6.96e-5 | 2.60e-6 | 4.39e-6 | 2700 |
-| 128² | 1.74e-5 | 6.50e-7 | 1.10e-6 | 5500 |
-| 256² | 4.36e-6 | 1.63e-7 | 2.75e-7 | 25100 |
+| 16² | 8.91e-4 | 2.29e-5 | 3.67e-5 | 1000 |
+| 32² | 2.25e-4 | 5.92e-6 | 9.49e-6 | 1600 |
+| 64² | 5.65e-5 | 1.49e-6 | 2.39e-6 | 2400 |
+| 128² | 1.41e-5 | 3.74e-7 | 5.99e-7 | 4200 |
+| 256² | 3.58e-6 | 9.35e-8 | 1.50e-7 | 14100 |
 
-Measured order: 2.00 for ``v_x``, ``v_y`` and ``P`` at every step (1.99 from 32² to 64²).
+The velocity and the pressure converge at second order (2.00 and 1.98 from 128² to 256²).
 
 With an odd number of cells, the jump halves the middle column of cells:
 
 | Cells | ``P`` | ``v_x`` | ``v_y`` | DYREL iterations |
 |---|---|---|---|---|
-| 31² | 3.00e-3 | 6.26e-6 | 6.30e-6 | 4200 |
-| 63² | 1.40e-3 | 1.52e-6 | 1.53e-6 | 7100 |
-| 127² | 6.76e-4 | 3.74e-7 | 3.76e-7 | 12600 |
-| 255² | 3.32e-4 | 9.27e-8 | 9.32e-8 | 25500 |
+| 15² | 4.22e-3 | 1.44e-5 | 1.39e-5 | 1300 |
+| 31² | 1.83e-3 | 3.42e-6 | 3.29e-6 | 2000 |
+| 63² | 8.54e-4 | 8.32e-7 | 7.97e-7 | 3400 |
+| 127² | 4.12e-4 | 2.05e-7 | 1.96e-7 | 6300 |
+| 255² | 2.03e-4 | 5.08e-8 | 4.87e-8 | 13400 |
 
-Measured order: 2.00 for both velocity components at every step; 1.08, 1.04 and 1.02
-for the pressure. On these grids the pressure discontinuity at ``x = 0.5`` passes through
-the centers of the middle column, where the pressure is stored.
+The velocity converges at second order (2.00 from 127² to 255²) and the pressure at first
+order (1.02). On these grids the pressure discontinuity at ``x = 0.5`` passes through the
+centers of the middle column, where the pressure is stored.
+
+The sweep stops at 256²: at 512² the solver tolerance of ``10^{-7}`` exceeds the pressure
+discretization error, which then decreases at order 1.4 only.
 
 ## Notes
 
-DYREL solver, CPU backend, single process; every solve above reaches the requested
-tolerance of ``10^{-7}``. The miniapp scales the numerical penalty by the local
-viscosity (`global_penalty = false`), because a penalty scaled by the domain-mean
-viscosity does not reach ``10^{-7}`` at ``\Delta\eta = 10^6``.
+DYREL solver, tolerance ``10^{-7}``, CPU backend, single process. The miniapp scales the
+penalty with the local viscosity (`global_penalty = false`) and accelerates the pressure
+update (`anderson_PH = 3`). With `global_penalty = true`, which scales the penalty with
+the mean viscosity, the solve does not reach ``10^{-7}`` at ``\Delta\eta = 10^6``.

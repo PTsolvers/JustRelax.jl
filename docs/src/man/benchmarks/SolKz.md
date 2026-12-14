@@ -3,11 +3,14 @@
 ## Problem and reference
 
 Incompressible Stokes flow with a viscosity that increases smoothly and exponentially
-with height by a factor of ``10^6``, driven by a sinusoidal density field. The
-analytical solution is that of S. Zhong, *Analytic solutions for Stokes' flow with
-lateral variations in viscosity*, Geophysical Journal International 124 (1996), 18–28,
-[doi:10.1111/j.1365-246X.1996.tb06349.x](https://doi.org/10.1111/j.1365-246X.1996.tb06349.x),
-evaluated with `ExactFieldSolutions.jl`.
+with height by a factor of ``10^6``, driven by a sinusoidal density field. The setup is
+that of T. Duretz et al. (2011),
+[doi:10.1029/2011GC003567](https://doi.org/10.1029/2011GC003567), who take the analytical
+solution from J. Revenaugh and B. Parsons, *Dynamic topography and gravity anomalies for
+fluid layers whose viscosity varies exponentially with depth*, Geophysical Journal
+International 90 (1987), 349–368,
+[doi:10.1111/j.1365-246X.1987.tb00731.x](https://doi.org/10.1111/j.1365-246X.1987.tb00731.x).
+It is evaluated with `ExactFieldSolutions.jl`.
 
 ## Setup
 
@@ -27,27 +30,31 @@ julia --project=miniapps --startup-file=no miniapps/DYREL2D/solkz/SolKz_DYREL.jl
 
 For a resolution sweep, set `benchmark = :solkz` in
 `miniapps/DYREL2D/RunStokesBench2D_DYREL.jl`.
+The 2D tables and figures below come from `docs/figures/makie/sol_benchmarks.jl` (see
+`docs/figures/README.md`).
 
 ## Results
 
-![SolKz at 127 × 127 cells: numerical and analytical vertical velocity and pressure, and their absolute difference](../../assets/benchmark_solkz_fields.png)
+![SolKz at 128 × 128 cells: numerical and analytical vertical velocity and pressure, and their absolute difference](../../assets/benchmark_solkz_fields.png)
 
-![SolKz L2 error against grid spacing for pressure and both velocity components](../../assets/benchmark_solkz_convergence.png)
+![SolKz L1 error against grid spacing for pressure and both velocity components: all decrease at second order](../../assets/benchmark_solkz_convergence.png)
 
-Discrete L2 errors ``\sqrt{\sum e^2\,\Delta A}``, computed by `Li_error` in
-`miniapps/benchmarks/stokes2D/solkz/vizSolKz.jl`:
+Discrete L1 errors ``\sum |e|\,\Delta A``:
 
 | Cells | ``P`` | ``v_x`` | ``v_y`` | DYREL iterations |
 |---|---|---|---|---|
-| 15² | 4.71e-3 | 1.81e-7 | 4.54e-7 | 8300 |
-| 31² | 1.14e-3 | 8.85e-8 | 1.19e-7 | 18700 |
-| 63² | 2.76e-4 | 2.56e-8 | 2.95e-8 | 34400 |
-| 127² | 6.83e-5 | 6.56e-9 | 7.27e-9 | 73600 |
+| 16² | 2.23e-3 | 9.03e-8 | 2.36e-7 | 900 |
+| 32² | 5.69e-4 | 3.82e-8 | 6.37e-8 | 1400 |
+| 64² | 1.43e-4 | 1.00e-8 | 1.64e-8 | 1700 |
+| 128² | 3.58e-5 | 2.55e-9 | 4.12e-9 | 2600 |
+| 256² | 8.96e-6 | 6.41e-10 | 1.03e-9 | 4700 |
+| 512² | 2.24e-6 | 1.61e-10 | 2.58e-10 | 9900 |
+| 1024² | 5.59e-7 | 4.01e-11 | 6.45e-11 | 18100 |
 
-Measured order between 63² and 127²: 1.94 and 1.99 for the velocity, 1.99 for the
-pressure.
+The velocity and the pressure converge at second order, as found by Duretz et al. (2011).
 
 ## Notes
 
-DYREL solver, CPU backend, single process. All solves reach the requested tolerance of
-``10^{-7}``.
+DYREL solver, tolerance ``10^{-7}``, CPU backend, single process. The miniapp scales the
+penalty with the local viscosity (`global_penalty = false`) and accelerates the pressure
+update (`anderson_PH = 3`).

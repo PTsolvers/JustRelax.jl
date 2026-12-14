@@ -2,7 +2,7 @@
 # built via `update_rock_ratio!(ϕ, phase_ratios, 0)` — air_phase = 0 is the "no void phase"
 # convention, see `compute_rock_ratio` in variational_stokes/mask.jl). Both solvers scale the
 # penalty γ_num by the local viscosity (γfact ≈ 20 optimal at Δη = 1e6), so at ϕ ≡ 1 they solve
-# the same discrete problem; this script overlays their L2-error curves across a resolution
+# the same discrete problem; this script overlays their L1-error curves across a resolution
 # range as a check on the variational path.
 
 include(joinpath(@__DIR__, "SolKz_DYREL.jl"))
@@ -54,7 +54,7 @@ function solKz_DYREL_VS(;
     update_halo!(@velocity(stokes)...)
 
     !isnothing(figdir) && take(figdir)
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ, γfact)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ, γfact, global_penalty = false)
 
     iters = solve_DYREL!(
         stokes,
@@ -76,6 +76,7 @@ function solKz_DYREL_VS(;
             total_iterMax = 5.0e3 * nx,
             nout = 100,
             rel_drop = 0.1,
+            anderson_PH = 3,
             linear_viscosity = true,
             viscosity_cutoff = (-Inf, Inf),
         )
@@ -104,13 +105,13 @@ function multiple_solKz_DYREL_vs_VS(;
     L2_vx_vs, L2_vy_vs, L2_p_vs = Float64[], Float64[], Float64[]
 
     for i in nrange
-        nx = ny = 2^i - 1
+        nx = ny = 2^i
 
         geometry, stokes, = solKz_DYREL(;
             Δη = Δη, km = km, nx = nx, ny = ny, ϵ = ϵ, γfact = γfact_plain,
             init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false,
         )
-        vx, vy, p = Li_error(geometry, stokes; Δη, km)
+        vx, vy, p = Li_error(geometry, stokes; order = 1, Δη, km)
         push!(L2_vx_plain, vx); push!(L2_vy_plain, vy); push!(L2_p_plain, p)
 
         geometry_vs, stokes_vs, iters_vs = solKz_DYREL_VS(;
@@ -118,11 +119,11 @@ function multiple_solKz_DYREL_vs_VS(;
             init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false,
         )
         iters_vs.converged || error("SolKz DYREL-VS (ϕ≡1) did not converge at nx = $nx")
-        vx_vs, vy_vs, p_vs = Li_error(geometry_vs, stokes_vs; Δη, km)
+        vx_vs, vy_vs, p_vs = Li_error(geometry_vs, stokes_vs; order = 1, Δη, km)
         push!(L2_vx_vs, vx_vs); push!(L2_vy_vs, vy_vs); push!(L2_p_vs, p_vs)
     end
 
-    nx = @. 2^nrange - 1
+    nx = @. 2^nrange
     h = @. (1 / nx)
 
     f = Figure(; fontsize = 14)
@@ -141,7 +142,7 @@ function multiple_solKz_DYREL_vs_VS(;
     lines!(ax, h, L2_p_vs; linewidth = 3, linestyle = :dash, color = :seagreen, label = "P (VS, ϕ≡1)")
     axislegend(ax; position = :lt)
     ax.xlabel = "h"
-    ax.ylabel = "L2 norm"
+    ax.ylabel = "L1 norm"
 
     save(joinpath(@__DIR__, "SolKz_DYREL_vs_VS_convergence.png"), f)
     jldsave(

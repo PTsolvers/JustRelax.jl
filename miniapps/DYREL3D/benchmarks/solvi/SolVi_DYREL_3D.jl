@@ -1,61 +1,29 @@
 using ParallelStencil.FiniteDifferences3D
 
+# Viscous sphere in a weaker matrix, the 3D counterpart of the circular SolVi inclusion.
 # Benchmark reference:
-#   D. W. Schmid and Y. Y. Podladchikov. Analytical solutions for deformable elliptical inclusions in
-#   general shear. Geophysical Journal International, 155(1):269–288, 2003.
+#   J. D. Eshelby. The determination of the elastic field of an ellipsoidal inclusion, and related
+#   problems. Proceedings of the Royal Society of London A, 241:376–396, 1957.
 
-include("viz_SolVi_DYREL_3D.jl")
+include("../../../benchmarks/stokes3D/solvi/vizSolVi3D.jl")
 
-@parallel_indices (i, j, k) function init_solvi_phase!(ratios)
-    @index ratios[1, i, j, k] = 1.0
+# phase 2 (inclusion) inside the sphere, phase 1 (matrix) outside
+@parallel_indices (i, j, k) function init_solvi_phase!(ratios, x, y, z, li, rc)
+    inside = (x[i] - li[1] / 2)^2 + (y[j] - li[2] / 2)^2 + (z[k] - li[3] / 2)^2 ≤ rc^2
+    @index ratios[1, i, j, k] = inside ? 0.0 : 1.0
+    @index ratios[2, i, j, k] = inside ? 1.0 : 0.0
     return nothing
-end
-
-@parallel function smooth!(A2::AbstractArray{T, 3}, A::AbstractArray{T, 3}, fact::T) where {T}
-    @inn(A2) = @inn(A) + one(T) / 6.1 / fact * (@d2_xi(A) + @d2_yi(A) + @d2_zi(A))
-    return nothing
-end
-
-@parallel_indices (ix, iy, iz) function _viscosity!(η, ηi, rc, li, di)
-    lx, ly, lz = li
-    dx, dy, dz = di
-    if sqrt(
-            ((ix - 1) * dx + 0.5 * dx - 0.5 * lx)^2 +
-                ((iy - 1) * dy + 0.5 * dy - 0.5 * ly)^2 +
-                ((iz - 1) * dz + 0.5 * dz - 0.5 * lz)^2,
-        ) ≤ rc
-        η[ix, iy, iz] = ηi
-    end
-    return nothing
-end
-
-function viscosity(ni, di, li, rc, η0, ηi; b_width = (1, 1, 1))
-    η = @fill(η0, ni...)
-
-    @parallel (1:ni[1], 1:ni[2], 1:ni[3]) _viscosity!(η, ηi, rc, li, di)
-
-    # smooth viscosity field
-    η2 = deepcopy(η)
-    for _ in 1:10
-        @hide_communication b_width begin # communication/computation overlap
-            @parallel smooth!(η2, η, 1.0)
-            η, η2 = η2, η
-            update_halo!(η)
-        end
-    end
-
-    return η
 end
 
 function solVi3D(;
-        Δη = 1.0e-3,
+        Δη = 1.0e3,
         nx = 32 - 1,
         ny = 32 - 1,
         nz = 32 - 1,
-        lx = 1.0e1,
-        ly = 1.0e1,
-        lz = 1.0e1,
-        rc = 1.0e0,
+        lx = 2.0e0,
+        ly = 2.0e0,
+        lz = 2.0e0,
+        rc = 0.4,
         εbg = 1.0e0,
         init_MPI = true,
         finalize_MPI = false,
@@ -79,12 +47,10 @@ function solVi3D(;
     ## Allocate arrays needed for every Stokes problem
     # general stokes arrays
     stokes = StokesArrays(backend, ni)
-    (; η) = stokes.viscosity
     ## Setup-specific parameters and fields
     η0 = 1.0 # matrix viscosity
     ηi = Δη # inclusion viscosity
     dt = Inf
-    η .= viscosity(ni, di, li, rc, η0, ηi)
     rheology = (
         SetMaterialParams(;
             Phase = 1,
@@ -92,27 +58,30 @@ function solVi3D(;
             Gravity = ConstantGravity(; g = 0.0),
             CompositeRheology = CompositeRheology((LinearViscous(; η = η0),)),
         ),
+        SetMaterialParams(;
+            Phase = 2,
+            Density = ConstantDensity(; ρ = 0.0),
+            Gravity = ConstantGravity(; g = 0.0),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = ηi),)),
+        ),
     )
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
-    for ratios in (
-            phase_ratios.center, phase_ratios.vertex,
-            phase_ratios.yz, phase_ratios.xz, phase_ratios.xy,
+    (xc, yc, zc), (xv, yv, zv) = xci, xvi
+    for (ratios, x, y, z) in (
+            (phase_ratios.center, xc, yc, zc), (phase_ratios.vertex, xv, yv, zv),
+            (phase_ratios.yz, xc, yv, zv), (phase_ratios.xz, xv, yc, zv), (phase_ratios.xy, xv, yv, zc),
         )
-        @parallel (@idx size(ratios)) init_solvi_phase!(ratios)
+        @parallel (@idx size(ratios)) init_solvi_phase!(ratios, x, y, z, li, rc)
     end
-    args = (; T = 0.0, P = stokes.P, dt = dt, prescribed_viscosity = true)
+    args = (; T = 0.0, P = stokes.P, dt = dt)
+    compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
 
     ## Boundary conditions
-    xv, yv, zv = xvi
-    xc, yc, zc = xci
-    stokes.V.Vx[:, 2:(end - 1), 2:(end - 1)] .=
-        PTArray(backend)([εbg * x for x in xv, y in yc, z in zc])
-    stokes.V.Vy[2:(end - 1), :, 2:(end - 1)] .=
-        PTArray(backend)([εbg * y for x in xc, y in yv, z in zc])
-    stokes.V.Vz[2:(end - 1), 2:(end - 1), :] .=
-        PTArray(backend)([-2 * εbg * z for x in xc, y in yc, z in zv])
+    # Analytical velocity on every wall: the solution is for an infinite matrix, so free slip
+    # would add an error that does not converge.
+    solvi3D_velocity!(stokes, grid, li, Δη, rc, εbg)
     flow_bcs = VelocityBoundaryConditions(;
-        free_slip = (left = true, right = true, top = true, bot = true, back = true, front = true),
+        free_slip = (left = false, right = false, top = false, bot = false, back = false, front = false),
         no_slip = (left = false, right = false, top = false, bot = false, back = false, front = false),
     )
     flow_bcs!(stokes, flow_bcs) # apply boundary conditions
@@ -123,7 +92,7 @@ function solVi3D(;
 
     dyrel = DYREL(
         backend, stokes, rheology, phase_ratios, grid.di, dt;
-        ϵ = 1.0e-8, CFL = 0.99, γfact = 20.0,
+        ϵ = 1.0e-8, CFL = 0.99, γfact = 20.0, global_penalty = false,
     )
 
     ## Time loop
@@ -146,6 +115,7 @@ function solVi3D(;
                 total_iterMax = 50.0e3,
                 nout = 20,
                 rel_drop = 0.1,
+                anderson_PH = 3,
                 verbose_PH = true,
                 verbose_DR = false,
                 linear_viscosity = true,

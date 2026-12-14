@@ -58,10 +58,7 @@ end
 
 # Discrete Lp error (Σ|e|ᵖ ΔA)^(1/p) at the staggered locations. Pressure is compared with the
 # mean removed: velocity boundary conditions on every wall leave it defined up to a constant.
-function Li_error(geometry, stokes, Δη, εbg, rc; order = 2)
-
-    # analytical solution
-    sol = solvi_solution(geometry, Δη, rc, εbg)
+function Li_error(geometry, stokes, Δη, εbg, rc; order = 2, sol = solvi_solution(geometry, Δη, rc, εbg))
     ΔA = prod(geometry.di)
 
     Li(A, B) = norm(A .- B, order) * ΔA^(1 / order)
@@ -74,10 +71,9 @@ function Li_error(geometry, stokes, Δη, εbg, rc; order = 2)
     return L2_vx, L2_vy, L2_p
 end
 
-function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
-
-    # analytical solution
-    sol = solvi_solution(geometry, Δη, rc, εbg)
+function plot_solVi_error(geometry, stokes, Δη, εbg, rc; sol = solvi_solution(geometry, Δη, rc, εbg))
+    # host copies, so that the figure also works on a GPU backend
+    P, Vx, Vy = Array(stokes.P), Array(stokes.V.Vx), Array(stokes.V.Vy)
 
     cx, cy = (geometry.xvi[1][end] - geometry.xvi[1][1]) / 2,
         (geometry.xvi[2][end] - geometry.xvi[2][1]) / 2
@@ -92,8 +88,8 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xci[2],
-        stokes.P;
-        colorrange = extrema(stokes.P),
+        P;
+        colorrange = extrema(P),
         colormap = :romaO,
     )
     lines!(ax1, ix, iy; linewidth = 3, color = :black)
@@ -105,8 +101,8 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xci[2],
-        sol.p';
-        colorrange = extrema(stokes.P),
+        sol.p;
+        colorrange = extrema(P),
         colormap = :romaO,
     )
     lines!(ax1, ix, iy; linewidth = 3, color = :black)
@@ -120,7 +116,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xci[2],
-        @.(log10(sqrt((stokes.P' - sol.p)^2)));
+        @.(log10(sqrt((P - sol.p)^2)));
         colormap = Reverse(:batlow),
         colorrange = (-7, 1),
     )
@@ -136,7 +132,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xvi[1],
         geometry.xci[2],
-        stokes.V.Vx[:, 2:(end - 1)];
+        Vx[:, 2:(end - 1)];
         # colorrange=(-1, 1),
         colormap = :romaO,
     )
@@ -164,7 +160,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xvi[1],
         geometry.xci[2],
-        log10.(err2(Array(stokes.V.Vx[:, 2:(end - 1)]), sol.vx));
+        log10.(err2(Vx[:, 2:(end - 1)], sol.vx));
         colormap = :batlow,
     )
     lines!(ax1, ix, iy; linewidth = 3, color = :black)
@@ -179,7 +175,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xvi[2],
-        stokes.V.Vy[2:(end - 1), :];
+        Vy[2:(end - 1), :];
         # colorrange=(-1, 1),
         colormap = :romaO,
     )
@@ -203,7 +199,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xvi[2],
-        log10.(err2(Array(stokes.V.Vy[2:(end - 1), :]), sol.vy));
+        log10.(err2(Vy[2:(end - 1), :], sol.vy));
         colormap = :batlow,
     )
     lines!(ax1, ix, iy; linewidth = 3, color = :black)

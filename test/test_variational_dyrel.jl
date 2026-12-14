@@ -671,7 +671,7 @@ end
         stokes = StokesArrays(CPUBackend, ni)
         ρg = @zeros(ni...), @zeros(ni...)
         args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = 1.0)
-        kwargs = (; iterMax = 1_000, nout = 500, verbose = false, solver_kwargs...)
+        kwargs = (; iterMax = 1_000, nout = 500, verbose = false, allow_unconverged = true, solver_kwargs...)
         if phases
             solve!(stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, 1.0, TEST_IGG; kwargs)
         else

@@ -165,7 +165,7 @@ end
         # timing leaves the solution bit-identical and records the documented sections
         solution(s) = Array.((@velocity(s)..., s.P, @stress(s)...))
         pt_stokes = PTStokesCoeffs((1.0, 0.5, 1.0), (1.0, 0.5, 1.0) ./ ni)
-        pt_kwargs = (; iterMax = 200, nout = 100, verbose = false)
+        pt_kwargs = (; iterMax = 200, nout = 100, verbose = false, allow_unconverged = true)
         pt_solution = map((nothing, SolverTimer(TimerOutput()))) do timer
             s, _, g, a = deepcopy(initial_state)
             solve!(s, pt_stokes, grid, flow_bcs, g, phase_ratios, rheology, a, dt, igg; kwargs = (; pt_kwargs..., timer))

@@ -43,6 +43,8 @@ The first call of a session includes compilation. Run one solve before creating 
 above, or discard the first record. `timer.calls` holds one record per call, in call order: the
 wall time on this rank, its maximum, minimum and sum over ranks, whether the call converged, and
 its iteration count. [`time_to_solution`](@ref) returns the statistics that the report prints.
+A Stokes solve that stops at its iteration limit without converging is recorded and then throws
+an error, unless it is called with `allow_unconverged = true`.
 
 ## Synchronization modes
 

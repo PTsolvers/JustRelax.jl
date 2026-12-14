@@ -113,7 +113,10 @@ function stokes_case(backend, n, iterations, ::Type{T}, dims::Val{D}) where {T, 
         (; stokes, pt_stokes, grid, flow_bcs, ρg, moduli) = state
         out = JR.solve!(
             stokes, pt_stokes, grid, flow_bcs, ρg, moduli..., one(T), IGG_HANDLE[];
-            kwargs = (; iterMax = iterations - 1, nout = NO_RESIDUAL_CHECK, verbose = false),
+            kwargs = (;
+                iterMax = iterations - 1, nout = NO_RESIDUAL_CHECK, verbose = false,
+                allow_unconverged = true,
+            ),
         )
         state.iterations[] = out.iter
         return state
@@ -175,6 +178,7 @@ function dyrel_stokes_case(backend, backend_JP, n, iterations, ::Type{T}, dims::
             stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, IGG_HANDLE[];
             iterMax_PH = 1, iterMax_DR = iterations - 1, rel_drop = 0, nout = NO_RESIDUAL_CHECK,
             verbose_PH = false, verbose_DR = false, linear_viscosity = true, update_material = false,
+            allow_unconverged = true,
         )
         state.iterations[] = out.iter
         return state
@@ -352,7 +356,7 @@ function nonlinear_stokes_case(backend, backend_JP, label, material, n, iteratio
             stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, dt, IGG_HANDLE[];
             kwargs = (;
                 iterMax = iterations - 1, nout = NO_RESIDUAL_CHECK, verbose = false,
-                viscosity_cutoff = (-Inf, Inf),
+                viscosity_cutoff = (-Inf, Inf), allow_unconverged = true,
             ),
         )
         state.iterations[] = out.iter
@@ -398,7 +402,7 @@ function dyrel_case(backend, backend_JP, label, material, n, iterations, ::Type{
         out = JR.solve_DYREL!(
             stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, IGG_HANDLE[];
             iterMax_PH = 1, iterMax_DR = iterations - 1, rel_drop = 0, verbose_PH = false,
-            verbose_DR = false, viscosity_cutoff = (-Inf, Inf),
+            verbose_DR = false, viscosity_cutoff = (-Inf, Inf), allow_unconverged = true,
         )
         state.iterations[] = out.iter
         return state

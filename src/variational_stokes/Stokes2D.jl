@@ -56,6 +56,7 @@ instability.
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
 - `b_width`: Halo width used to overlap communication with computation. Default: `(4, 4, 0)`.
+- `allow_unconverged`: Warn instead of throwing an error when the iterations stop at `iterMax` without converging; the returned `NamedTuple` includes `converged`. Default: `false`.
 
 Options may be passed either as plain keywords or bundled as a single
 `kwargs = (; ...)` NamedTuple.
@@ -95,6 +96,7 @@ function _solve_VS!(
         free_surface = false,
         surface_pressure = nothing,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     )
 
@@ -352,7 +354,10 @@ function _solve_VS!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V)
+    converged = rel_err < ϵ_rel || err < ϵ_abs
+    check_convergence(converged, allow_unconverged, "solve_VariationalStokes!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
+
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V, converged)
 end
 
 function _solve_VS!(

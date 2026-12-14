@@ -47,6 +47,9 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `b_width = (4, 4, 4)`: halo width used when overlapping communication and computation.
 - `verbose = true`: print convergence progress.
+- `allow_unconverged = false`: warn instead of throwing an error when the iterations stop at `iterMax` without converging.
+
+The returned `NamedTuple` includes `converged`.
 
 Dispatches on the CPU/CUDA/AMDGPU backend selected by `stokes`.
 """
@@ -85,6 +88,7 @@ function _solve!(
         b_width = (4, 4, 4),
         verbose = true,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     )
 
@@ -222,7 +226,10 @@ function _solve!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
+    converged = rel_err ≤ ϵ_rel || err ≤ ϵ_abs
+    check_convergence(converged, allow_unconverged, "solve!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
+
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time, converged)
 end
 
 function _solve!(
@@ -260,6 +267,7 @@ function _solve!(
         viscosity_cutoff = (-Inf, Inf),
         verbose = true,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     )
 
@@ -441,7 +449,10 @@ function _solve!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
+    converged = rel_err ≤ ϵ_rel || err ≤ ϵ_abs
+    check_convergence(converged, allow_unconverged, "solve!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
+
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time, converged)
 end
 
 function _solve!(
@@ -480,6 +491,7 @@ function _solve!(
         λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     ) where {N}
 
@@ -688,9 +700,11 @@ function _solve!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    solve_end!(timer, solve_section, () -> @synchronize, !(rel_err > ϵ_rel && err > ϵ_abs), iter)
+    converged = rel_err ≤ ϵ_rel || err ≤ ϵ_abs
+    solve_end!(timer, solve_section, () -> @synchronize, converged, iter)
+    check_convergence(converged, allow_unconverged, "solve!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time, converged)
 end
 
 function _solve!(

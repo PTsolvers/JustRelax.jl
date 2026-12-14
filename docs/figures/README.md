@@ -29,6 +29,8 @@ they read on both the light and the dark site theme.
 | `main(igg, 64, 64; nsteps = 50, dt = 10 kyr, fixed_dt = true, free_surface = true)` of `miniapps/DYREL2D/free_surface_stabilization/RayleighTaylor2D_VariationalDYREL.jl`, figure `50.png` (resize to 900 px with `sips`) | `assets/benchmark_rayleigh_taylor_free_surface_field.png` | `man/benchmarks/RayleighTaylorFreeSurface.md` |
 | `miniapps/benchmarks/stokes2D/slab_detachment/SlabDetachment2D_DYREL.jl` (argument `66`, seed 1), figure `fields.png` (resize to 1200 px with `sips`) | `assets/benchmark_slab_detachment_fields.png` | `man/benchmarks/SlabDetachment.md` |
 | same run, figure `width.png` (resize to 900 px with `sips`) | `assets/benchmark_slab_detachment_width.png` | `man/benchmarks/SlabDetachment.md` |
+| `miniapps/benchmarks/stokes2D/bending_beam/BendingBeam2D_DYREL.jl` (no argument, 75 × 50, seed 1), figure `fields.png` (resize to 1200 px with `sips`) | `assets/benchmark_bending_beam_fields.png` | `man/benchmarks/BendingBeam.md` |
+| same run, figure `tip.png` (resize to 900 px with `sips`) | `assets/benchmark_bending_beam_tip.png` | `man/benchmarks/BendingBeam.md` |
 | `tikz/pic_cycle.tex` | `assets/pic_cycle.svg` | `man/advection.md` |
 | `tikz/marker_chain.tex` | `assets/marker_chain.svg` | `man/advection.md` |
 | `tikz/rheology_series.tex` | `assets/rheology_series.svg` | `man/constitutive_equations.md` |

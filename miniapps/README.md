@@ -33,6 +33,7 @@ the corresponding page.
   `VariationalSubduction2D.jl` with variational free-surface stabilization; rheology files alongside).
 - `VanKeken/VanKeken.jl` — van Keken et al. (1997) thermochemical Rayleigh-Taylor benchmark.
 - `Volcano2D/` — caldera/volcano collapse (`Caldera2D.jl`, `Caldera2D_DYREL.jl`; setup and rheology alongside).
+- `bending_beam/BendingBeam2D_DYREL.jl` — viscoelastic beam bending under gravity and recovering once gravity is removed (Keller et al., 2013), with DYREL: beam-tip deflection against time.
 - `elastic_buildup/` — viscoelastic stress build-up under constant strain rate,
   with and without phases (`Elastic_BuildUp.jl`, `Elastic_BuildUp_phases_incompressible.jl`).
 - `free_surface_stabilization/` — free-surface stabilization schemes: Crameri et al.

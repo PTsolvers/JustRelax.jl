@@ -72,13 +72,13 @@ function copyinn_x!(A, B)
 end
 
 # Initialize the conductive thermal profile between the 273 K surface and the
-# 1273 K basal temperature.
+# 1273 K basal temperature, including the x-ghost columns.
 @parallel_indices (i, j) function init_T!(T, y)
     depth = -y[j]
 
     dTdZ = (1273 - 273) / 1000.0e3
     offset = 273.0e0
-    T[i + 1, j + 1] = (depth) * dTdZ + offset
+    T[i, j + 1] = (depth) * dTdZ + offset
     return nothing
 end
 
@@ -153,9 +153,9 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
 
     # Initialize the conductive profile and impose fixed temperatures at the
     # top and bottom, with insulating sidewalls.
-    @parallel (@idx ni) init_T!(thermal.T, xci[2])
-    Ttop = thermal.T[1, end]
-    Tbot = thermal.T[1, 1]
+    @parallel (@idx (nx + 2, ny)) init_T!(thermal.T, xci[2])
+    Tbot = -xvi[2][1] * (1273 - 273) / 1000.0e3 + 273.0e0
+    Ttop = 273.0e0
     thermal_bc = TemperatureBoundaryConditions(;
         no_flux = (left = true, right = true, top = false, bot = false),
         constant_value = (left = false, right = false, top = Ttop, bot = Tbot),
@@ -172,7 +172,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
 
     # The printed Rayleigh number characterizes the relative importance of
     # buoyancy and viscous resistance for this setup.
-    ΔT = thermal.T[1, 1] - thermal.T[1, end]
+    ΔT = Tbot - Ttop
     Ra = (rheology[1].Density[1].ρ0 * rheology[1].Gravity[1].g * rheology[1].Density[1].α * ΔT * ly^3.0) /
         (κ * rheology[1].CompositeRheology[1].elements[1].η)
     @show Ra

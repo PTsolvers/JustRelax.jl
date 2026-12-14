@@ -44,9 +44,9 @@ function copyinn_x!(A, B)
     return @parallel f_x(A, B)
 end
 
-# Initial thermal profile
+# Initial thermal profile, including the x-ghost columns
 @parallel_indices (i, j) function init_T!(T, y)
-    T[i + 1, j + 1] = 1 - y[j]
+    T[i, j + 1] = 1 - y[j]
     return nothing
 end
 
@@ -106,9 +106,9 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
     # TEMPERATURE PROFILE --------------------------------
     thermal = ThermalArrays(backend, ni)
     # initialize thermal profile
-    @parallel (@idx ni) init_T!(thermal.T, xci[2])
-    Ttop = thermal.T[1, end]
-    Tbot = thermal.T[1, 1]
+    @parallel (@idx (nx + 2, ny)) init_T!(thermal.T, xci[2])
+    Ttop = 1 - xvi[2][end]
+    Tbot = 1 - xvi[2][1]
     thermal_bc = TemperatureBoundaryConditions(;
         no_flux = (left = true, right = true, top = false, bot = false),
         constant_value = (left = false, right = false, top = Ttop, bot = Tbot),

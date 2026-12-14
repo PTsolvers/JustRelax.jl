@@ -513,7 +513,7 @@ end
 end
 
 @inline cap_test_λ(rheology, s, p) =
-    JR2K.cap_return_mapping(rheology, 1, s, p, 0.0, 0.5, 4.0, 0.1)[1][3]
+    JR2K.cap_return_mapping(rheology, 1, JR2K.cap_geometry(rheology, 1, 0.0), s, p, 0.0, 0.5, 4.0, 0.1)[1][3]
 
 # Material derivative through the cap return map, whose Newton solve Enzyme skips. With an
 # Active rheology handed to that solve, CUDA failed with an invalid address space (error 717).
@@ -560,8 +560,9 @@ end
 
 @inline function periodic_vertex_sum_point!(out, input, i, j)
     nx, ny = size(input)
-    i0, ic = mod1(i - 1, nx), mod1(i, nx)
-    j0, jc = mod1(j - 1, ny), mod1(j, ny)
+    # not mod1: its DivideError path breaks Enzyme GPU kernels on CUDA 6.6
+    i0, ic = JR2K._wrap_index(i - 1, nx), JR2K._wrap_index(i, nx)
+    j0, jc = JR2K._wrap_index(j - 1, ny), JR2K._wrap_index(j, ny)
     out[i, j] = input[i0, j0] + input[ic, j0] + input[i0, jc] + input[ic, jc]
     return nothing
 end

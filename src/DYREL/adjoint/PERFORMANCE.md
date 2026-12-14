@@ -30,6 +30,22 @@ converge in the forward.
   per decade against 3,100 forward iterations per decade. Its sweep count doubles from the
   compiling step (36,668) to the later steps (~75,000) as the model evolves. A sweep costs
   1.8× a forward iteration there, 2.4× on the CPU cases and about 4× on Dora Maira.
+- Frozen local stress tangent (option 2), Dora Maira 128×256, one step, TITAN X, CUDA 6.6,
+  Enzyme 0.13.222 (2026-12-14, node20, `dora_eval_2026-12-14`). Same code with the tangent
+  recorded once per solve or the return map reversed in every sweep (scratch-only switch at
+  `solver_adjoint.jl`'s `stress_law`); two measured runs each after a compiling run:
+
+  | | frozen tangent | reversed every sweep |
+  |---|---|---|
+  | forward | 0.84 ms / iteration | 0.83–0.84 ms / iteration |
+  | adjoint | 1.82 ms / sweep | 35.1 ms / sweep |
+  | sweep / forward iteration | 2.2× | 42× |
+  | adjoint wall time (9,092–9,395 sweeps) | 16.5–17.3 s | 319–330 s |
+  | efficiency | ≈ 1.2 | ≈ 4.0 |
+
+  The sweep counts match: the tangent changes the cost of a sweep, not the iteration. The
+  42× is above the ≈ 4× of the 2026-12-08 baseline (64×128, colored launches, CUDA 6.4), so
+  the 19× gain is against today's code without the frozen tangent, not that older state.
 - With `inner_solver = :dr` in the FGMRES pass, Dora Maira gave sweep ratio 0.09 and
   efficiency 1.29 (steps 2–4: 2,426 / 2,426 / 5,153 sweeps), about the same as BiCGStab.
   Random particle initialization makes the forward differ between runs, so solver
@@ -79,7 +95,7 @@ is split into 4–9 colored launches, and every launch pays the threading overhe
 | # | Change | Gain | Effort | Status |
 |---|---|---|---|---|
 | 1 | **Re-estimate the adjoint damping every `nout` iterations**, as the forward does. The adjoint kept the forward's final damping, which does not fit the softer consistent tangent it iterates on. | **Measured:** Drucker–Prager 64,200 → 6,700 iterations (9.6×); linear block 1,800 → 1,400; variational Drucker–Prager 6,700 → 4,950. Gradient tests 136 → 59 s and 313 → 146 s. | Low | ✅ `b481571c` |
-| 2 | **Compute the local stress tangent once per adjoint solve.** Since the forward state is fixed, store the small Jacobian of each point (outputs τ, τII, ΔPψ against ε, P, η) and apply it in a plain stencil kernel each iteration, without Enzyme. Stress evaluation only; the nonlinear viscosity feedback folds into it, the momentum, continuity and buoyancy pullbacks stay on Enzyme. | At most the stress pullback's share of an iteration (54–83 %); measure after the linear-viscosity stage | High (3–4 days): new code path, guarded by the dot-product tests | ⬜ |
+| 2 | **Compute the local stress tangent once per adjoint solve.** Since the forward state is fixed, store the small Jacobian of each point (outputs τ, τII, ΔPψ against ε, P, η) and apply it in a plain stencil kernel each iteration, without Enzyme. Stress evaluation only; the nonlinear viscosity feedback folds into it, the momentum, continuity and buoyancy pullbacks stay on Enzyme. | **Measured:** stress pullback 556–606 → 5 ms at 512² on a TITAN X (viscoelastic, Drucker–Prager, cap; recording 3–223 ms per solve); Dora Maira 128×256 sweep 35.1 → 1.8 ms on GPU, see the efficiency notes above | High (3–4 days): new code path, guarded by the dot-product tests | ✅ `15bc357f`: forward-mode Enzyme records the tangent (`LocalTangent`) |
 | 4 | **Skip the buoyancy pullback when density does not depend on pressure.** It ran every iteration even for `ConstantDensity`. It now returns at once for `ConstantDensityTrait`, the check the forward `update_ρg!` uses, so it is exact. Densities with the trait `NonConstantDensityTrait` (e.g. `PT_Density`, also with β = 0) still run it. | **Measured:** 0.57 ms → 0 per iteration at 128², 1 thread (about 10 % of a viscoelastic iteration) | Trivial | ✅ |
 | 5 | **Better scaling with threads and on GPU.** Stencil kernels gather instead of scatter, so they need no coloring. | Mostly a side effect of 2 (and 4, which removes the buoyancy launches for a constant density); the momentum and continuity pullbacks stay colored Enzyme launches | — | ⬜ |
 | 6 | **Start from the previous step's λ.** λ was already kept between solves, but the momentum residual was measured against its first value, so a good start only tightened the criterion. The reference is now the residual at λ = 0 (the objective's velocity seed); a non-finite λ from a failed solve is reset to zero; the variational solver zeroes λ in rows and cells eliminated since the previous solve. | **Measured, steps 2–3 of a time loop at 64²:** linear sinking block 1,900 / 1,600 → 0 / 0 iterations (the previous λ already meets ϵ); Drucker–Prager shear 7,000 / 6,800 → 4,900 / 5,500 | Low | ✅ |

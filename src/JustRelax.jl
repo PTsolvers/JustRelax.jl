@@ -31,6 +31,9 @@ using TOML, Crayons
 @reexport using JustPIC
 
 function solve!() end
+
+# `sincosd` for kernels; JustRelaxCUDAExt overrides it on the device without its DomainError path.
+@inline kernel_sincosd(x) = sincosd(x)
 #! format: off
 function _print_banner(io::IO)
     j = string(Crayon(foreground = (50,74,201)))

@@ -125,8 +125,8 @@ end
     Ψ = v.softening_Ψ(EII, Ψ)
     C = v.softening_C(EII, C)
     if recompute_angles
-        sinϕ, cosϕ = sincosd(ϕ)
-        sinΨ = sind(Ψ)
+        sinϕ, cosϕ = JustRelax.kernel_sincosd(ϕ)
+        sinΨ = first(JustRelax.kernel_sincosd(Ψ))
     end
     return GeoParams.compute_tensile_cap(sinϕ, cosϕ, sinΨ, C, pT)
 end

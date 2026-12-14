@@ -41,7 +41,7 @@ run them from the repository root with
 | [Viscosity grooves](ViscosityGrooves.md) | 2D | DYREL | L2 velocity/pressure error vs resolution | Page available |
 | [Viscoelastic relaxation](ViscoelasticRelaxation.md) | 2D | DYREL | Stress decay vs analytical Maxwell curve | Page available |
 | Viscoelastic sheared torsion | 2D | DYREL | Analytical solution | Planned |
-| Bending beam | 2D | DYREL | Beam-tip recovery, Gerya (2010) | Planned |
+| [Bending beam](BendingBeam.md) | 2D | DYREL | Beam-tip deflection and recovery, Keller et al. (2013) | Page available |
 | Brittle wedges, Buiter et al. | 2D | DYREL | Wedge taper, shear-band angles | Planned |
 
 Script paths are relative to `miniapps/`. "Planned" entries list the intended

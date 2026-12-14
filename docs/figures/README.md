@@ -35,6 +35,8 @@ they read on both the light and the dark site theme.
 | `miniapps/benchmarks/stokes2D/tosi/Tosi2D_DYREL.jl 64 1 2`, figure `Tosi_diagnostics.png` | `assets/benchmark_tosi_diagnostics.png` | `man/benchmarks/Tosi.md` |
 | `miniapps/benchmarks/stokes3D/nsinker/NSinker_DYREL.jl` (no argument), figure `NSinker_DYREL_R1e+04.png` (resize to 1200 px with `sips`) | `assets/benchmark_nsinker_fields.png` | `man/benchmarks/NSinker.md` |
 | `nsinker_study()` of the same miniapp, figure `NSinker_DYREL_iterations.png` (resize to 900 px with `sips`) | `assets/benchmark_nsinker_iterations.png` | `man/benchmarks/NSinker.md` |
+| `miniapps/benchmarks/stokes2D/bending_beam/BendingBeam2D_DYREL.jl` (no argument, 75 × 50, seed 1), figure `fields.png` (resize to 1200 px with `sips`) | `assets/benchmark_bending_beam_fields.png` | `man/benchmarks/BendingBeam.md` |
+| same run, figure `tip.png` (resize to 900 px with `sips`) | `assets/benchmark_bending_beam_tip.png` | `man/benchmarks/BendingBeam.md` |
 | `tikz/pic_cycle.tex` | `assets/pic_cycle.svg` | `man/advection.md` |
 | `tikz/marker_chain.tex` | `assets/marker_chain.svg` | `man/advection.md` |
 | `tikz/rheology_series.tex` | `assets/rheology_series.svg` | `man/constitutive_equations.md` |

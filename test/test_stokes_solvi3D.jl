@@ -6,7 +6,7 @@ elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
     import CUDA
 end
 
-using Test, Suppressor
+using Test, Suppressor, LinearAlgebra
 using JustRelax, JustRelax.JustRelax3D
 using ParallelStencil
 
@@ -22,44 +22,36 @@ else
 end
 
 include("../miniapps/benchmarks/stokes3D/solvi/SolVi3D.jl")
-function check_convergence_case1()
-    nx = 16
-    ny = 16
-    nz = 16
 
+# L1 errors against the exact solution for a stiff sphere; solVi3D throws if it does not converge
+function solvi3D_error(n; finalize_MPI = false)
     # model specific parameters
-    Δη = 1.0e-3 # viscosity ratio between matrix and inclusion
-    rc = 1.0e0 # radius of the inclusion
+    Δη = 1.0e3 # viscosity ratio between inclusion and matrix
+    rc = 0.4 # radius of the inclusion
     εbg = 1.0e0 # background strain rate
-    lx, ly, lz = 1.0e1, 1.0e1, 1.0e1 # domain siye in x and y directions
+    lx = ly = lz = 2.0e0 # domain size
 
     # run model
-    _, _, iters = solVi3D(;
-        Δη = Δη,
-        nx = nx,
-        ny = ny,
-        nz = nz,
-        lx = lx,
-        ly = ly,
-        lz = lz,
-        rc = rc,
-        εbg = εbg,
-        init_MPI = JustRelax.MPI.Initialized() ? false : true,
-        finalize_MPI = true,
+    geometry, stokes, _ = solVi3D(;
+        Δη, nx = n, ny = n, nz = n, lx, ly, lz, rc, εbg,
+        init_MPI = !JustRelax.MPI.Initialized(),
+        finalize_MPI,
     )
 
-    tol = 1.0e-8
-    passed = all(
-        norm -> last(norm) < tol, (
-            iters.norm_Rx, iters.norm_Ry, iters.norm_Rz, iters.norm_∇V,
-        )
-    )
-
-    return passed
+    return Li_error(geometry, stokes, Δη, εbg, rc; order = 1)
 end
 
 @testset "solvi3D" begin
     @suppress begin
-        @test check_convergence_case1()
+        err16 = solvi3D_error(16)
+        err32 = solvi3D_error(32; finalize_MPI = true)
+
+        # the x and y directions are equivalent
+        @test err32.vx ≈ err32.vy rtol = 1.0e-6
+        # velocity and pressure converge toward the exact solution
+        @test err32.vx < 0.08
+        @test err16.vx / err32.vx > 1.5
+        @test err16.vz / err32.vz > 1.5
+        @test err16.p / err32.p > 1.2
     end
 end

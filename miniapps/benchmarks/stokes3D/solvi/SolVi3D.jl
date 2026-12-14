@@ -1,15 +1,11 @@
 using ParallelStencil.FiniteDifferences3D
 
+# Viscous sphere in a weaker matrix, the 3D counterpart of the circular SolVi inclusion.
 # Benchmark reference:
-#   D. W. Schmid and Y. Y. Podladchikov. Analytical solutions for deformable elliptical inclusions in
-#   general shear. Geophysical Journal International, 155(1):269–288, 2003.
+#   J. D. Eshelby. The determination of the elastic field of an ellipsoidal inclusion, and related
+#   problems. Proceedings of the Royal Society of London A, 241:376–396, 1957.
 
 include(joinpath(@__DIR__, "vizSolVi3D.jl"))
-
-@parallel function smooth!(A2::AbstractArray{T, 3}, A::AbstractArray{T, 3}, fact::T) where {T}
-    @inn(A2) = @inn(A) + one(T) / 6.1 / fact * (@d2_xi(A) + @d2_yi(A) + @d2_zi(A))
-    return nothing
-end
 
 @parallel_indices (ix, iy, iz) function _viscosity!(η, ηi, rc, li, di)
     lx, ly, lz = li
@@ -24,33 +20,23 @@ end
     return nothing
 end
 
-function viscosity(ni, di, li, rc, η0, ηi; b_width = (1, 1, 1))
+function viscosity(ni, di, li, rc, η0, ηi)
     η = @fill(η0, ni...)
 
     @parallel (1:ni[1], 1:ni[2], 1:ni[3]) _viscosity!(η, ηi, rc, li, di)
-
-    # smooth viscosity field
-    η2 = deepcopy(η)
-    for _ in 1:10
-        @hide_communication b_width begin # communication/computation overlap
-            @parallel smooth!(η2, η, 1.0)
-            η, η2 = η2, η
-            update_halo!(η)
-        end
-    end
 
     return η
 end
 
 function solVi3D(;
-        Δη = 1.0e-3,
+        Δη = 1.0e3,
         nx = 32 - 1,
         ny = 32 - 1,
         nz = 32 - 1,
-        lx = 1.0e1,
-        ly = 1.0e1,
-        lz = 1.0e1,
-        rc = 1.0e0,
+        lx = 2.0e0,
+        ly = 2.0e0,
+        lz = 2.0e0,
+        rc = 0.4,
         εbg = 1.0e0,
         init_MPI = true,
         finalize_MPI = false,
@@ -90,16 +76,11 @@ function solVi3D(;
     Kb = @fill(Inf, ni...)
 
     ## Boundary conditions
-    xv, yv, zv = xvi
-    xc, yc, zc = xci
-    stokes.V.Vx[:, 2:(end - 1), 2:(end - 1)] .=
-        PTArray(backend)([εbg * x for x in xv, _ in yc, _ in zc])
-    stokes.V.Vy[2:(end - 1), :, 2:(end - 1)] .=
-        PTArray(backend)([εbg * y for _ in xc, y in yv, _ in zc])
-    stokes.V.Vz[2:(end - 1), 2:(end - 1), :] .=
-        PTArray(backend)([-2 * εbg * z for _ in xc, _ in yc, z in zv])
+    # Analytical velocity on every wall: the solution is for an infinite matrix, so free slip
+    # would add an error that does not converge.
+    solvi3D_velocity!(stokes, grid, li, Δη, rc, εbg)
     flow_bcs = VelocityBoundaryConditions(;
-        free_slip = (left = true, right = true, top = true, bot = true, back = true, front = true),
+        free_slip = (left = false, right = false, top = false, bot = false, back = false, front = false),
         no_slip = (left = false, right = false, top = false, bot = false, back = false, front = false),
     )
     flow_bcs!(stokes, flow_bcs) # apply boundary conditions
@@ -111,6 +92,7 @@ function solVi3D(;
     ## Time loop
     t = 0.0
     local iters
+    iterMax = 50.0e3
     while t < ttot
         iters = solve!(
             stokes,
@@ -123,11 +105,12 @@ function solVi3D(;
             dt,
             igg;
             kwargs = (;
-                iterMax = 5000,
+                iterMax,
                 nout = 100,
                 verbose = false,
             ),
         )
+        iters.iter > iterMax && error("the solver did not converge within $iterMax iterations")
         t += Δt
     end
 

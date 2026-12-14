@@ -85,7 +85,7 @@ function _solve!(
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
     rel_err = 1.0
-    scales1 = (1.0, 1.0)
+    scales1 = (1.0, 1.0, 0.0)
     err = 1.0
     iter = 0
     err_evo1 = Float64[]
@@ -155,7 +155,7 @@ function _solve!(
             push!(norm_∇V, errs[3])
             # this solver does not update τII during its iterations
             _tensor_invariant!(stokes.τ)
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel, last(scales1))
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error(errs, lx, scales)
             push!(err_evo1, err)
@@ -246,12 +246,13 @@ function _solve!(
     # the residual norms count each overlap entry on its owner only
     weightRx, weightRy = map(R -> owned_cells(R, (1, 1)), @residuals(stokes.R))
     weightRP = owned_cells(stokes.R.RP)
-    nRx, nRy, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRP), ("Rx", "Ry", "RP"))
+    weightRP_norm = without_free_surface_row(weightRP, flow_bcs, Val(2))
+    nRx, nRy, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRP_norm), ("Rx", "Ry", "RP"))
     Vi = velocity_unknowns(@velocity(stokes), @residuals(stokes.R), 2)
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
     rel_err = 1.0
-    scales1 = (1.0, 1.0)
+    scales1 = (1.0, 1.0, 0.0)
     err = 1.0
     iter = 0
     err_evo1 = Float64[]
@@ -358,13 +359,13 @@ function _solve!(
             errs = (
                 masked_rms_mpi(weightRx, stokes.R.Rx, nRx),
                 masked_rms_mpi(weightRy, stokes.R.Ry, nRy),
-                masked_rms_mpi(weightRP, stokes.R.RP, nRP),
+                masked_rms_mpi(weightRP_norm, stokes.R.RP, nRP),
             )
 
             push!(norm_Rx, errs[1])
             push!(norm_Ry, errs[2])
             push!(norm_∇V, errs[3])
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel, last(scales1))
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error(errs, lx, scales)
             push!(err_evo1, err)
@@ -475,12 +476,13 @@ function _solve!(
     # the residual norms count each overlap entry on its owner only
     weightRx, weightRy = map(R -> owned_cells(R, (1, 1)), @residuals(stokes.R))
     weightRP = owned_cells(stokes.R.RP)
-    nRx, nRy, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRP), ("Rx", "Ry", "RP"))
+    weightRP_norm = without_free_surface_row(weightRP, flow_bcs, Val(2))
+    nRx, nRy, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRP_norm), ("Rx", "Ry", "RP"))
     Vi = velocity_unknowns(@velocity(stokes), @residuals(stokes.R), 2)
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
     rel_err = 1.0
-    scales1 = (1.0, 1.0)
+    scales1 = (1.0, 1.0, 0.0)
     err = 1.0
     iter = 0
     err_evo1 = Float64[]
@@ -672,13 +674,13 @@ function _solve!(
                     errs = (
                         masked_rms_mpi(weightRx, stokes.R.Rx, nRx),
                         masked_rms_mpi(weightRy, stokes.R.Ry, nRy),
-                        masked_rms_mpi(weightRP, stokes.R.RP, nRP),
+                        masked_rms_mpi(weightRP_norm, stokes.R.RP, nRP),
                     )
 
                     push!(norm_Rx, errs[1])
                     push!(norm_Ry, errs[2])
                     push!(norm_∇V, errs[3])
-                    scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel)
+                    scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel, last(scales1))
                     isempty(err_evo1) && (scales1 = scales)
                     err = stokes_error(errs, lx, scales)
                     push!(err_evo1, err)

@@ -116,7 +116,7 @@ Page template (one per benchmark, short):
 
 ## 3. Work order
 
-Status on 2026-12-12:
+Status on 2026-12-14:
 
 | Step | Done | Open |
 |---|---|---|
@@ -124,7 +124,8 @@ Status on 2026-12-12:
 | 2 | SolCx, SolKz, SolVi, Burstedde, Taylor-Green | |
 | 3 | Sinking block, viscoelastic stress build-up, latent heat, van Keken, Crameri cases 1-2, simple shear, shear-band parameters (setup differs from ASPECT, stated on the page), Rayleigh-Taylor with free surface | |
 | 4 | Rayleigh-Taylor growth rate, viscoelastic relaxation, Donea & Huerta, power-law channel flow, layered flow, viscosity grooves, onset of convection, Stokes' law, regression tests (`test_dyrel_analytical2D.jl`, `test_dyrel_analytical3D.jl`) | The rest |
-| 5-7 | | All |
+| 5 | Tosi cases 1-2, slab detachment, polydiapirism, NSinker, bending beam | Tosi cases 3-5 |
+| 6-7 | | All |
 | 8 | | All (last) |
 
 1. **Skeleton.** Add the section, overview page, and template; move the two

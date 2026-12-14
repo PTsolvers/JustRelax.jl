@@ -42,13 +42,14 @@ cell faces, and the vertices on it are half in each phase:
 
 | Cells | ``P`` | ``v_x`` | ``v_y`` | DYREL iterations |
 |---|---|---|---|---|
-| 16² | 8.91e-4 | 2.29e-5 | 3.67e-5 | 1000 |
-| 32² | 2.25e-4 | 5.92e-6 | 9.49e-6 | 1600 |
-| 64² | 5.65e-5 | 1.49e-6 | 2.39e-6 | 2400 |
-| 128² | 1.41e-5 | 3.74e-7 | 5.99e-7 | 4200 |
-| 256² | 3.58e-6 | 9.35e-8 | 1.50e-7 | 14100 |
+| 16² | 8.91e-4 | 2.29e-5 | 3.67e-5 | 1200 |
+| 32² | 2.25e-4 | 5.92e-6 | 9.49e-6 | 1900 |
+| 64² | 5.65e-5 | 1.49e-6 | 2.39e-6 | 3400 |
+| 128² | 1.41e-5 | 3.74e-7 | 5.99e-7 | 6100 |
+| 256² | 3.53e-6 | 9.35e-8 | 1.50e-7 | 14100 |
+| 512² | 8.84e-7 | 2.34e-8 | 3.75e-8 | 25600 |
 
-The velocity and the pressure converge at second order (2.00 and 1.98 from 128² to 256²).
+The velocity and the pressure converge at second order (2.00 and 2.00 from 256² to 512²).
 
 With an odd number of cells, the jump halves the middle column of cells:
 
@@ -59,13 +60,11 @@ With an odd number of cells, the jump halves the middle column of cells:
 | 63² | 8.54e-4 | 8.32e-7 | 7.97e-7 | 3400 |
 | 127² | 4.12e-4 | 2.05e-7 | 1.96e-7 | 6300 |
 | 255² | 2.03e-4 | 5.08e-8 | 4.87e-8 | 13400 |
+| 511² | 1.01e-4 | 1.27e-8 | 1.21e-8 | 24400 |
 
-The velocity converges at second order (2.00 from 127² to 255²) and the pressure at first
-order (1.02). On these grids the pressure discontinuity at ``x = 0.5`` passes through the
+The velocity converges at second order (2.00 from 255² to 511²) and the pressure at first
+order (1.01). On these grids the pressure discontinuity at ``x = 0.5`` passes through the
 centers of the middle column, where the pressure is stored.
-
-The sweep stops at 256²: at 512² the solver tolerance of ``10^{-7}`` exceeds the pressure
-discretization error, which then decreases at order 1.4 only.
 
 ## Notes
 

@@ -48,7 +48,7 @@ Discrete L1 errors ``\sum |e|\,\Delta A``:
 | 64² | 1.43e-4 | 1.00e-8 | 1.64e-8 | 1700 |
 | 128² | 3.58e-5 | 2.55e-9 | 4.12e-9 | 2600 |
 | 256² | 8.96e-6 | 6.41e-10 | 1.03e-9 | 4700 |
-| 512² | 2.24e-6 | 1.61e-10 | 2.58e-10 | 9900 |
+| 512² | 2.24e-6 | 1.60e-10 | 2.58e-10 | 9900 |
 | 1024² | 5.59e-7 | 4.01e-11 | 6.45e-11 | 18100 |
 
 The velocity and the pressure converge at second order, as found by Duretz et al. (2011).

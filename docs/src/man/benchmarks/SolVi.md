@@ -49,11 +49,11 @@ same error by symmetry.
 |---|---|---|---|
 | 16² | 6.14e-1 | 4.27e-2 | 1000 |
 | 32² | 7.03e-1 | 1.60e-2 | 1900 |
-| 64² | 3.07e-1 | 6.03e-3 | 1900 |
-| 128² | 1.31e-1 | 2.55e-3 | 2800 |
-| 256² | 1.04e-1 | 1.60e-3 | 5200 |
-| 512² | 4.76e-2 | 6.78e-4 | 8200 |
-| 1024² | 2.05e-2 | 2.19e-4 | 15800 |
+| 64² | 3.07e-1 | 6.03e-3 | 2400 |
+| 128² | 1.31e-1 | 2.55e-3 | 3400 |
+| 256² | 1.04e-1 | 1.60e-3 | 6900 |
+| 512² | 4.76e-2 | 6.78e-4 | 10200 |
+| 1024² | 2.05e-2 | 2.19e-4 | 22600 |
 
 The order between two successive grids varies because the staircase that represents the
 circle changes with the resolution. Between 64² and 1024² the mean order is 1.2 for the
@@ -79,9 +79,9 @@ Discrete L1 errors ``\sum |e|\,\Delta V`` for a sphere of radius 0.4 in the doma
 
 | Cells | ``P`` | ``v_x``, ``v_y`` | ``v_z`` | DYREL iterations |
 |---|---|---|---|---|
-| 16³ | 5.96e-1 | 1.17e-2 | 1.39e-2 | 380 |
-| 32³ | 5.96e-1 | 9.50e-3 | 1.27e-2 | 560 |
-| 64³ | 3.17e-1 | 3.38e-3 | 4.75e-3 | 1340 |
+| 16³ | 5.96e-1 | 1.17e-2 | 1.39e-2 | 500 |
+| 32³ | 5.96e-1 | 9.50e-3 | 1.27e-2 | 800 |
+| 64³ | 3.17e-1 | 3.38e-3 | 4.75e-3 | 1300 |
 
 The accelerated pseudo-transient version, `miniapps/benchmarks/stokes3D/solvi/SolVi3D.jl`,
 averages the viscosity arithmetically from the cell centers to the edges. This enlarges a

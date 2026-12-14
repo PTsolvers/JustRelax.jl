@@ -164,7 +164,7 @@ function nsinker_DYREL(;
         figdir = nothing,
     )
     ni = nx, nx, nx
-    igg = IGG(init_global_grid(nx, nx, nx; init_MPI = init_MPI)...)
+    igg = IGG(init_global_grid(nx, nx, nx; init_MPI = init_MPI, select_device = false)...)
     grid = Geometry(ni, (1.0, 1.0, 1.0))
     (; xci) = grid
     dt = Inf

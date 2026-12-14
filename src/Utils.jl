@@ -900,7 +900,7 @@ end
 
 @inline function masked_value_scale(mask, A)
     lo, hi = masked_extrema(mask, A)
-    return hi > lo ? max(hi - lo, abs(hi), abs(lo)) : zero(eltype(A))
+    return hi ≥ lo ? max(hi - lo, abs(hi), abs(lo)) : zero(eltype(A))
 end
 
 # Views of the velocity unknowns, shaped like `shapes[d]`: momentum row `i` along `d` drives
@@ -910,42 +910,41 @@ velocity_unknowns(V, shapes, dim) = ntuple(
     d -> @views(V[d][ntuple(k -> k == d ? (2:(1 + size(shapes[d], k))) : (2:(size(V[d], k) - 1)), dim)...]), dim
 )
 
-# Substitutes a unit scale for a pressure field that is identically zero up to roundoff, such as
-# that of a boundary-driven shear problem. The pressure span only sets the floors below.
-@inline nonzero_span(s) = abs(s) ≤ sqrt(eps(typeof(s))) ? one(s) : s
-
 # Stress the momentum residuals are measured against, over the domain length: the deviatoric
 # stress, not the pressure span, which is lithostatic under gravity and would loosen ϵ by
-# Pspan/τII. A field at rest has τII = 0 and a residual of hydrostatic roundoff, `≈ eps·Pspan/dx`;
-# the floor makes that read as `≈ 0.1ϵ`.
-@inline function stress_scale(τII_max, Pspan, lx_dx, ϵ)
-    σ = max(τII_max, min(one(ϵ), 10 * eps(typeof(ϵ)) / ϵ * lx_dx) * Pspan)
+# Pspan/τII. The floor is set by `σ_ref`, the largest stress of the solve: a field at rest has
+# τII = 0 and a residual of hydrostatic roundoff, `≈ eps·Pspan/dx`, which the floor reads as `≈ 0.1ϵ`.
+@inline function stress_scale(τII_max, σ_ref, lx_dx, ϵ)
+    σ = max(τII_max, min(one(ϵ), 10 * eps(typeof(ϵ)) / ϵ * lx_dx) * σ_ref)
     isfinite(σ) || error("the stress scale of the residual check is $σ: τII or P is not finite")
     return iszero(σ) ? one(σ) : σ
 end
 
 # Velocity the continuity residual is measured against. A field at rest has no velocity scale;
-# the floor is the velocity a stress of `10eps/ϵ · Pspan` drives through the stiffest material.
-@inline function continuity_velocity_scale(Vscale, Pspan, lx, η_max, ϵ)
-    V = max(Vscale, min(one(Vscale), 10 * eps(typeof(Vscale)) / ϵ) * Pspan * lx / η_max)
+# the floor is the velocity a stress of `10eps/ϵ · σ_ref` drives through the stiffest material.
+@inline function continuity_velocity_scale(Vscale, σ_ref, lx, η_max, ϵ)
+    V = max(Vscale, min(one(Vscale), 10 * eps(typeof(Vscale)) / ϵ) * σ_ref * lx / η_max)
     isfinite(V) || error("the velocity scale of the residual check is $V: V, P, or η is not finite")
     return iszero(V) ? one(V) : V
 end
 
 # Stress and velocity scales of the dimensionless Stokes errors: a momentum residual times
 # `lx / σ` and a continuity residual times `lx / V`. `weightP` selects the cells and `weightV[d]`
-# the velocity unknowns `Vi[d]`.
-function residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ)
-    Pspan = nonzero_span(masked_value_span(weightP, stokes.P))
-    σ = stress_scale(masked_maximum_mpi(weightP, stokes.τ.II), Pspan, lx_dx, ϵ)
+# the velocity unknowns `Vi[d]`. Also returns the floor reference `σ_ref`, updated to the largest
+# τII or pressure span the solve has met; unlike the current stress, it does not vanish with an
+# iterate that decays to a zero solution.
+function residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ, σ_ref = zero(ϵ))
+    τII_max = masked_maximum_mpi(weightP, stokes.τ.II)
+    σ_ref = max(σ_ref, τII_max, masked_value_span(weightP, stokes.P))
+    σ = stress_scale(τII_max, σ_ref, lx_dx, ϵ)
     V = continuity_velocity_scale(
-        maximum(map(masked_value_scale, weightV, Vi)), Pspan, lx, masked_maximum_mpi(weightP, stokes.viscosity.η), ϵ
+        maximum(map(masked_value_scale, weightV, Vi)), σ_ref, lx, masked_maximum_mpi(weightP, stokes.viscosity.η), ϵ
     )
-    return σ, V
+    return σ, V, σ_ref
 end
 
 # Domain length and its ratio to the smallest grid spacing, which the dimensionless errors use.
 residual_lengths(grid) = (grid.max_li, grid.max_li / minimum(minimum_mpi, grid.di.vertex))
 
 # Dimensionless error of a Stokes check from the RMS residuals `(R1, …, R_dim, RP)`.
-stokes_error(norms, lx, (σ, V)) = max(maximum(Base.front(norms)) * lx / σ, last(norms) * lx / V)
+stokes_error(norms, lx, scales) = max(maximum(Base.front(norms)) * lx / scales[1], last(norms) * lx / scales[2])

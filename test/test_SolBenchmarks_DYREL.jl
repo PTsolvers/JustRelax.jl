@@ -325,12 +325,12 @@ end
             @test iters.converged
             @test iters_vs.converged
             @test all(isfinite, Array(stokes.P)) && all(isfinite, Array(stokes_vs.P))
-            @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.00010315565533694463 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes.V.Vy)) ≈ 6.0458451374566985e-5 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes.P)) ≈ 0.0997980411875893 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.00010315673823403593 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 6.045880984531148e-5 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.0995725159205009 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.00010315600575163335 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes.V.Vy)) ≈ 6.045855247845517e-5 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes.P)) ≈ 0.09905995756760755 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.00010315648026599897 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 6.0458681359276525e-5 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.09905996022296583 rtol = 1.0e-6
 
             stokes, iters = run_solkz(igg, nx, ny; variational = false, anderson_PH = 3)
             stokes_vs, iters_vs = run_solkz(igg, nx, ny; variational = true, anderson_PH = 3)

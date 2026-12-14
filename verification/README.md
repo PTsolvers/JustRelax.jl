@@ -376,6 +376,7 @@ residual must count owned cells only, and one shows what APT's relative test acc
 | `dyrel_eq_stokesError` | APT and DYREL measure the same normalized quantities. |
 | `dyrelConverged_continuity`, `pressure_error`, `errPt_bound` | An accepted DYREL state has a continuity error below `ϵ` for every time step and resolution, which bounds its pressure error by `η κ ϵ V / (β² lx)`. |
 | `stressScale_homogeneous_of_ref`, `nextRef_ge`, `nextRef_homogeneous`, `stressScale_floor` | The floor reference is the largest stress of the solve: it moves with the stress unit, never decreases, and keeps a positive floor for an iterate that decays to a zero solution. |
+| `viscousStress_homogeneous`, `stressScale_viscous`, `stressScale_homogeneous_viscous`, `rigid_roundoff_error` | The viscous stress `η·\|V\|/dx` carries stress units and extends the floor to stress-free motion: a rigid translation or rotation has a positive stress scale that moves with the stress unit, and its roundoff momentum residual reads as `ϵ/10`. |
 | `valueScale_uniform`, `valueScale_ge` | A rigid translation has the velocity scale of its speed; any field's scale bounds its largest magnitude. |
 | `held_sum_double`, `viscosity_residual_decomposition` | Counterexample: a viscosity residual summed over every held cell counts the overlap on each rank holding it, so its mask must select owned cells. |
 | `norm_trim_tiles_iff` | `norm_trim` tiles the domain across ranks only for an overlap of 2, which `solve_VariationalDYREL!` requires. |

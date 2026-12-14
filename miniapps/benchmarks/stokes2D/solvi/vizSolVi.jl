@@ -56,17 +56,20 @@ function solvi_solution(geometry, Δη, rc, εbg)
     return (p = P, vx = Vx, vy = Vy)
 end
 
+# Discrete Lp error (Σ|e|ᵖ ΔA)^(1/p) at the staggered locations. Pressure is compared with the
+# mean removed: velocity boundary conditions on every wall leave it defined up to a constant.
 function Li_error(geometry, stokes, Δη, εbg, rc; order = 2)
 
     # analytical solution
     sol = solvi_solution(geometry, Δη, rc, εbg)
-    gridsize = reduce(*, geometry.di)
+    ΔA = prod(geometry.di)
 
-    Li(A, B; order = 2) = norm(A .- B, order)
+    Li(A, B) = norm(A .- B, order) * ΔA^(1 / order)
+    demean(A) = A .- sum(A) / length(A)
 
-    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], PTArray(backend)(sol.vx); order = order) * gridsize
-    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], PTArray(backend)(sol.vy); order = order) * gridsize
-    L2_p = Li(stokes.P, PTArray(backend)(sol.p); order = order) * gridsize
+    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], PTArray(backend)(sol.vx))
+    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], PTArray(backend)(sol.vy))
+    L2_p = Li(demean(stokes.P), demean(PTArray(backend)(sol.p)))
 
     return L2_vx, L2_vy, L2_p
 end

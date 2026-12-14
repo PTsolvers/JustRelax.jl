@@ -106,9 +106,8 @@ function solKz_DYREL(;
     update_halo!(@velocity(stokes)...)
 
     !isnothing(figdir) && take(figdir)
-    # γ is scaled per-cell by the local viscosity (γ ≈ γfact·η locally), so γfact is the
-    # numerical bulk-to-shear ratio, not a factor on a domain mean. γfact ≈ 20 sits in the
-    # robust range reported by Duretz et al. 2026 (GMD 19, 5343).
+    # With the default `global_penalty = true`, γ = γfact times the domain-mean viscosity.
+    # γfact ≈ 20 sits in the robust range reported by Duretz et al. 2026 (GMD 19, 5343).
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ, γfact)
 
     iters = solve_DYREL!(
@@ -158,7 +157,7 @@ function multiple_solKz_DYREL(; Δη = 1.0e6, km = 2, nrange::UnitRange = 4:10, 
     for i in nrange
         nx = ny = 2^i - 1
         geometry, stokes, = solKz_DYREL(; Δη = Δη, km = km, nx = nx, ny = ny, ϵ = ϵ, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
-        L2_vxi, L2_vyi, L2_pi = Li_error(geometry, stokes; order = 1, Δη = Δη, km = km)
+        L2_vxi, L2_vyi, L2_pi = Li_error(geometry, stokes; Δη, km)
         push!(L2_vx, L2_vxi)
         push!(L2_vy, L2_vyi)
         push!(L2_p, L2_pi)
@@ -180,7 +179,7 @@ function multiple_solKz_DYREL(; Δη = 1.0e6, km = 2, nrange::UnitRange = 4:10, 
     lines!(ax, h, (L2_p); linewidth = 3, label = "P")
     axislegend(ax; position = :rt)
     ax.xlabel = "h"
-    ax.ylabel = "L1 norm"
+    ax.ylabel = "L2 norm"
 
     save(joinpath(@__DIR__, "SolKz_DYREL_error.png"), f)
 

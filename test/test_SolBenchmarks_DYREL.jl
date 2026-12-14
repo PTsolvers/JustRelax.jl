@@ -83,10 +83,10 @@ function solve_sol_benchmark(rheology, phase_ratios, args, flow_bcs, grid, dt, i
 end
 
 # Relative L2 errors of P, Vx and Vy against the analytical solution `sol`, evaluated at the
-# staggered locations; P is compared up to a constant, which free-slip boundaries leave free.
-# `sign = -1` flips the analytical (P, V) pair for a body force of the opposite sign.
-function analytical_error(stokes, ni, sol; sign = 1)
-    grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
+# staggered locations; P is compared up to a constant, which velocity boundary conditions leave
+# free. `sign = -1` flips the analytical (P, V) pair for a body force of the opposite sign.
+function analytical_error(stokes, ni, sol; sign = 1, li = (1.0, 1.0))
+    grid = Geometry(ni, li; origin = (0.0, 0.0))
     xc, yc = grid.xci
     xv, yv = grid.xvi
     P = [sign * sol((x, y)).p for x in xc, y in yc]
@@ -222,6 +222,8 @@ function solvi_init_phases!(phase_ratios, xci, xvi, circle)
     return nothing
 end
 
+solvi_params(Δη, rc, εbg) = (mm = 1.0, mc = Δη, rc, gr = 0.0, er = -εbg)
+
 function run_solvi(igg, nx, ny; variational, Δη = 1.0e-3, lx = 2.0, ly = 2.0, rc = 0.2, εbg = 1.0, ϵ = 1.0e-8)
     ni = nx, ny
     li = lx, ly
@@ -246,21 +248,19 @@ function run_solvi(igg, nx, ny; variational, Δη = 1.0e-3, lx = 2.0, ly = 2.0, 
     solvi_init_phases!(phase_ratios, grid.xci, xvi, circle)
 
     args = (; T = @zeros(ni .+ 2...), P = @zeros(ni...), dt = dt)
+    # analytical velocity on every wall, ghost nodes included; with no face free_slip nor
+    # no_slip, `flow_bcs!` leaves these values untouched
     flow_bcs = VelocityBoundaryConditions(;
-        free_slip = (left = true, right = true, top = true, bot = true),
+        free_slip = (left = false, right = false, top = false, bot = false),
         no_slip = (left = false, right = false, top = false, bot = false),
     )
-
-    # background pure-shear velocity, set on a scratch StokesArrays before the real solve so
-    # both solver paths start from the identical non-zero initial condition
-    ny_ = ny
-    Vx0 = PTArray(backend_JR)([-x * εbg for x in xvi[1], _ in 1:(ny_ + 2)])
-    Vy0 = PTArray(backend_JR)([y * εbg for _ in 1:(nx + 2), y in xvi[2]])
+    params = solvi_params(Δη, rc, εbg)
+    V(x, y) = Stokes2D_Schmid2003_circle((x - lx / 2, y - ly / 2); params).V
 
     stokes = StokesArrays(backend_JR, ni)
     ρg = @zeros(ni...), @zeros(ni...)
-    stokes.V.Vx .= Vx0
-    stokes.V.Vy .= Vy0
+    stokes.V.Vx .= PTArray(backend_JR)([V(x, y).x for x in grid.xi_vel[1][1], y in grid.xi_vel[1][2]])
+    stokes.V.Vy .= PTArray(backend_JR)([V(x, y).y for x in grid.xi_vel[2][1], y in grid.xi_vel[2][2]])
     compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
@@ -285,9 +285,9 @@ end
 
 # ------------------------------------------------------------------------------------ #
 @testset "Sol benchmarks DYREL (plain and variational)" begin
+    init_mpi = JustRelax.MPI.Initialized() ? false : true
     begin
         nx = ny = 32
-        init_mpi = JustRelax.MPI.Initialized() ? false : true
         igg = IGG(init_global_grid(nx, ny, 1; init_MPI = init_mpi)...)
 
         @testset "SolCx" begin
@@ -363,10 +363,60 @@ end
             @test iters.converged
             @test iters_vs.converged
             @test all(isfinite, Array(stokes.P)) && all(isfinite, Array(stokes_vs.P))
-            @test maximum(abs, Array(stokes.P)) ≈ 2.517811125543723 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 2.517811125543723 rtol = 1.0e-6
+            solvi = X -> Stokes2D_Schmid2003_circle((X[1] - 1.0, X[2] - 1.0); params = solvi_params(1.0e-3, 0.2, 1.0))
+            for s in (stokes, stokes_vs)
+                e = analytical_error(s, (nx, ny), solvi; li = (2.0, 2.0))
+                @test e.P < 0.25
+                @test e.Vx < 5.0e-3
+                @test e.Vy < 5.0e-3
+            end
+            # reference maxima from solves converged to ϵ = 1e-11
+            @test maximum(abs, Array(stokes.P)) ≈ 2.7119274449727504 rtol = 1.0e-6
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 2.7119274449727504 rtol = 1.0e-6
         end
 
-        finalize_global_grid(; finalize_MPI = true)
+        finalize_global_grid(; finalize_MPI = false)
     end
+
+    # Observed order of the relative L2 error between n1 and n2 cells per direction
+    function observed_order(run, (n1, n2), sol; kwargs...)
+        e = map((n1, n2)) do m
+            igg = IGG(init_global_grid(m, m, 1; init_MPI = false)...)
+            stokes, iters = run(igg, m)
+            @test iters.converged
+            finalize_global_grid(; finalize_MPI = false)
+            analytical_error(stokes, (m, m), sol; kwargs...)
+        end
+        return map((a, b) -> log(a / b) / log(n2 / n1), e[1], e[2])
+    end
+
+    @testset "Convergence order" begin
+        # The viscosity jump at x = 0.5 lies on a cell face for an even number of cells and at a
+        # cell center for an odd number; the measured orders are 1.0 and 2.0 for the velocity.
+        solcx = X -> Stokes2D_SolCx_Zhong1996(X; params = (ηA = 1.0, ηB = 1.0e6))
+        o = observed_order((igg, n) -> run_solcx(igg, n, n; variational = false), (32, 64), solcx; sign = -1)
+        @test o.Vx > 0.9
+        @test o.Vy > 0.9
+        @test o.P > 0.9
+        o = observed_order((igg, n) -> run_solcx(igg, n, n; variational = false), (31, 63), solcx; sign = -1)
+        @test o.Vx > 1.8
+        @test o.Vy > 1.8
+        @test o.P > 0.9
+
+        # measured: 1.76 (Vx), 1.97 (Vy), 1.93 (P)
+        solkz = X -> Stokes2D_SolKz_Zhong1996(X; params = (Δη = 1.0e6, B = log(1.0e6) / 2, km = 2, n = 3, σ = 1.0))
+        o = observed_order((igg, n) -> run_solkz(igg, n, n; variational = false, anderson_PH = 3), (32, 64), solkz)
+        @test o.Vx > 1.5
+        @test o.Vy > 1.5
+        @test o.P > 1.5
+
+        # The inclusion boundary does not follow the grid. Measured: 1.40 (velocity), 0.85 (P)
+        solvi = X -> Stokes2D_Schmid2003_circle((X[1] - 1.0, X[2] - 1.0); params = solvi_params(1.0e-3, 0.2, 1.0))
+        o = observed_order((igg, n) -> run_solvi(igg, n, n; variational = false), (63, 127), solvi; li = (2.0, 2.0))
+        @test o.Vx > 1.2
+        @test o.Vy > 1.2
+        @test o.P > 0.6
+    end
+
+    init_mpi && JustRelax.MPI.Finalize()
 end

@@ -39,20 +39,23 @@ For a resolution sweep, set `benchmark = :solvi` in
 
 ![SolVi L2 error against grid spacing for pressure and both velocity components](../../assets/benchmark_solvi_convergence.png)
 
-Discrete L2 errors ``\sqrt{\sum e^2\,\Delta A}``. The two velocity components have the
+Discrete L2 errors ``\sqrt{\sum e^2\,\Delta A}``, computed by `Li_error` in
+`miniapps/benchmarks/stokes2D/solvi/vizSolVi.jl`. The two velocity components have the
 same error by symmetry.
 
-| Cells | ``P`` | ``v_x``, ``v_y`` |
-|---|---|---|
-| 15² | 3.40e-1 | 3.20e-2 |
-| 31² | 5.36e-1 | 3.23e-2 |
-| 63² | 2.48e-1 | 8.90e-3 |
-| 127² | 1.37e-1 | 3.32e-3 |
-| 255² | 1.09e-1 | 1.60e-3 |
+| Cells | ``P`` | ``v_x``, ``v_y`` | DYREL iterations |
+|---|---|---|---|
+| 15² | 3.40e-1 | 3.20e-2 | 1400 |
+| 31² | 5.36e-1 | 3.23e-2 | 3700 |
+| 63² | 2.48e-1 | 8.90e-3 | 5300 |
+| 127² | 1.37e-1 | 3.32e-3 | 8500 |
+| 255² | 1.09e-1 | 1.60e-3 | 14500 |
 
-The inclusion is only 3 cells wide at 15² and 6 at 31², too few to show convergence.
-Between 127² and 255² the velocity converges at first order (1.05). The pressure
-converges more slowly (0.33), because its jump at the inclusion boundary is
+Measured order of the velocity error: 1.82 (31² to 63²), 1.41 (63² to 127²) and 1.05
+(127² to 255²); of the pressure error: 1.09, 0.84 and 0.33. The inclusion is only 3 cells
+wide at 15² and 6 at 31², too few to show convergence. The velocity tends to first
+order, as expected for a viscosity discontinuity that does not follow the grid. The
+pressure converges more slowly, because its jump at the inclusion boundary is
 under-resolved on any regular grid.
 
 ## Notes

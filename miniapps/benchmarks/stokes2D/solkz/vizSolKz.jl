@@ -38,15 +38,16 @@ function solkz_solution(geometry; Δη = 1.0e6, km = 2)
     return (vx = vxs, vy = vys, p = ps)
 end
 
+# Discrete Lp error (Σ|e|ᵖ ΔA)^(1/p) at the staggered locations. Pressure is compared with the
+# mean removed: free-slip walls leave it defined up to a constant.
 function Li_error(geometry, stokes; order = 2, Δη = 1.0e6, km = 2)
+    Li(A, B) = norm(A .- B, order) * prod(geometry.di)^(1 / order)
+    demean(A) = A .- sum(A) / length(A)
+
     solk = solkz_solution(geometry; Δη = Δη, km = km)
-    gridsize = reduce(*, geometry.di)
-
-    Li(A, B; order = 2) = norm(A .- B, order)
-
-    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], solk.vx; order = order) * gridsize
-    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], solk.vy; order = order) * gridsize
-    L2_p = Li(stokes.P, solk.p; order = order) * gridsize
+    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], solk.vx)
+    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], solk.vy)
+    L2_p = Li(demean(stokes.P), demean(solk.p))
 
     return L2_vx, L2_vy, L2_p
 end

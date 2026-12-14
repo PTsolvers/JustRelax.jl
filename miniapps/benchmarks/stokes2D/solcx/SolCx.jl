@@ -62,6 +62,7 @@ function solCx(
         init_MPI = !JustRelax.MPI.Initialized(),
         finalize_MPI = false,
         b_width = (4, 4),
+        n_smooth = 0,
     )
     ## Spatial domain: This object represents a rectangular domain decomposed into a Cartesian product of cells
     # Here, we only explicitly store local sizes, but for some applications
@@ -96,9 +97,9 @@ function solCx(
     G = @fill(Inf, ni...)
     K = @fill(Inf, ni...)
 
-    # smooth viscosity jump (otherwise no convergence for Δη > ~15)
+    # `n_smooth` Laplacian smoothing passes over the viscosity jump (none by default)
     η2 = deepcopy(η)
-    for _ in 1:5
+    for _ in 1:n_smooth
         @hide_communication (4, 4, 0) begin
             @parallel smooth!(η2, η, 1.0)
             update_halo!(η2, η)
@@ -109,8 +110,7 @@ function solCx(
         @views η2[:, end] .= η2[:, end - 1]
         η, η2 = η2, η # swap
     end
-    # the swap leaves the last pass in a temporary that is not the stokes array;
-    # copy it back so the solve actually uses all 5 passes
+    # after an odd number of swaps `η` is the temporary, not the stokes array
     stokes.viscosity.η .= η
 
     ## Boundary conditions
@@ -149,12 +149,12 @@ function solCx(
     return (ni = ni, xci = xci, xvi = xvi, li = li, di = di), stokes, iters, ρ
 end
 
-function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10)
+function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10, n_smooth = 0)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
         nx = ny = 2^i - 1
-        geometry, stokes, = solCx(Δη; nx = nx, ny = ny, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
-        L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; order = 1, Δη = Δη)
+        geometry, stokes, = solCx(Δη; nx, ny, n_smooth, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
+        L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; Δη)
         push!(L2_vx, L2_vxi)
         push!(L2_vy, L2_vyi)
         push!(L2_p, L2_pi)
@@ -177,7 +177,7 @@ function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10)
     lines!(ax, h, (L2_p); linewidth = 3, label = "P")
     axislegend(ax; position = :lt)
     ax.xlabel = "h"
-    ax.ylabel = "L1 norm"
+    ax.ylabel = "L2 norm"
 
     save("SolCx_error.png", f)
 

@@ -26,8 +26,7 @@ julia --project=miniapps --startup-file=no miniapps/DYREL2D/solkz/SolKz_DYREL.jl
 ```
 
 For a resolution sweep, set `benchmark = :solkz` in
-`miniapps/DYREL2D/RunStokesBench2D_DYREL.jl`. That driver plots L1 errors; the results
-below are L2 errors of the same runs.
+`miniapps/DYREL2D/RunStokesBench2D_DYREL.jl`.
 
 ## Results
 
@@ -35,18 +34,20 @@ below are L2 errors of the same runs.
 
 ![SolKz L2 error against grid spacing for pressure and both velocity components](../../assets/benchmark_solkz_convergence.png)
 
-Discrete L2 errors ``\sqrt{\sum e^2\,\Delta A}``:
+Discrete L2 errors ``\sqrt{\sum e^2\,\Delta A}``, computed by `Li_error` in
+`miniapps/benchmarks/stokes2D/solkz/vizSolKz.jl`:
 
-| Cells | ``P`` | ``v_x`` | ``v_y`` |
-|---|---|---|---|
-| 15² | 4.71e-3 | 1.81e-7 | 4.54e-7 |
-| 31² | 1.13e-3 | 8.85e-8 | 1.19e-7 |
-| 63² | 2.73e-4 | 2.56e-8 | 2.94e-8 |
-| 127² | 8.18e-5 | 6.56e-9 | 7.27e-9 |
+| Cells | ``P`` | ``v_x`` | ``v_y`` | DYREL iterations |
+|---|---|---|---|---|
+| 15² | 4.71e-3 | 1.81e-7 | 4.54e-7 | 8300 |
+| 31² | 1.14e-3 | 8.85e-8 | 1.19e-7 | 18700 |
+| 63² | 2.76e-4 | 2.56e-8 | 2.95e-8 | 34400 |
+| 127² | 6.83e-5 | 6.56e-9 | 7.27e-9 | 73600 |
 
-Measured order between 63² and 127²: 1.94 and 1.99 for the velocity, 1.72 for the
+Measured order between 63² and 127²: 1.94 and 1.99 for the velocity, 1.99 for the
 pressure.
 
 ## Notes
 
-DYREL solver, CPU backend, single process. The requested tolerance is ``10^{-7}``.
+DYREL solver, CPU backend, single process. All solves reach the requested tolerance of
+``10^{-7}``.

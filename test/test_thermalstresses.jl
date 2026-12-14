@@ -279,7 +279,7 @@ function main2D(igg; nx = 32, ny = 32, do_vtk = false)
     # STOKES ---------------------------------------------
     # Allocate arrays needed for every Stokes problem
     stokes = StokesArrays(backend, ni) # initialise stokes arrays with the defined regime
-    pt_stokes = PTStokesCoeffs(li, di; ϵ_abs = 1.0e-3, ϵ_rel = 1.0e-2, CFL = 1 / √2.1)
+    pt_stokes = PTStokesCoeffs(li, di; ϵ_abs = 1.0e-3, ϵ_rel = 1.0e-2, Re = π / 2, r = 0.7, CFL = 0.98 / √2.1)
     # ----------------------------------------------------
 
     args = (; T = thermal.T, P = stokes.P, dt = dt)
@@ -353,7 +353,7 @@ function main2D(igg; nx = 32, ny = 32, do_vtk = false)
     #         free_surface = true,
     #         nout = 5.0e3,
     #         viscosity_cutoff = cutoff_visc,
-    #         relaxation = 1.0e-3,
+    #         viscosity_relaxation = 1.0e-3,
     #         λ_relaxation = 1.0e0,
     #     )
     # )
@@ -379,7 +379,7 @@ function main2D(igg; nx = 32, ny = 32, do_vtk = false)
                 free_surface = true,
                 nout = 5.0e3,
                 viscosity_cutoff = cutoff_visc,
-                relaxation = 1.0e-3,
+                viscosity_relaxation = 1.0e-3,
                 λ_relaxation = 1.0e0,
             )
         )

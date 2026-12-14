@@ -225,7 +225,7 @@ function _solve_VS!(
                 push!(norm_Ri, masked_rms_mpi(weightRi, Ri, nRi))
             end
             push!(norm_∇V, masked_rms_mpi(weightRP, stokes.R.RP, nRP))
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel, last(scales1))
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel, last(scales1); ϕ)
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales)
             push!(err_evo1, err)

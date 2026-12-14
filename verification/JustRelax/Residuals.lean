@@ -25,7 +25,7 @@ file is named, the Julia function is in `src/Utils.jl`.
 | `ownedHi`, `ownedLo` | `owned_range` inside `owned_cells` |
 | `norm_trim_tiles_iff` | `norm_trim` in `_solve_VariationalDYREL!`, `src/DYREL/solver_VS.jl` |
 | `valueScale lo hi` | `masked_value_scale` |
-| `stressScale c τ P n ϵ` | `stress_scale(τII_max, σ_ref, lx_dx, ϵ)`, `c = 10eps`, `P` = `σ_ref` |
+| `stressScale c τ P n ϵ` | `stress_scale(τ_max, max(σ_ref, σ_visc), lx_dx, ϵ)`, `c = 10eps`, `P` = `max(σ_ref, σ_visc)` |
 | `velocityScale c v P lx η ϵ` | `continuity_velocity_scale` |
 | `nextRef r τ P` | the update of `σ_ref` in `residual_scales` |
 | `stokesError` | `stokes_error` (APT solvers) |
@@ -185,7 +185,8 @@ theorem viscosity_residual_decomposition :
 /-- `masked_value_scale(mask, A)` from the extrema `lo ≤ hi`. -/
 noncomputable def valueScale (lo hi : ℝ) : ℝ := if lo ≤ hi then max (hi - lo) (max |hi| |lo|) else 0
 
-/-- `stress_scale(τII_max, σ_ref, lx_dx, ϵ)` with `c = 10eps` (the finiteness check omitted). -/
+/-- `stress_scale(τ_max, σ_ref, lx_dx, ϵ)` with `c = 10eps` (the finiteness check omitted); `τ` is
+`stress_component_maximum`, any nonnegative stress. -/
 noncomputable def stressScale (c τ P n ϵ : ℝ) : ℝ :=
   if max τ (min 1 (c / ϵ * n) * P) = 0 then 1 else max τ (min 1 (c / ϵ * n) * P)
 
@@ -202,7 +203,7 @@ theorem stressScale_pos {c τ P n ϵ : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ) (hn : 0 
   have hpos : 0 < max τ (min 1 (c / ϵ * n) * P) := lt_of_lt_of_le hf (le_max_right _ _)
   unfold stressScale; rw [ite_eq_right hpos.ne']; exact ⟨rfl, hpos⟩
 
-/-- Stress units: `stress_scale` is homogeneous of degree one in `(τII, Pspan)`. -/
+/-- Stress units: `stress_scale` is homogeneous of degree one in `(τ_max, Pspan)`. -/
 theorem stressScale_homogeneous {c τ P n ϵ k : ℝ} (hk : 0 < k)
     (h0 : max τ (min 1 (c / ϵ * n) * P) ≠ 0) :
     stressScale c (k * τ) (k * P) n ϵ = k * stressScale c τ P n ϵ := by
@@ -218,7 +219,7 @@ theorem stressScale_homogeneous_of_ref {c τ P n ϵ k : ℝ} (hc : 0 < c) (hϵ :
   have h := stressScale_pos hc hϵ hn hτ hP
   exact stressScale_homogeneous hk (h.1 ▸ h.2.ne')
 
-/-- The floor reference `σ_ref ← max(σ_ref, τII_max, Pspan)` of `residual_scales`. -/
+/-- The floor reference `σ_ref ← max(σ_ref, τ_max, Pspan)` of `residual_scales`. -/
 noncomputable def nextRef (r τ P : ℝ) : ℝ := max r (max τ P)
 
 /-- The reference never decreases during a solve. -/

@@ -271,20 +271,39 @@ end
             wP, wV = owned_cells(st.P), map(owned_cells, @residuals(st.R))
             scales(k) = begin
                 st.P .= to_device(k .* reshape(1.0e-10 .* (1:16), 4, 4))
-                st.τ.II .= k * 1.0e-12
+                st.τ.xx .= k * 1.0e-12
                 residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8)
             end
             @test first(scales(1.0e6)) ≈ 1.0e6 * first(scales(1.0))
+            # the stress scale is the largest stored component on the nodes the momentum residual
+            # reads; the center invariant τII is not one of them
+            st.P .= 0.0
+            st.τ.xx .= 0.0
+            st.τ.xy .= to_device(reshape(-(1.0:25.0), 5, 5))
+            st.τ.II .= 1.0e6
+            @test first(residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8)) == 25.0
+            ϕ = RockRatio(backend, (4, 4))
+            ϕ.vertex .= to_device(ifelse.(reshape(1:25, 5, 5) .< 25, 1.0, 0.0))
+            @test first(residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8; ϕ)) == 24.0
+            st.τ.xy .= 0.0
             # valueScale_uniform: a rigid translation sets the velocity scale to its speed
             st.V.Vx .= 2.0
             @test scales(1.0)[2] == 2.0
             # stressScale_floor: a solve that decays to rest keeps the floor of its largest stress
             st.V.Vx .= 0.0
             st.P .= 0.0
-            st.τ.II .= 0.0
+            st.τ.xx .= 0.0
             σ, _, σ_ref = residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8, 3.0)
             @test σ_ref == 3.0
             @test σ == stress_scale(0.0, 3.0, 4.0, 1.0e-8) > 0
+            # stressScale_viscous: a stress-free rigid translation floors the stress scale by
+            # η|V|/dx, and leaves the floor reference and the velocity scale alone
+            st.V.Vx .= 2.0
+            st.viscosity.η .= 3.0
+            σ, V, σ_ref = residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8)
+            @test σ == stress_scale(0.0, 3.0 * 2.0 * 4.0, 4.0, 1.0e-8) > 0
+            @test σ_ref == 0.0
+            @test V == 2.0
         end
 
         # 3D case

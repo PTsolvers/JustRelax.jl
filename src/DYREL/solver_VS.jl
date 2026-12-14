@@ -208,7 +208,7 @@ function _solve_VariationalDYREL!(
                 # over the masked (rock) cells only: void cells carry no meaningful V or P and would
                 # otherwise set the scale. maskV[d] is shaped like the residuals, i.e. the interior of
                 # the velocity arrays.
-                σ_scale, Vspan, σ_ref = residual_scales(stokes, Vi, maskP, maskV, lx, lx_dx, ϵ, σ_ref)
+                σ_scale, Vspan, σ_ref = residual_scales(stokes, Vi, maskP, maskV, lx, lx_dx, ϵ, σ_ref; ϕ)
                 errV = ntuple(d -> masked_rms_mpi(maskRi[d], Ri[d], nV[d]) * lx / σ_scale, dim)
                 RP_rms = masked_rms_mpi(maskPi, stokes.R.RP, nP)
                 errPt = RP_rms * lx / Vspan

@@ -306,7 +306,7 @@ function _solve_VS!(
             push!(norm_Rx, errs[1])
             push!(norm_Ry, errs[2])
             push!(norm_∇V, errs[3])
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel, last(scales1))
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy), lx, lx_dx, ϵ_rel, last(scales1); ϕ)
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error(errs, lx, scales)
             push!(err_evo1, err)

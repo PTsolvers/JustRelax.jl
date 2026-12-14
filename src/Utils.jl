@@ -912,11 +912,11 @@ velocity_unknowns(V, shapes, dim) = ntuple(
 
 # Stress the momentum residuals are measured against, over the domain length: the deviatoric
 # stress, not the pressure span, which is lithostatic under gravity and would loosen ϵ by
-# Pspan/τII. The floor is set by `σ_ref`, the largest stress of the solve: a field at rest has
-# τII = 0 and a residual of hydrostatic roundoff, `≈ eps·Pspan/dx`, which the floor reads as `≈ 0.1ϵ`.
-@inline function stress_scale(τII_max, σ_ref, lx_dx, ϵ)
-    σ = max(τII_max, min(one(ϵ), 10 * eps(typeof(ϵ)) / ϵ * lx_dx) * σ_ref)
-    isfinite(σ) || error("the stress scale of the residual check is $σ: τII or P is not finite")
+# Pspan/τ_max. The floor is set by `σ_ref`, the largest stress of the solve: a field at rest has
+# τ_max = 0 and a residual of hydrostatic roundoff, `≈ eps·Pspan/dx`, which the floor reads as `≈ 0.1ϵ`.
+@inline function stress_scale(τ_max, σ_ref, lx_dx, ϵ)
+    σ = max(τ_max, min(one(ϵ), 10 * eps(typeof(ϵ)) / ϵ * lx_dx) * σ_ref)
+    isfinite(σ) || error("the stress scale of the residual check is $σ: τ or P is not finite")
     return iszero(σ) ? one(σ) : σ
 end
 
@@ -928,15 +928,55 @@ end
     return iszero(V) ? one(V) : V
 end
 
+# Deviatoric stress components as the momentum residual reads them: normal components at the
+# cells, shear components at the vertices (2D) or on the edges (3D).
+normal_and_shear_stress(τ::JustRelax.SymmetricTensor{<:AbstractArray{T, 2}}) where {T} = (τ.xx, τ.yy), (τ.xy,)
+normal_and_shear_stress(τ::JustRelax.SymmetricTensor{<:AbstractArray{T, 3}}) where {T} = (τ.xx, τ.yy, τ.zz), (τ.yz, τ.xz, τ.xy)
+
+# Rock fractions on the shear-stress nodes; `nothing` keeps every node.
+shear_stress_fractions(::Nothing, shear) = map(_ -> nothing, shear)
+shear_stress_fractions(ϕ::JustRelax.RockRatio{T, 2}, _) where {T} = (ϕ.vertex,)
+shear_stress_fractions(ϕ::JustRelax.RockRatio{T, 3}, _) where {T} = (ϕ.yz, ϕ.xz, ϕ.xy)
+
+shear_stress_maximum(::Nothing, τ) = maximum_mpi(abs, τ)
+shear_stress_maximum(ϕ, τ) = maximum_mpi((f, a) -> f > 0 ? abs(a) : zero(a), ϕ, τ)
+
+# Largest stored deviatoric stress component, each taken on the nodes the momentum residual reads
+# it from: normal components on the cells `weightP` selects, shear components on their vertices or
+# edges, in rock (`ϕ > 0`) when a `RockRatio` is given. The center invariant τII is not an operand
+# of the residual: next to a viscosity jump on the vertices it carries the center viscosity times
+# the interpolated vertex shear strain rate and exceeds every stress the residual balances.
+function stress_component_maximum(τ, weightP, ϕ)
+    normal, shear = normal_and_shear_stress(τ)
+    τ_normal = maximum(map(A -> maximum_mpi((m, a) -> m ? abs(a) : zero(a), weightP, A), normal))
+    τ_shear = maximum(map(shear_stress_maximum, shear_stress_fractions(ϕ, shear), shear))
+    return max(τ_normal, τ_shear)
+end
+
+# Largest `η·|V|` over the cells `weightP` selects, with `|V|` the larger speed on the two faces
+# of the cell normal to each direction.
+function masked_viscous_velocity(η, V, weightP)
+    return maximum(map((Vd, d) -> masked_viscous_velocity(η, Vd, weightP, d), V, ntuple(identity, Val(ndims(η)))))
+end
+
+function masked_viscous_velocity(η, Vd::AbstractArray, weightP, d)
+    face(o) = view(Vd, ntuple(k -> k == d ? ((1 + o):(size(η, k) + o)) : (2:(size(η, k) + 1)), Val(ndims(η)))...)
+    return maximum_mpi((m, e, a, b) -> m ? e * max(abs(a), abs(b)) : zero(e), weightP, η, face(0), face(1))
+end
+
 # Stress and velocity scales of the dimensionless Stokes errors: a momentum residual times
 # `lx / σ` and a continuity residual times `lx / V`. `weightP` selects the cells and `weightV[d]`
-# the velocity unknowns `Vi[d]`. Also returns the floor reference `σ_ref`, updated to the largest
-# τII or pressure span the solve has met; unlike the current stress, it does not vanish with an
-# iterate that decays to a zero solution.
-function residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ, σ_ref = zero(ϵ))
-    τII_max = masked_maximum_mpi(weightP, stokes.τ.II)
-    σ_ref = max(σ_ref, τII_max, masked_value_span(weightP, stokes.P))
-    σ = stress_scale(τII_max, σ_ref, lx_dx, ϵ)
+# the velocity unknowns `Vi[d]`; `ϕ` restricts the shear stresses of a variational solve to rock.
+# Also returns the floor reference `σ_ref`, updated to the largest stress component or pressure
+# span the solve has met; unlike the current stress, it does not vanish with an iterate that
+# decays to a zero solution. The stress floor also covers the viscous stress `η·|V|/dx` of the
+# current iterate: a stress-free rigid motion has τ = 0 and a momentum residual of roundoff
+# `≈ eps·η|V|/dx²`.
+function residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ, σ_ref = zero(ϵ); ϕ = nothing)
+    τ_max = stress_component_maximum(stokes.τ, weightP, ϕ)
+    σ_ref = max(σ_ref, τ_max, masked_value_span(weightP, stokes.P))
+    σ_visc = masked_viscous_velocity(stokes.viscosity.η, @velocity(stokes), weightP) * lx_dx / lx
+    σ = stress_scale(τ_max, max(σ_ref, σ_visc), lx_dx, ϵ)
     V = continuity_velocity_scale(
         maximum(map(masked_value_scale, weightV, Vi)), σ_ref, lx, masked_maximum_mpi(weightP, stokes.viscosity.η), ϵ
     )

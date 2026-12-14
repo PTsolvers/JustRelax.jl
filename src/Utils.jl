@@ -931,7 +931,7 @@ end
 # Deviatoric stress components as the momentum residual reads them: normal components at the
 # cells, shear components at the vertices (2D) or on the edges (3D).
 normal_and_shear_stress(τ::JustRelax.SymmetricTensor{<:AbstractArray{T, 2}}) where {T} = (τ.xx, τ.yy), (τ.xy,)
-normal_and_shear_stress(τ::JustRelax.SymmetricTensor{<:AbstractArray{T, 3}}) where {T} = (τ.xx, τ.yy, τ.zz), (τ.yz, τ.xz, τ.xy)
+normal_and_shear_stress(τ::JustRelax.SymmetricTensor{A}) where {A <: AbstractArray{<:Any, 3}} = (τ.xx, τ.yy, τ.zz::A), (τ.yz::A, τ.xz::A, τ.xy)
 
 # Rock fractions on the shear-stress nodes; `nothing` keeps every node.
 shear_stress_fractions(::Nothing, shear) = map(_ -> nothing, shear)

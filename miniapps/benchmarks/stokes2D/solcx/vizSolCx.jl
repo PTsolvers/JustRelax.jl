@@ -9,19 +9,24 @@ using ExactFieldSolutions
     return clamp((0.5 - a) / (b - a), 0, 1)
 end
 
-@parallel_indices (i, j) function _solCx_phases!(phases, x, dx, lx)
+@parallel_indices (i, j) function _solCx_phases!(phases, x, dx, lx, binary)
     f = solCx_left_fraction(x[i], dx, lx)
+    f = ifelse(binary, ifelse(f ≥ 0.25, one(f), zero(f)), f)
     @index phases[1, i, j] = f
     @index phases[2, i, j] = 1 - f
     return nothing
 end
 
-function solCx_phases!(phase_ratios, grid)
+# `binary_centers = true` makes every center purely weak where at least a quarter of its cell lies
+# left of the jump, and purely stiff otherwise, so the middle column of an odd grid (fraction 0.5)
+# is weak. The APT stress kernel takes the vertex viscosity as the arithmetic mean of the center
+# values, which a half/half middle column would raise on the weak side of the jump.
+function solCx_phases!(phase_ratios, grid; binary_centers = false)
     ni = size(phase_ratios.center)
     lx = grid.li[1]
     dx = lx / ni[1]
-    @parallel (@idx ni) _solCx_phases!(phase_ratios.center, grid.xci[1], dx, lx)
-    @parallel (@idx ni .+ 1) _solCx_phases!(phase_ratios.vertex, grid.xvi[1], dx, lx)
+    @parallel (@idx ni) _solCx_phases!(phase_ratios.center, grid.xci[1], dx, lx, binary_centers)
+    @parallel (@idx ni .+ 1) _solCx_phases!(phase_ratios.vertex, grid.xvi[1], dx, lx, false)
     return nothing
 end
 

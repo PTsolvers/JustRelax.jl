@@ -65,7 +65,7 @@ function solCx(
         k -> SetMaterialParams(; Phase = k, CompositeRheology = CompositeRheology((LinearViscous(; η = (1.0, Δη)[k]),))), 2
     )
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
-    solCx_phases!(phase_ratios, grid)
+    solCx_phases!(phase_ratios, grid; binary_centers = true)
     compute_viscosity!(stokes, phase_ratios, (; T = @zeros(ni .+ 2...), P = stokes.P, dt = Δt), rheology, (-Inf, Inf))
     ρ = solCx_density(xci, ni, di)
     ρg = @zeros(ni...), ρ .* g
@@ -108,8 +108,8 @@ function solCx(
     return (ni = ni, xci = xci, xvi = xvi, li = li, di = di), stokes, iters, ρ
 end
 
-# `solve!` averages the center viscosity arithmetically to the vertices, so the velocity
-# converges at first order.
+# `solve!` averages the center viscosity arithmetically to the vertices: the velocity converges
+# at second order on odd grids, whose middle column is weak, and at first order on even grids.
 function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange

@@ -525,12 +525,14 @@ end
 # cellwise inverse Schur complement of the penalized system, so that γ only has to condition the inner
 # solve and the pressure step is right for any penalty. The inner product
 # is weighted by `error_weights()` (momentum components, pressure) at the start of each cycle,
-# so that the norm GMRES minimizes follows the convergence measure. Returns
+# so that the norm GMRES minimizes follows the convergence measure. `verbose` prints, per
+# restart cycle, its Krylov steps and sweeps, the pass length and the reduction of the Krylov
+# residual estimate. Returns
 # `(err, iter, converged)` with the seeded residual of the final λ in place.
 function adjoint_fgmres!(
         outer_error!, error_weights, residual!, rhs, inner, problem, P, λP, dyrel, maskP, η,
         pressure_relaxation, ϵ, sweeps, total_iterMax; restart = 30,
-        stall_ratio = 0.5, max_sweeps = 16 * sweeps,
+        stall_ratio = 0.5, max_sweeps = 16 * sweeps, verbose = false,
     )
     (; λVi, R, D) = problem
     # with a physical bulk viscosity ηb the Schur complement is softened to harm(η, ηb)
@@ -596,6 +598,7 @@ function adjoint_fgmres!(
         fill!(g, 0)
         g[1] = β
         k = 0
+        iter_cycle = iter
         for j in 1:restart
             k = j
             iter += precondition!(Z[j], V[j])
@@ -617,6 +620,10 @@ function adjoint_fgmres!(
             # the weighted norm is a mean, err a maximum: stop below ϵ and let the true check decide
             (abs(g[j + 1]) < 0.5 * ϵ || iter ≥ total_iterMax) && break
         end
+        verbose && @printf(
+            "cycle %d: %d Krylov steps, %d sweeps, pass %d sweeps, Krylov residual / %.2f\n",
+            cycle, k, iter - iter_cycle, pass_sweeps[], β / abs(g[k + 1]),
+        )
         y = UpperTriangular(H[1:k, 1:k]) \ g[1:k]
         for j in 1:k
             axpy!(x, y[j], Z[j])

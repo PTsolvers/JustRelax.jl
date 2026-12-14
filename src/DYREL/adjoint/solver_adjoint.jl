@@ -54,6 +54,7 @@ function solve_VariationalDYREL_adjoint!(
         deflation = 0,
         outer_solver = :fgmres,
         precond_sweeps = 300,
+        restart = 30,
         kwargs...,
     ) where {N}
     t0 = time_ns()
@@ -233,7 +234,8 @@ function solve_VariationalDYREL_adjoint!(
         )
         err, iter, converged = adjoint_fgmres!(
             outer_error!, error_weights, residual!, rhs, inner, inner_problem, stokes_ad.P, stokes_ad.λP, dyrel,
-            maskP, stokes.viscosity.η_vep, pressure_relaxation, ϵ, precond_sweeps, total_iterMax,
+            maskP, stokes.viscosity.η_vep, pressure_relaxation, ϵ, precond_sweeps, total_iterMax;
+            restart, verbose = verbose_PH && igg.me == 0,
         )
     end
     for itPH in 1:(outer_solver === :ph ? Int(iterMax_PH) : 0)

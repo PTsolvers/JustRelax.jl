@@ -18,6 +18,7 @@ const ADJOINT_SOLVER_OPTIONS = (
     :ϵ, :rel_drop, :iterMax, :iterMax_PH, :iterMax_DR, :total_iterMax, :nout,
     :verbose_PH, :verbose_DR, :pressure_relaxation, :penalty_scaling, :penalty_factor,
     :inner_solver, :deflation, :outer_solver, :precond_sweeps,
+    :restart,
 )
 
 # Iteration controls of the adjoint solve: those of the forward solve, overridden by

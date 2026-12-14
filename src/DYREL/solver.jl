@@ -122,13 +122,14 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `adjoint_kwargs`: Iteration controls of the adjoint solve that differ from the forward's, as
   a NamedTuple with any of `ϵ`, `rel_drop`, `iterMax_PH`, `iterMax_DR` (or `iterMax`),
   `total_iterMax`, `nout`, `verbose_PH`, `verbose_DR`, `pressure_relaxation`,
-  `penalty_scaling`, `penalty_factor`, `inner_solver`, `deflation`, `outer_solver` and
-  `precond_sweeps`, e.g.
+  `penalty_scaling`, `penalty_factor`, `inner_solver`, `deflation`, `outer_solver`,
+  `precond_sweeps` and `restart`, e.g.
   `adjoint_kwargs = (; ϵ = 1.0e-6, total_iterMax = 100_000, verbose_PH = false)`. Options not
   given are those of the forward solve, except `rel_drop` (default `0.1`). `ϵ` defaults to
   the `ϵ` of `dyrel`. Default: `(;)`.
   The default `outer_solver = :fgmres` solves the full adjoint system with restarted flexible
-  GMRES, preconditioned by one pressure pass of `precond_sweeps` inner sweeps (default `300`)
+  GMRES (restarted every `restart` Krylov steps, default `30`; `verbose_PH` logs each cycle),
+  preconditioned by one pressure pass of `precond_sweeps` inner sweeps (default `300`)
   with a Schur-scaled pressure step. A restart cycle that does not halve the error doubles the
   pass length, up to 16 times `precond_sweeps`; `outer_solver = :ph` uses the Powell–Hestenes loop.
   The default `penalty_scaling = :local` rebuilds the adjoint penalty and preconditioner from

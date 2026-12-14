@@ -290,6 +290,9 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
             igg; observation, adjoint = true, adjoint_kwargs = (; outer_solver = :ph, deflation = 4),
         )
         @test deflated.gradient ≈ baseline.gradient rtol = 1.0e-6
+        # so does the FGMRES restart length
+        short = @suppress sinking_block(igg; observation, adjoint = true, adjoint_kwargs = (; restart = 5))
+        @test short.gradient ≈ baseline.gradient rtol = 1.0e-6
         @test_throws ArgumentError @suppress sinking_block(
             igg; observation, adjoint = true,
             adjoint_kwargs = (; outer_solver = :ph, deflation = 4, inner_solver = :dr),

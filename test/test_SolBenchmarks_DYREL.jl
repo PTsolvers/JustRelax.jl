@@ -85,8 +85,8 @@ end
 # Relative L2 errors of P, Vx and Vy against the analytical solution `sol`, evaluated at the
 # staggered locations; P is compared up to a constant, which free-slip boundaries leave free.
 # `sign = -1` flips the analytical (P, V) pair for a body force of the opposite sign.
-function analytical_error(stokes, ni, sol; sign = 1)
-    grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
+function analytical_error(stokes, ni, sol; sign = 1, li = (1.0, 1.0))
+    grid = Geometry(ni, li; origin = (0.0, 0.0))
     xc, yc = grid.xci
     xv, yv = grid.xvi
     P = [sign * sol((x, y)).p for x in xc, y in yc]
@@ -222,9 +222,13 @@ function solvi_init_phases!(phase_ratios, xci, xvi, circle)
     return nothing
 end
 
-function run_solvi(igg, nx, ny; variational, Δη = 1.0e-3, lx = 2.0, ly = 2.0, rc = 0.2, εbg = 1.0, ϵ = 1.0e-8)
+# analytical solution centered on an inclusion at (1, 1)
+solvi(X; Δη = 1.0e3, rc = 0.2, εbg = 1.0) =
+    Stokes2D_Schmid2003_circle([X[1] - 1.0, X[2] - 1.0]; params = (mm = 1.0, mc = Δη, rc, gr = 0.0, er = -εbg))
+
+function run_solvi(igg, nx, ny; variational, Δη = 1.0e3, ϵ = 1.0e-8)
     ni = nx, ny
-    li = lx, ly
+    li = 2.0, 2.0
     grid = Geometry(ni, li; origin = (0.0, 0.0))
     (; xvi) = grid
     dt = 1.0
@@ -242,20 +246,19 @@ function run_solvi(igg, nx, ny; variational, Δη = 1.0e-3, lx = 2.0, ly = 2.0, 
         ),
     )
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
-    circle = GGU.Circle((lx / 2, ly / 2), rc)
+    circle = GGU.Circle((1.0, 1.0), 0.2)
     solvi_init_phases!(phase_ratios, grid.xci, xvi, circle)
 
     args = (; T = @zeros(ni .+ 2...), P = @zeros(ni...), dt = dt)
     flow_bcs = VelocityBoundaryConditions(;
-        free_slip = (left = true, right = true, top = true, bot = true),
+        free_slip = (left = false, right = false, top = false, bot = false),
         no_slip = (left = false, right = false, top = false, bot = false),
     )
 
-    # background pure-shear velocity, set on a scratch StokesArrays before the real solve so
-    # both solver paths start from the identical non-zero initial condition
-    ny_ = ny
-    Vx0 = PTArray(backend_JR)([-x * εbg for x in xvi[1], _ in 1:(ny_ + 2)])
-    Vy0 = PTArray(backend_JR)([y * εbg for _ in 1:(nx + 2), y in xvi[2]])
+    # analytical velocity on every wall, ghost nodes included: no face is free_slip nor no_slip,
+    # so `flow_bcs!` leaves these values untouched
+    Vx0 = PTArray(backend_JR)([solvi((x, y); Δη).V[1] for x in grid.xi_vel[1][1], y in grid.xi_vel[1][2]])
+    Vy0 = PTArray(backend_JR)([solvi((x, y); Δη).V[2] for x in grid.xi_vel[2][1], y in grid.xi_vel[2][2]])
 
     stokes = StokesArrays(backend_JR, ni)
     ρg = @zeros(ni...), @zeros(ni...)
@@ -268,16 +271,16 @@ function run_solvi(igg, nx, ny; variational, Δη = 1.0e-3, lx = 2.0, ly = 2.0, 
     kwargs = (;
         verbose_PH = false, verbose_DR = false,
         iterMax = 100.0e3, total_iterMax = 200.0e3, nout = 100,
-        linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
+        linear_viscosity = true, viscosity_cutoff = (-Inf, Inf), anderson_PH = 3,
     )
 
     if variational
         ϕ = RockRatio(backend_JR, ni)
         update_rock_ratio!(ϕ, phase_ratios, 0)
-        dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ)
+        dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ, global_penalty = false)
         iters = solve_VariationalDYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg; kwargs)
     else
-        dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ)
+        dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ, global_penalty = false)
         iters = solve_DYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg; kwargs)
     end
     return stokes, iters
@@ -363,10 +366,42 @@ end
             @test iters.converged
             @test iters_vs.converged
             @test all(isfinite, Array(stokes.P)) && all(isfinite, Array(stokes_vs.P))
-            @test maximum(abs, Array(stokes.P)) ≈ 2.517811125543723 rtol = 1.0e-6
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 2.517811125543723 rtol = 1.0e-6
+            e = analytical_error(stokes, (nx, ny), solvi; li = (2.0, 2.0))
+            e_vs = analytical_error(stokes_vs, (nx, ny), solvi; li = (2.0, 2.0))
+            @test e.Vx < 2.0e-2
+            @test e.Vy < 2.0e-2
+            @test e_vs.Vx < 2.0e-2
+            @test e_vs.Vy < 2.0e-2
+            # The inclusion radius spans three cells, too few for a bound on the pressure error,
+            # so the pressure is only compared with a reference.
+            @test maximum(abs, Array(stokes.P)) ≈ 6.593897886697534 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 6.593897886697534 rtol = 1.0e-3
         end
 
-        finalize_global_grid(; finalize_MPI = true)
+        finalize_global_grid(; finalize_MPI = false)
+
+        # The pressure is first order on every grid. The velocity is first order when the viscosity
+        # jump lies on a cell face (even cell count) and second order when it passes through the
+        # pressure nodes (odd cell count), see Duretz et al. (2011), doi:10.1029/2011GC003567.
+        @testset "SolCx convergence order" begin
+            solcx = X -> Stokes2D_SolCx_Zhong1996(X; params = (ηA = 1.0, ηB = 1.0e6))
+            function solcx_error(n)
+                igg = IGG(init_global_grid(n, n, 1; init_MPI = false)...)
+                stokes, iters = run_solcx(igg, n, n; variational = false, ϵ = 1.0e-7)
+                finalize_global_grid(; finalize_MPI = false)
+                @test iters.converged
+                return analytical_error(stokes, (n, n), solcx; sign = -1)
+            end
+            order(n1, n2) = map((e1, e2) -> log(e1 / e2) / log(n2 / n1), solcx_error(n1), solcx_error(n2))
+
+            even = order(32, 64)
+            @test even.Vx ≈ 1 atol = 0.1
+            @test even.Vy ≈ 1 atol = 0.1
+            odd = order(31, 63)
+            @test odd.Vx ≈ 2 atol = 0.1
+            @test odd.Vy ≈ 2 atol = 0.1
+        end
+
+        JustRelax.MPI.Finalize()
     end
 end

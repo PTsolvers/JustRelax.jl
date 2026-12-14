@@ -67,7 +67,7 @@ if benchmark == :solcx
         f = plot_solCx_error(geometry, stokes, Δη; cmap = :romaO)
 
     elseif runtype == :multiple
-        f = multiple_solCx(; Δη = Δη, nrange = 6:10) # nx = ny = 2^(nrange)-1
+        f = multiple_solCx(; Δη = Δη, nrange = 6:10) # nx = ny = 2^nrange
     end
 
 elseif benchmark == :solkz
@@ -96,7 +96,7 @@ elseif benchmark == :solkz
         f = plot_solKz_error(geometry, stokes; cmap = :romaO)
 
     elseif runtype == :multiple
-        f = multiple_solKz(; Δη = Δη, nrange = 4:10) # nx = ny = 2^(nrange)-1
+        f = multiple_solKz(; Δη = Δη, nrange = 4:10) # nx = ny = 2^nrange
     end
 
 elseif benchmark == :solvi
@@ -108,7 +108,7 @@ elseif benchmark == :solvi
     include("solvi/SolVi.jl") # need to call this again if we switch from gpu <-/-> cpu
 
     # model specific parameters
-    Δη = 1.0e-3 # viscosity ratio between matrix and inclusion
+    Δη = 1.0e3 # viscosity ratio between inclusion and matrix
     rc = 0.2 # radius of the inclusion
     εbg = 1.0e0 # background strain rate
     lx, ly = 2.0e0, 2.0e0 # domain siye in x and y directions
@@ -130,7 +130,7 @@ elseif benchmark == :solvi
         f = plot_solVi_error(geometry, stokes, Δη, εbg, rc)
 
     elseif runtype == :multiple
-        f = multiple_solVi(; Δη = Δη, lx = lx, ly = ly, rc = rc, εbg = εbg, nrange = 4:8) # nx = ny = 2^(nrange)-1
+        f = multiple_solVi(; Δη = Δη, lx = lx, ly = ly, rc = rc, εbg = εbg, nrange = 4:8) # nx = ny = 2^nrange
     end
 
 elseif benchmark == :solviel
@@ -139,10 +139,12 @@ elseif benchmark == :solviel
     include("solvi/SolViEl.jl") # need to call this again if we switch from gpu <-/-> cpu
 
     # model specific parameters
-    Δη = 1.0e1 # viscosity ratio between matrix and inclusion
+    Δη = 1.0e1 # viscosity ratio between inclusion and matrix
     rc = 0.2 # radius of the inclusion
     εbg = 1.0e0 # background strain rate
     lx, ly = 2.0e0, 2.0e0 # domain siye in x and y directions
+    G = 1.0e0 # shear modulus
+    ttot = 1.0e0 # total simulation time
     if runtype == :single
         # run model
         geometry, stokes, iters = solViEl(;
@@ -153,15 +155,18 @@ elseif benchmark == :solviel
             ly = ly,
             rc = rc,
             εbg = εbg,
+            G = G,
+            ttot = ttot,
             init_MPI = MPI.Initialized() ? false : true,
             finalize_MPI = finalize_MPI,
         )
 
         # plot model output and error
-        f = plot_solVi_error(geometry, stokes, Δη, εbg, rc)
+        sol = solviel_solution(geometry, Δη, rc, εbg, G, ttot)
+        f = plot_solVi_error(geometry, stokes, Δη, εbg, rc; sol)
 
     elseif runtype == :multiple
-        f = multiple_solViEl(; Δη = Δη, lx = lx, ly = ly, rc = rc, εbg = εbg, nrange = 4:8) # nx = ny = 2^(nrange)-1
+        f = multiple_solViEl(; Δη = Δη, lx = lx, ly = ly, rc = rc, εbg = εbg, G = G, ttot = ttot, nrange = 4:8) # nx = ny = 2^nrange
     end
 
 elseif benchmark == :elastic_buildup

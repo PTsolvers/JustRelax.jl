@@ -44,10 +44,11 @@ function solcx_error(geometry, stokes; order = 2, Δη = 1.0e6)
     Li(A, B; order = 2) = norm(A .- B, order)
 
     solk = solCx_solution(geometry; η_right = Δη)
-    gridsize = reduce(*, geometry.di)
-    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], solk.vx; order = order) * gridsize
-    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], solk.vy; order = order) * gridsize
-    L2_p = Li(stokes.P, solk.p; order = order) * gridsize
+    # discrete Lp norm, (Σ|e|^p ΔA)^(1/p)
+    weight = reduce(*, geometry.di)^(1 / order)
+    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], solk.vx; order = order) * weight
+    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], solk.vy; order = order) * weight
+    L2_p = Li(stokes.P, solk.p; order = order) * weight
 
     return L2_vx, L2_vy, L2_p
 end

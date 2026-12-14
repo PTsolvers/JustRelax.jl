@@ -4,13 +4,6 @@ using JLD2
 # include plotting and error related functions
 include("vizSolCx.jl")
 
-@parallel function smooth!(
-        A2::AbstractArray{T, 2}, A::AbstractArray{T, 2}, fact::Real
-    ) where {T}
-    @inn(A2) = @inn(A) + 1.0 / 4.1 / fact * (@d2_xi(A) + @d2_yi(A))
-    return nothing
-end
-
 function solCx_viscosity(xci, ni, di; Δη = 1.0e6)
     xc, yc = xci
     # make grid array (will be eaten by GC)
@@ -96,23 +89,6 @@ function solCx(
     G = @fill(Inf, ni...)
     K = @fill(Inf, ni...)
 
-    # smooth viscosity jump (otherwise no convergence for Δη > ~15)
-    η2 = deepcopy(η)
-    for _ in 1:5
-        @hide_communication (4, 4, 0) begin
-            @parallel smooth!(η2, η, 1.0)
-            update_halo!(η2, η)
-        end
-        @views η2[1, :] .= η2[2, :]
-        @views η2[end, :] .= η2[end - 1, :]
-        @views η2[:, 1] .= η2[:, 2]
-        @views η2[:, end] .= η2[:, end - 1]
-        η, η2 = η2, η # swap
-    end
-    # the swap leaves the last pass in a temporary that is not the stokes array;
-    # copy it back so the solve actually uses all 5 passes
-    stokes.viscosity.η .= η
-
     ## Boundary conditions
     flow_bcs = VelocityBoundaryConditions(;
         free_slip = (left = true, right = true, top = true, bot = true)
@@ -149,10 +125,13 @@ function solCx(
     return (ni = ni, xci = xci, xvi = xvi, li = li, di = di), stokes, iters, ρ
 end
 
+# Even cell counts put the viscosity jump on the vertices: velocity and pressure converge at
+# first order (Duretz et al., 2011, Table 1). Odd counts put it on the pressure nodes, a
+# special case in which the velocity converges at second order (their section 4.2.2).
 function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
-        nx = ny = 2^i - 1
+        nx = ny = 2^i
         geometry, stokes, = solCx(Δη; nx = nx, ny = ny, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
         L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; order = 1, Δη = Δη)
         push!(L2_vx, L2_vxi)
@@ -160,7 +139,7 @@ function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10)
         push!(L2_p, L2_pi)
     end
 
-    nx = @. 2^nrange - 1
+    nx = @. 2^nrange
     h = @. (1 / nx)
 
     # Plotting

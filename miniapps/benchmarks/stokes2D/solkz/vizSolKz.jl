@@ -1,7 +1,7 @@
 using ParallelStencil.FiniteDifferences2D
 using ExactFieldSolutions
 
-# reference solution: Stokes2D_SolKz_Zhong1996 (Zhong, 1996), matching the density/viscosity
+# reference solution: Stokes2D_SolKz_Zhong1996 (Revenaugh and Parsons, 1987), matching the density/viscosity
 # fields used in solKz_density/solKz_viscosity (SolKz.jl): ρ = -sin(km*y)*cos(3π*x), η = exp(2B*y).
 # Δη maps to B via η(y=1) = exp(2B) = Δη.
 solkz_params(Δη, km) = (Δη = Δη, B = log(Δη) / 2, km = km, n = 3, σ = 1.0)
@@ -40,13 +40,14 @@ end
 
 function Li_error(geometry, stokes; order = 2, Δη = 1.0e6, km = 2)
     solk = solkz_solution(geometry; Δη = Δη, km = km)
-    gridsize = reduce(*, geometry.di)
+    # discrete Lp norm, (Σ|e|^p ΔA)^(1/p)
+    weight = reduce(*, geometry.di)^(1 / order)
 
     Li(A, B; order = 2) = norm(A .- B, order)
 
-    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], solk.vx; order = order) * gridsize
-    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], solk.vy; order = order) * gridsize
-    L2_p = Li(stokes.P, solk.p; order = order) * gridsize
+    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], solk.vx; order = order) * weight
+    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], solk.vy; order = order) * weight
+    L2_p = Li(stokes.P, solk.p; order = order) * weight
 
     return L2_vx, L2_vy, L2_p
 end

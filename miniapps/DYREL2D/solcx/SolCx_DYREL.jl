@@ -20,13 +20,6 @@ const backend_JP = JustPIC.CPU
 # analytical solution + solcx_error(geometry, stokes; order)
 include("../../benchmarks/stokes2D/solcx/vizSolCx.jl")
 
-@parallel function smooth!(
-        A2::AbstractArray{T, 2}, A::AbstractArray{T, 2}, fact::Real
-    ) where {T}
-    @inn(A2) = @inn(A) + 1.0 / 4.1 / fact * (@d2_xi(A) + @d2_yi(A))
-    return nothing
-end
-
 function solCx_viscosity(xci, ni; Δη = 1.0e6)
     xc, _ = xci
     η = @zeros(ni...)
@@ -35,26 +28,13 @@ function solCx_viscosity(xci, ni; Δη = 1.0e6)
         return nothing
     end
     @parallel (@idx ni) _viscosity!(η, xc, Δη)
-
-    # smooth the viscosity jump exactly like the normal-Stokes SolCx benchmark
-    # (5 Laplacian passes) so both solvers discretize the identical problem and
-    # the L2-error comparison is solver-only, not solver+problem
-    η2 = deepcopy(η)
-    for _ in 1:5
-        @parallel smooth!(η2, η, 1.0)
-        @views η2[1, :] .= η2[2, :]
-        @views η2[end, :] .= η2[end - 1, :]
-        @views η2[:, 1] .= η2[:, 2]
-        @views η2[:, end] .= η2[:, end - 1]
-        η, η2 = η2, η # swap
-    end
     return η
 end
 
 function solCx_density(xci, ni)
     xc, yc = xci
     ρ = @zeros(ni...)
-    # matches Stokes2D_SolCx_Zhong1996's reference density: ρ = sin(π*y)*cos(π*x)
+    # Opposite sign to Stokes2D_SolCx_Zhong1996's forcing; vizSolCx.jl negates its (p, V).
     @parallel_indices (i, j) function _density!(ρ, xc, yc)
         ρ[i, j] = sin(π * yc[j]) * cos(π * xc[i])
         return nothing
@@ -127,10 +107,10 @@ function solCx_DYREL(;
     update_halo!(@velocity(stokes)...)
 
     !isnothing(figdir) && take(figdir)
-    # γ is scaled per-cell by the local viscosity (γ ≈ γfact·η locally), so γfact is the
-    # numerical bulk-to-shear ratio, not a factor on a domain mean. γfact ≈ 20 sits in the
-    # robust range reported by Duretz et al. 2026 (GMD 19, 5343).
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ, γfact)
+    # `global_penalty = false` scales γ by the local viscosity (γ = γfact·η), so γfact is the
+    # numerical bulk-to-shear ratio. A penalty scaled by the domain mean is ~γfact·Δη/2 times
+    # the weakest viscosity, which makes the velocity solve exhaust its iterations at Δη = 1e6.
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ, γfact, global_penalty = false)
 
     iters = solve_DYREL!(
         stokes,
@@ -152,6 +132,7 @@ function solCx_DYREL(;
             total_iterMax = 5.0e3 * nx,
             nout = 100,
             rel_drop = 0.1,
+            anderson_PH = 3,
             linear_viscosity = true,
             viscosity_cutoff = (-Inf, Inf),
         )
@@ -172,12 +153,15 @@ function solCx_DYREL(;
     return (ni = ni, xci = xci, xvi = xvi, li = li, di = di), stokes, iters
 end
 
-# ϵ = 1e-7: the L2_p curve is only meaningful while the solver error sits below the
+# Even cell counts put the viscosity jump on the vertices: velocity and pressure converge at
+# first order (Duretz et al., 2011, Table 1). Odd counts put it on the pressure nodes, a
+# special case in which the velocity converges at second order (their section 4.2.2).
+# ϵ = 1e-7: the pressure curve is only meaningful while the solver error sits below the
 # discretization error, which shrinks with resolution (see multiple_solKz_DYREL)
 function multiple_solCx_DYREL(; Δη = 1.0e6, nrange::UnitRange = 6:10, ϵ = 1.0e-7)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
-        nx = ny = 2^i - 1
+        nx = ny = 2^i
         geometry, stokes, = solCx_DYREL(; Δη = Δη, nx = nx, ny = ny, ϵ = ϵ, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
         L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; order = 1, Δη = Δη)
         push!(L2_vx, L2_vxi)
@@ -185,7 +169,7 @@ function multiple_solCx_DYREL(; Δη = 1.0e6, nrange::UnitRange = 6:10, ϵ = 1.0
         push!(L2_p, L2_pi)
     end
 
-    nx = @. 2^nrange - 1
+    nx = @. 2^nrange
     h = @. (1 / nx)
 
     f = Figure(; fontsize = 28)

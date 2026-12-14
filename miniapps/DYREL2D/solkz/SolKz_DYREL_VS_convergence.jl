@@ -54,7 +54,7 @@ function solKz_DYREL_VS(;
     update_halo!(@velocity(stokes)...)
 
     !isnothing(figdir) && take(figdir)
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ, γfact)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ, γfact, global_penalty = false)
 
     iters = solve_DYREL!(
         stokes,
@@ -76,6 +76,7 @@ function solKz_DYREL_VS(;
             total_iterMax = 5.0e3 * nx,
             nout = 100,
             rel_drop = 0.1,
+            anderson_PH = 3,
             linear_viscosity = true,
             viscosity_cutoff = (-Inf, Inf),
         )
@@ -104,7 +105,7 @@ function multiple_solKz_DYREL_vs_VS(;
     L2_vx_vs, L2_vy_vs, L2_p_vs = Float64[], Float64[], Float64[]
 
     for i in nrange
-        nx = ny = 2^i - 1
+        nx = ny = 2^i
 
         geometry, stokes, = solKz_DYREL(;
             Δη = Δη, km = km, nx = nx, ny = ny, ϵ = ϵ, γfact = γfact_plain,
@@ -122,7 +123,7 @@ function multiple_solKz_DYREL_vs_VS(;
         push!(L2_vx_vs, vx_vs); push!(L2_vy_vs, vy_vs); push!(L2_p_vs, p_vs)
     end
 
-    nx = @. 2^nrange - 1
+    nx = @. 2^nrange
     h = @. (1 / nx)
 
     f = Figure(; fontsize = 14)

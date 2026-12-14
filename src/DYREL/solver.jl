@@ -40,7 +40,7 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
 - `verbose_DR`: Print Dynamic Relaxation iteration info. Default: `true`.
 - `linear_viscosity`: Whether to use linear viscosity. Default: `false`.
-- `free_surface`: Include the density-gradient free-surface stabilization term. Default: `false`.
+- `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `update_material`: Recompute viscosity and buoyancy from `rheology`. Set to `false` when
   those fields are prescribed by the caller. Default: `true`.
 
@@ -102,7 +102,7 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
 - `verbose_DR`: Print Dynamic Relaxation iteration info. Default: `true`.
 - `linear_viscosity`: Whether to use linear viscosity. Default: `false`.
-- `free_surface`: Include the density-gradient free-surface stabilization term. Default: `false`.
+- `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
@@ -152,6 +152,7 @@ function _solve_DYREL!(
         kwargs...,
     ) where {N}
 
+    check_free_surface(free_surface)
     solve_section = solve_begin!(timer, "solve_DYREL!", () -> @synchronize, stokes)
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
@@ -223,11 +224,13 @@ function _solve_DYREL!(
     end
     @timed_section timer "pseudo-time-step update" begin
         DYREL!(dyrel, stokes, rheology, phase_ratios, grid.di, dt; CFL = dyrel.CFL)
-        if free_surface
-            apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+        if !iszero(free_surface)
+            apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt * free_surface, periodic_dims(stokes))
             update_dτV_α_β!(dyrel)
         end
     end
+    # A box-top free surface makes the domain open, and a uniform pressure shift then pushes on it
+    mode_compliance = flow_bcs.free_surface ? zero(eltype(dyrel.ηb)) : volumetric_compliance_total(dyrel.ηb, weightP)
     # reciprocal viscosity for the 3D edge harmonic means; the stress kernel keeps it current
     η_inv = inv.(stokes.viscosity.η)
 
@@ -341,7 +344,7 @@ function _solve_DYREL!(
                         @timed_section timer "pseudo-time-step update" begin
                             if !linear_viscosity && viscosity_outgrew_bound((stokes.viscosity.η, stokes.viscosity.ηv), η_bound)
                                 Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
-                                free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+                                iszero(free_surface) || apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt * free_surface, periodic_dims(stokes))
                                 update_dτV_α_β!(dyrel)
                                 foreach(copyto!, η_bound, (stokes.viscosity.η, stokes.viscosity.ηv))
                             end
@@ -399,7 +402,7 @@ function _solve_DYREL!(
 
                                 # Optimal pseudo-time steps - can be replaced by AD
                                 Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
-                                free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+                                iszero(free_surface) || apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt * free_surface, periodic_dims(stokes))
                                 linear_viscosity || foreach(copyto!, η_bound, (stokes.viscosity.η, stokes.viscosity.ηv))
 
                                 # Select dτ
@@ -415,10 +418,18 @@ function _solve_DYREL!(
                 @timed_section timer "pressure update" begin
                     # update pressure
                     compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
-                    if isnothing(anderson)
-                        @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
-                    else
-                        @. anderson.f = pressure_relaxation * dyrel.γ_eff * stokes.R.RP
+                    isnothing(anderson) || copyto!(anderson.f, stokes.P)
+                    @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
+                    # In a closed domain the momentum equations see only ∇P, so the update above relaxes
+                    # the uniform pressure mode only at the rate 1 - γ_eff/ηb; remove it from the refreshed RP.
+                    if !iszero(mode_compliance)
+                        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
+                        relax_volumetric_mode!(stokes.P, stokes.R.RP, dyrel.ηb, true, pressure_relaxation, mode_compliance; weight = weightP)
+                    end
+                    # Anderson mixes the whole update of the pass, volumetric mode included
+                    if !isnothing(anderson)
+                        @. anderson.f = stokes.P - anderson.f
+                        @. stokes.P -= anderson.f
                         anderson_pressure_update!(stokes.P, anderson, itAA)
                     end
                 end

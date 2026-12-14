@@ -1,21 +1,23 @@
-# Diagonal contribution of the free-surface stabilization buoyancy term (Kaus et al.,
-# 2010) to the Vy operator: -∂(ρg)/∂y·θ·dt, with θ = 1. The residual kernels
-# (`compute_PH_residual_V!`/`compute_DR_residual_update_V!`) add Vy·∂(ρg)/∂y·θ·dt to Ry, and
-# Ry = b - A·V, so the term enters A's diagonal with the opposite sign — the same convention as
-# `free_surface_diagonal`. It is signed, not a magnitude: where density increases upward it
-# reduces the diagonal. Passing a `RockRatio` selects the ϕ-masked ρg sampling those masked
-# kernels use, so the preconditioner describes the same stabilized operator. Returns a Bool
-# `false` (numeric zero) when no buoyancy field is supplied, so construction-time estimates and
-# the FSSA-off path are byte-identical to the plain viscous diagonal.
+# Diagonal contribution of the free-surface stabilization term (Kaus et al., 2010) to the Vy
+# operator, `free_surface_diagonal` (≥ 0) with `dt = θΔt`. The residual kernels add
+# `fssa_residual` to Ry, and Ry = b - A·V, so the term enters A's diagonal with the opposite sign.
+# Passing a `RockRatio` selects the ϕ-masked ρg sampling those masked kernels use, so the
+# preconditioner describes the same stabilized operator. Returns a Bool `false` (numeric zero)
+# when no buoyancy field is supplied, so construction-time estimates and the FSSA-off path are
+# byte-identical to the plain viscous diagonal.
 @inline fssa_diagonal_y(::Nothing, i, j, _dy, dt, ϕ = nothing) = false
 Base.@propagate_inbounds @inline function fssa_diagonal_y(ρgy, i, j, _dy, dt, ϕ = nothing)
     # the launch spans every center row, so the north neighbour of the top row does not exist
     j == lastindex(ρgy, 2) && return zero(eltype(ρgy))
-    return -_d_ya_ρg(ρgy, ϕ, _dy, i, j) * dt
+    return -dt * fssa_normal_gradient(ρgy, ϕ, _dy, (i, j))
 end
 
-Base.@propagate_inbounds @inline _d_ya_ρg(ρgy, ::Nothing, _dy, i, j) = _d_ya(ρgy, _dy, i, j)
-Base.@propagate_inbounds @inline _d_ya_ρg(ρgy, ϕ::JustRelax.RockRatio, _dy, i, j) = _d_ya(ρgy, ϕ.center, _dy, i, j)
+# Gershgorin row-sum increment of the horizontal couplings of the same term.
+@inline fssa_row_sum_y(::Nothing, i, j, di_center, dt, ϕ, periodic) = false
+Base.@propagate_inbounds @inline function fssa_row_sum_y(ρgy, i, j, di_center, dt, ϕ, periodic)
+    j == lastindex(ρgy, 2) && return zero(eltype(ρgy))
+    return fssa_row_sum(dt, ρgy, ϕ, di_center, periodic, (i, j))
+end
 
 # Store a preconditioner diagonal and its eigenvalue bound. The viscosity and penalty
 # coefficients passed as `diagonal` already contain the volume-fraction weighting of the
@@ -54,7 +56,7 @@ end
 
 # The vertex stress of `compute_stress_DYREL!` uses the vertex viscosity `ηv` evaluated at the
 # vertices, so the bound samples `ηv` too for the preconditioner to describe the operator.
-function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, phase_ratios, ϕ::JustRelax.RockRatio, rheology, di, dt, ρgy = nothing)
+function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, phase_ratios, ϕ::JustRelax.RockRatio, rheology, di, dt, ρgy = nothing, θdt = dt)
     ni = size(η)
     # Fixed 256-thread blocks avoid heuristic rounding above the GPU kernel limit.
     @parallel (@idx ni) (cld(ni[1], 32), cld(ni[2], 8), 1) (32, 8, 1) _Gershgorin_Stokes2D_SchurComplement!(
@@ -74,13 +76,14 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, ηv,
         rheology,
         dt,
         ρgy,
+        θdt,
     )
     return nothing
 end
 
 @parallel_indices (i, j) function _Gershgorin_Stokes2D_SchurComplement!(
         Dx, Dy, λmaxVx, λmaxVy, η, ηv, γ_eff, di_center, di_vertex, di_velocity,
-        phase_vertex, phase_center, ϕ::JustRelax.RockRatio, rheology, dt, ρgy
+        phase_vertex, phase_center, ϕ::JustRelax.RockRatio, rheology, dt, ρgy, θdt
     )
 
     ni = size(η)
@@ -191,8 +194,8 @@ end
             cS = (γS + c43 * ηS) * _dy * inv(@dy(di_vertex, j))
             Dy_visc = cE + cW + cN + cS
 
-            # Viscous+penalty diagonal augmented by the signed ϕ-masked FSSA term, as above.
-            Dy_ij = Dy_visc + fssa_diagonal_y(ρgy, i, j, _dy, dt, ϕ)
+            # Viscous+penalty diagonal augmented by the nonnegative ϕ-masked FSSA term, as above.
+            Dy_ij = Dy_visc + fssa_diagonal_y(ρgy, i, j, _dy, θdt, ϕ)
 
             # compute Gershgorin entries
             Cyy = abs(cE) + abs(cW) + abs(cN) + abs(cS) +
@@ -203,7 +206,9 @@ end
                 abs((γS + ηE - c23 * ηS) * _dxdy) +
                 abs((γS - c23 * ηS + ηW) * _dxdy)
 
-            set_preconditioner!(Dy, λmaxVy, Dy_ij, Cyx + Cyy, i, j)
+            # `Dx` carries a row per cell exactly when x is periodic
+            h_fs = fssa_row_sum_y(ρgy, i, j, di_center, θdt, ϕ, (size(Dx, 1) == ni[1], false))
+            set_preconditioner!(Dy, λmaxVy, Dy_ij, Cyx + Cyy + h_fs, i, j)
         else
             Dy[i, j] = one(eltype(Dy))
             λmaxVy[i, j] = one(eltype(λmaxVy))
@@ -213,8 +218,8 @@ end
     return nothing
 end
 
-function Gershgorin_variational!(::Val{2}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing)
-    Gershgorin_Stokes2D_SchurComplement!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phases, ϕ, rheology, di, dt, ρg)
+function Gershgorin_variational!(::Val{2}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing, θdt = dt)
+    Gershgorin_Stokes2D_SchurComplement!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phases, ϕ, rheology, di, dt, ρg, θdt)
     # At a rank seam the outermost vertex viscosity is evaluated from the clamped local cells, so
     # the face rows next to it get a one-sided bound while the neighbor computes the same rows from the
     # full stencil. Take them from the neighbor; otherwise the two copies of a shared face relax

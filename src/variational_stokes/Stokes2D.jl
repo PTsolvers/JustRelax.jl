@@ -51,7 +51,7 @@ instability.
 - `iterMin`: Minimum number of pseudo-transient iterations. Default: `1.0e2`.
 - `nout`: Output frequency for residuals. Default: `500`.
 - `verbose`: Print iteration info. Default: `true`.
-- `free_surface`: Include the density-gradient free-surface stabilization term. Default: `false`.
+- `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
@@ -106,6 +106,7 @@ function _solve_VS!(
     (; η, η_vep) = stokes.viscosity
     ni = size(stokes.P)
     reject_free_surface_bcs(flow_bcs, "solve_VariationalStokes!")
+    check_free_surface(free_surface)
     momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ)
 
     # ~preconditioner

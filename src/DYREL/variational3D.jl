@@ -117,7 +117,7 @@ end
             dx * (weighted3(xz, ϕ.xz, i + 1, j, k + 1) - weighted3(xz, ϕ.xz, i, j, k + 1)) +
             dy * (weighted3(yz, ϕ.yz, i, j + 1, k + 1) - weighted3(yz, ϕ.yz, i, j, k + 1)) -
             variational_pressure_gradient(P, ϕ, Val(3), dz, i, j, k) - _d_za(θ, ϕ.center, dz, i, j, k) - _face_body_force(ρg[3], ϕ.center, ϕ.Vz[i, j, k + 1], Val(3), i, j, k) +
-            V[3][i + 1, j + 1, k + 1] * _d_za(ρg[3], ϕ.center, dz, i, j, k) * dt
+            fssa_residual(dt, V[3], (V[1], V[2]), ρg[3], ϕ, dc, (false, false, false), (i, j, k))
     end
 end
 
@@ -156,12 +156,12 @@ end
     return nothing
 end
 
-function Gershgorin_variational!(::Val{3}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing)
+function Gershgorin_variational!(::Val{3}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing, θdt = dt)
     ni = size(stokes.P)
     @parallel (@idx ni) cld.(ni, (32, 4, 1)) (32, 4, 1) _Gershgorin_Stokes3D_SchurComplement!(
         dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz,
         stokes.viscosity.η, dyrel.γ_eff, di.center, di.vertex, di.velocity,
-        phases.center, phases.yz, phases.xz, phases.xy, rheology, dt, ϕ, ρg,
+        phases.center, phases.yz, phases.xz, phases.xy, rheology, dt, ϕ, ρg, θdt,
     )
     return nothing
 end

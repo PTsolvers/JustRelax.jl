@@ -125,8 +125,8 @@ end
 
 ## RESIDUALS (masked)
 
-# The masked PH residual includes the ϕ-weighted implicit free-surface advection term
-# (Vy·∂ρg∂y·dt). Passing `dt = 0` disables it without a duplicate kernel.
+# The masked PH residual includes the ϕ-weighted free-surface stabilization term
+# (`fssa_residual`). Passing `dt = 0` disables it without a duplicate kernel.
 @parallel_indices (i, j) function compute_PH_residual_V!(
         Rx::AbstractArray{T, 2},
         Ry,
@@ -152,7 +152,6 @@ end
     Base.@propagate_inbounds @inline av_xa(A, ϕ) = _av_xa_wrap(A, ϕ, i, j)
     Base.@propagate_inbounds @inline av_ya(A, ϕ) = _av_ya_wrap(A, ϕ, i, j)
 
-    ny = size(ρgy, 2)
     @inbounds begin
         if all((i, j) .≤ size(Rx))
             _dx_c = @dx(_di_center, i)
@@ -171,14 +170,7 @@ end
             Base.@propagate_inbounds @inline d_ya(A, ϕ) = _d_ya_wrap(A, ϕ, _dy_c, i, j)
             Base.@propagate_inbounds @inline d_xi(A, ϕ) = _d_xi(A, ϕ, _dx_v, i, j)
             Ry[i, j] = if isvalid_vy(ϕ, i, j + 1) && !isdirichlet(dirichlet.Vy, i + 1, j + 1)
-                # free-surface stabilization term (ρg masked by ϕ.center, as in `compute_Vy!`)
-                θ = 1.0
-                Vyᵢⱼ = Vy[i + 1, j + 1]
-                j_N = wrap_next(j, ny)
-                ρg_S = center(ρgy, ϕ.center, i, j)
-                ρg_N = center(ρgy, ϕ.center, i, j_N)
-                ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
-                ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
+                ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, ϕ, _di_center, (size(Rx, 1) == size(ρgy, 1), false), (i, j))
 
                 d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(ΔPψ, ϕ.center) - _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j) + ρg_correction
             else
@@ -226,7 +218,6 @@ end
     Base.@propagate_inbounds @inline av_xa(A, ϕ) = _av_xa_wrap(A, ϕ, i, j)
     Base.@propagate_inbounds @inline av_ya(A, ϕ) = _av_ya_wrap(A, ϕ, i, j)
 
-    ny = size(ρgy, 2)
     @inbounds begin
         # An eliminated (void) row stays eliminated; a prescribed velocity on a valid row is
         # re-imposed every iteration and contributes no residual or damping history.
@@ -261,14 +252,7 @@ end
                 Ry[i, j] = zero(T)
                 dVydτ[i, j] = zero(T)
             elseif isvalid_vy(ϕ, i, j + 1)
-                # free-surface stabilization term (ρg masked by ϕ.center, as in `compute_Vy!`)
-                θ = 1.0
-                Vyᵢⱼ = Vy[i + 1, j + 1]
-                j_N = wrap_next(j, ny)
-                ρg_S = center(ρgy, ϕ.center, i, j)
-                ρg_N = center(ρgy, ϕ.center, i, j_N)
-                ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
-                ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
+                ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, ϕ, _di_center, (size(Rx, 1) == size(ρgy, 1), false), (i, j))
 
                 Ry_ij = (d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(θc, ϕ.center) - _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j) + ρg_correction) / Dy[i, j]
                 Ry[i, j] = Ry_ij

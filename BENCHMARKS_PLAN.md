@@ -139,7 +139,14 @@ Status on 2026-12-14:
 5. **Tier B, expensive** (Tosi, slab detachment, NSinker,
    polydiapirism, bending beam). One PR each.
 6. **Tier C** after the surface-load boundary condition lands.
-7. Stretch: Buiter wedges.
+7. **Buiter et al. (2016) wedges.** Variational DYREL for the free surface;
+   sand as regularized visco-elasto-plastic Drucker-Prager with strain
+   softening (the rigid-plastic limit does not converge); moving wall as an
+   interior Dirichlet velocity region; frictional base and walls as thin
+   low-friction layers. Order: experiment 1 (stable wedge, surface slope stays
+   at 20°), experiment 2 (unstable wedge, thrust angles) at coarse resolution,
+   then decide on full-resolution runs from the measured cost. Experiment 3
+   only if 2 works.
 8. **Final rerun.** Once every other step is done, rerun all benchmarks on the
    final code and regenerate every figure, table, and quoted number. The pages
    written in steps 2-4 predate the residual-based stopping test of

@@ -34,6 +34,7 @@ function _solve_VariationalDYREL!(
         free_surface = false,
         surface_pressure = nothing,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     ) where {N}
 
@@ -390,9 +391,6 @@ function _solve_VariationalDYREL!(
         end
         (converged || iter > total_iterMax) && break
     end
-    if !converged && igg.me == 0
-        @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax
-    end
 
     # absorb plastic pressure correction into P (mirrors APT: stokes.P .= θ = P + ΔPψ)
     @. stokes.P += stokes.ΔPψ
@@ -421,6 +419,7 @@ function _solve_VariationalDYREL!(
     copy_stress_vertices!(stokes, dim)
 
     solve_end!(timer, solve_section, () -> @synchronize, converged, iter)
+    check_convergence(converged, allow_unconverged, "solve_VariationalDYREL!", iter, (; err), (; ϵ), igg)
 
     return (; err_evo_it, err_evo_V, err_evo_P, err_evo_tot, err, iter, converged)
 

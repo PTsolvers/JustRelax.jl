@@ -32,6 +32,7 @@ connectivity rule the weights encode.
 - `nout`: Output frequency for residuals. Default: `500`.
 - `verbose`: Print iteration info. Default: `true`.
 - `b_width`: Halo width used to overlap communication with computation. Default: `(4, 4, 4)`.
+- `allow_unconverged`: Warn instead of throwing an error when the iterations stop at `iterMax` without converging; the returned `NamedTuple` includes `converged`. Default: `false`.
 - `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
@@ -76,6 +77,7 @@ function _solve_VS!(
         free_surface = false,
         surface_pressure = nothing,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     ) where {N}
 
@@ -276,7 +278,10 @@ function _solve_VS!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
+    converged = rel_err ≤ ϵ_rel || err ≤ ϵ_abs
+    check_convergence(converged, allow_unconverged, "solve_VariationalStokes!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
+
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time, converged)
 end
 
 function _solve_VS!(

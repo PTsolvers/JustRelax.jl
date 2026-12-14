@@ -43,6 +43,7 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `update_material`: Recompute viscosity and buoyancy from `rheology`. Set to `false` when
   those fields are prescribed by the caller. Default: `true`.
+- `allow_unconverged`: Warn instead of throwing an error when the Powell-Hestenes iterations stop at `iterMax_PH` or `total_iterMax` without reaching `dyrel.ϵ`; the returned `NamedTuple` includes `converged`. Default: `false`.
 
 Options may be passed either as plain keywords or bundled as a single
 `kwargs = (; ...)` NamedTuple.
@@ -106,6 +107,7 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
+- `allow_unconverged`: Warn instead of throwing an error when the Powell-Hestenes iterations stop at `iterMax_PH` or `total_iterMax` without reaching `dyrel.ϵ`; the returned `NamedTuple` includes `converged`. Default: `false`.
 
 Options may be passed either as plain keywords or bundled as a single
 `kwargs = (; ...)` NamedTuple.
@@ -149,6 +151,7 @@ function _solve_DYREL!(
         free_surface = false,
         update_material = true,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     ) where {N}
 
@@ -461,6 +464,7 @@ function _solve_DYREL!(
     copy_stress_vertices!(stokes, dim)
 
     solve_end!(timer, solve_section, () -> @synchronize, converged, iter)
+    check_convergence(converged, allow_unconverged, "solve_DYREL!", iter, (; err), (; ϵ), igg)
 
     return (; iter, err_evo_it, err_evo_V, err_evo_P, err_evo_tot, err, converged)
 

@@ -104,7 +104,7 @@ function build(n, origin, rheology, phasefun)
     return (; ni, li, di, grid, phase_ratios, stokes, pt_stokes, ρg, args, ϕ, flow_bcs, rheology)
 end
 
-function solve!(m, igg; iterMax = 100.0e3)
+function solve!(m, igg; iterMax = 100.0e3, allow_unconverged = false)
     redirect_stdout(devnull) do
         compute_ρg!(m.ρg, m.phase_ratios, m.rheology, m.args)
         compute_viscosity!(m.stokes, m.phase_ratios, m.args, m.rheology, (1.0e-8, 1.0e8))
@@ -113,6 +113,7 @@ function solve!(m, igg; iterMax = 100.0e3)
             m.rheology, m.args, 1.0, igg;
             air_phase = 1,
             iterMax,
+            allow_unconverged,
             iterMin = 10,
             nout = 2000,
             viscosity_cutoff = (1.0e-8, 1.0e8),
@@ -155,7 +156,7 @@ function rigid(igg, n, U, ω)
         ϕVy[i, j] > 0 && (vy0[i + 1, j] = ω * (xc[i] - XC0); my[i + 1, j] = true)
     end
     copyto!(Vx, PTArray(backend)(vx0)); copyto!(Vy, PTArray(backend)(vy0))
-    solve!(m, igg; iterMax = 5.0e3)
+    solve!(m, igg; iterMax = 5.0e3, allow_unconverged = true)
     vx, vy = Array(Vx), Array(Vy)
     den = dot(vx0[mx], vx0[mx]) + dot(vy0[my], vy0[my])
     retained = (dot(vx[mx], vx0[mx]) + dot(vy[my], vy0[my])) / den

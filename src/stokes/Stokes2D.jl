@@ -34,6 +34,9 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `free_surface = false`: factor θ of the free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time.
 - `b_width = (4, 4, 0)`: halo width used when overlapping communication and computation.
 - `verbose = true`: print convergence progress.
+- `allow_unconverged = false`: warn instead of throwing an error when the iterations stop at `iterMax` without converging.
+
+The returned `NamedTuple` includes `converged`.
 
 Dispatches on the CPU/CUDA/AMDGPU backend selected by `stokes`.
 """
@@ -61,6 +64,7 @@ function _solve!(
         b_width = (4, 4, 0),
         verbose = true,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     )
 
@@ -185,7 +189,10 @@ function _solve!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V)
+    converged = rel_err ≤ ϵ_rel || err ≤ ϵ_abs
+    check_convergence(converged, allow_unconverged, "solve!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
+
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V, converged)
 end
 
 function _solve!(
@@ -224,6 +231,7 @@ function _solve!(
         verbose = true,
         free_surface = false,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     )
 
@@ -412,7 +420,10 @@ function _solve!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V)
+    converged = rel_err ≤ ϵ_rel || err ≤ ϵ_abs
+    check_convergence(converged, allow_unconverged, "solve!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
+
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V, converged)
 end
 
 function _solve!(
@@ -455,6 +466,7 @@ function _solve!(
         b_width = (4, 4, 0),
         verbose = true,
         timer = nothing,
+        allow_unconverged = false,
         kwargs...,
     )
 
@@ -730,9 +742,11 @@ function _solve!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    solve_end!(timer, solve_section, () -> @synchronize, rel_err < ϵ_rel || err < ϵ_abs, iter)
+    converged = rel_err < ϵ_rel || err < ϵ_abs
+    solve_end!(timer, solve_section, () -> @synchronize, converged, iter)
+    check_convergence(converged, allow_unconverged, "solve!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V)
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V, converged)
 end
 
 function _solve!(

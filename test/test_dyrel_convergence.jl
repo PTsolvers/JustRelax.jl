@@ -68,8 +68,9 @@ end
 # Runs the time steps `steps`, each `(dt, εbg, f)` in base units, and returns the iteration count
 # and convergence flag of every step and the last pressure increment per unit base time. With
 # `pseudo_transient`, the steps use the pseudo-transient solver in place of DYREL. With `dirty`,
-# the `DYREL` object carries momentum and damping as if an earlier call had used it.
-function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_transient = false, dirty = false)
+# the `DYREL` object carries momentum and damping as if an earlier call had used it. `options` are
+# passed on to the solver.
+function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_transient = false, dirty = false, options = (;))
     ni = (nx, nx)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
     (; xci, xvi) = grid
@@ -114,19 +115,19 @@ function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_tra
         out = if pseudo_transient
             solve!(
                 stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheo, args, dt * f, igg;
-                kwargs = (; verbose = false, iterMax = 50.0e3, nout = 100, viscosity_cutoff = (-Inf, Inf)),
+                kwargs = (; verbose = false, iterMax = 50.0e3, nout = 100, viscosity_cutoff = (-Inf, Inf), options...),
             )
         else
             solve_DYREL!(
                 stokes, ρg, dyrel, flow_bcs, phase_ratios, rheo, args, grid, dt * f, igg;
                 kwargs = (;
                     verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, nout = 50, rel_drop = 0.5,
-                    linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
+                    linear_viscosity = true, viscosity_cutoff = (-Inf, Inf), options...,
                 )
             )
         end
         push!(iters, out.iter)
-        push!(converged, pseudo_transient ? out.iter < 50.0e3 : out.converged)
+        push!(converged, out.converged)
         ΔP_dt = (Array(stokes.P) .- P0) ./ dt
     end
     return (; iters, converged, ΔP_dt, P = Array(stokes.P), Vx = Array(stokes.V.Vx) .* f_now)
@@ -232,6 +233,17 @@ end
         # maximum velocity of this setup solved with ϵ = 1e-9
         @test r.Vmax ≈ 8.7498062658e-10 rtol = 1.0e-3
         @test r.div < 1.0e-4
+    end
+
+    @testset "iteration limit" begin
+        # one Powell-Hestenes pass, or one residual check, cannot meet the tolerance
+        for (pseudo_transient, cap) in ((false, (; iterMax_PH = 1)), (true, (; iterMax = 100)))
+            @test_throws "did not converge" @suppress run_steps(igg, steps[1:1]; pseudo_transient, options = cap)
+            r = @test_logs (:warn, r"did not converge") match_mode = :any run_steps(
+                igg, steps[1:1]; pseudo_transient, options = (; cap..., allow_unconverged = true)
+            )
+            @test !r.converged[1]
+        end
     end
 
     finalize_global_grid(; finalize_MPI = false)

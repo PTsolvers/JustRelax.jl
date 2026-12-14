@@ -152,6 +152,29 @@ function stokes_overlap_mismatch(nx, ny)
     )
 end
 
+# Viscous flow from `solve!` with bulk and shear moduli, under a viscosity that varies across the
+# seam between ranks, so a one-sided vertex average of it at a rank edge differs.
+function linear_stokes_overlap_mismatch(nx, ny)
+    ni = nx, ny
+    li = 1.0, 1.0
+    grid = Geometry(ni, li; origin = (0.0, 0.0))
+    xc, yc = Array.(grid.xci)
+    stokes = StokesArrays(backend, ni)
+    stokes.viscosity.η .= PTArray(backend)([exp(x + 2y) for x in xc, y in yc])
+    ρg = @zeros(ni...), PTArray(backend)([cospi(2x) for x in xc, _ in yc])
+    G = @fill(Inf, ni...)
+    K = @fill(Inf, ni...)
+    pt_stokes = PTStokesCoeffs(li, grid.di.center)
+    flow_bcs = VelocityBoundaryConditions(;
+        free_slip = (left = true, right = true, top = true, bot = true),
+    )
+    solve!(
+        stokes, pt_stokes, grid, flow_bcs, ρg, K, G, 1.0, igg;
+        kwargs = (; iterMax = 100, nout = 50, verbose = false, allow_unconverged = true),
+    )
+    return (τxy = overlap_mismatch(stokes.τ.xy), Vy = overlap_mismatch(stokes.V.Vy))
+end
+
 const n = 16
 const igg = IGG(
     init_global_grid(
@@ -165,6 +188,9 @@ const igg = IGG(
     @test mismatch.ε_plxy_max > 0 # the setup yields
     @test mismatch.εxy < 1.0e-12
     @test mismatch.ε_plxy < 1.0e-12
+    linear = @suppress linear_stokes_overlap_mismatch(n, n)
+    @test linear.τxy < 1.0e-12
+    @test linear.Vy < 1.0e-12
 end
 
 finalize_global_grid(; finalize_MPI = false)

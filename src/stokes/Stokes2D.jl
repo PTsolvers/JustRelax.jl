@@ -125,6 +125,7 @@ function _solve!(
             θ_dτ,
             dt,
         )
+        update_halo!(stokes.τ.xy)
 
         @hide_communication b_width begin
             @parallel compute_V!(

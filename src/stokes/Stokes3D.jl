@@ -155,6 +155,7 @@ function _solve!(
                 dt,
                 pt_stokes.θ_dτ,
             )
+            update_halo!(@shear(stokes.τ)...)
             @hide_communication b_width begin
                 @parallel compute_V!(
                     @velocity(stokes)...,

@@ -44,7 +44,7 @@ function init_single_phase!(phase_ratios)
     return nothing
 end
 
-# viscosity passthrough: η is whatever `args.η_target` holds at this cell (SolCx, SolKz)
+# viscosity passthrough: η is whatever `args.η_target` holds at this cell (SolKz)
 @inline passthrough_εII(a::CustomRheology, TauII; η_target = 1.0, kwargs...) = TauII / η_target * 0.5
 @inline passthrough_τII(a::CustomRheology, EpsII; η_target = 1.0, kwargs...) = 2.0 * η_target * EpsII
 
@@ -104,15 +104,15 @@ end
 # ------------------------------------------------------------------------------------ #
 # SolCx: viscosity jump across x = 0.5
 # ------------------------------------------------------------------------------------ #
-function solcx_viscosity(xci, ni; Δη = 1.0e6)
-    xc, _ = xci
-    η = @zeros(ni...)
-    @parallel_indices (i, j) function _viscosity!(η, xc, Δη)
-        η[i, j] = ifelse(xc[i] ≤ 0.5, 1.0e0, Δη)
-        return nothing
-    end
-    @parallel (@idx ni) _viscosity!(η, xc, Δη)
-    return η
+# Phase 1 (η = 1) left of the jump, phase 2 (η = Δη) right of it: each center and vertex holds
+# the fraction of its control volume (the cell, or the dual cell clipped at the walls) on either
+# side, which is continuous in x, so round-off cannot flip a point lying on the jump
+@parallel_indices (i, j) function solcx_phases!(phases, x, dx, lx)
+    a, b = max(x[i] - dx / 2, 0), min(x[i] + dx / 2, lx)
+    f = clamp((0.5 - a) / (b - a), 0, 1)
+    @index phases[1, i, j] = f
+    @index phases[2, i, j] = 1 - f
+    return nothing
 end
 
 function solcx_density(xci, ni)
@@ -132,19 +132,17 @@ function run_solcx(igg, nx, ny; variational, Δη = 1.0e6, γfact = 20, ϵ = 1.0
     grid = Geometry(ni, li; origin = (0.0, 0.0))
     dt = 1.0
 
-    η_target = solcx_viscosity(grid.xci, ni; Δη = Δη)
     ρ = solcx_density(grid.xci, ni)
-    creep = CustomRheology(passthrough_εII, passthrough_τII, NamedTuple())
-    rheology = (
-        SetMaterialParams(;
-            Phase = 1, Density = PassthroughDensity(),
-            Gravity = ConstantGravity(; g = 1.0), CompositeRheology = CompositeRheology((creep,)),
-        ),
+    material(phase, η) = SetMaterialParams(;
+        Phase = phase, Density = PassthroughDensity(),
+        Gravity = ConstantGravity(; g = 1.0), CompositeRheology = CompositeRheology((LinearViscous(; η),)),
     )
+    rheology = (material(1, 1.0), material(2, Δη))
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
-    init_single_phase!(phase_ratios)
+    @parallel (@idx ni) solcx_phases!(phase_ratios.center, grid.xci[1], li[1] / nx, li[1])
+    @parallel (@idx ni .+ 1) solcx_phases!(phase_ratios.vertex, grid.xvi[1], li[1] / nx, li[1])
 
-    args = (; T = @zeros(ni .+ 2...), P = @zeros(ni...), dt = dt, η_target = η_target, ρ_target = ρ)
+    args = (; T = @zeros(ni .+ 2...), P = @zeros(ni...), dt = dt, ρ_target = ρ)
     flow_bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
 
     # Local penalty: with a 1e6 viscosity step, a penalty scaled by the mean viscosity is
@@ -297,25 +295,25 @@ end
             @test iters.converged
             @test iters_vs.converged
             @test all(isfinite, Array(stokes.P)) && all(isfinite, Array(stokes_vs.P))
-            # discretization error dominates at this resolution; the bounds catch a failed solve
+            # discretization errors at 32², measured 2.2e-3 (P), 1.9e-2 (Vx) and 1.5e-2 (Vy)
             solcx = X -> Stokes2D_SolCx_Zhong1996(X; params = (ηA = 1.0, ηB = 1.0e6))
             e = analytical_error(stokes, (nx, ny), solcx; sign = -1)
-            @test e.P < 3.0e-2
-            @test e.Vx < 0.2
-            @test e.Vy < 0.2
+            @test e.P < 3.0e-3
+            @test e.Vx < 2.5e-2
+            @test e.Vy < 2.0e-2
             # at full volume the variational solver evaluates the same vertex viscosity, so it
             # shares the plain bounds and references
             e = analytical_error(stokes_vs, (nx, ny), solcx; sign = -1)
-            @test e.P < 3.0e-2
-            @test e.Vx < 0.2
-            @test e.Vy < 0.2
+            @test e.P < 3.0e-3
+            @test e.Vx < 2.5e-2
+            @test e.Vy < 2.0e-2
             # reference maxima from solves converged to ϵ = 1e-11
-            @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.001393866775260037 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes.V.Vy)) ≈ 0.003158124613995957 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes.P)) ≈ 0.2570106654136802 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.001393866775260037 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 0.003158124613995957 rtol = 1.0e-3
-            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.2570106654136802 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes.V.Vx)) ≈ 0.0016305962988627785 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes.V.Vy)) ≈ 0.0035633230030781278 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes.P)) ≈ 0.2534200525147882 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.V.Vx)) ≈ 0.0016305962988627785 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.V.Vy)) ≈ 0.0035633230030781278 rtol = 1.0e-3
+            @test maximum(abs, Array(stokes_vs.P)) ≈ 0.2534200525147882 rtol = 1.0e-3
         end
 
         @testset "SolKz" begin
@@ -391,13 +389,14 @@ end
     end
 
     @testset "Convergence order" begin
-        # The viscosity jump at x = 0.5 lies on a cell face for an even number of cells and at a
-        # cell center for an odd number; the measured orders are 1.0 and 2.0 for the velocity.
+        # The viscosity jump at x = 0.5 lies on cell faces for an even number of cells and halves
+        # the middle column of cells for an odd number. Measured: 1.99 for Vx, Vy and P on even
+        # grids; 2.00 (Vx, Vy) and 1.07 (P) on odd grids.
         solcx = X -> Stokes2D_SolCx_Zhong1996(X; params = (ηA = 1.0, ηB = 1.0e6))
         o = observed_order((igg, n) -> run_solcx(igg, n, n; variational = false), (32, 64), solcx; sign = -1)
-        @test o.Vx > 0.9
-        @test o.Vy > 0.9
-        @test o.P > 0.9
+        @test o.Vx > 1.8
+        @test o.Vy > 1.8
+        @test o.P > 1.8
         o = observed_order((igg, n) -> run_solcx(igg, n, n; variational = false), (31, 63), solcx; sign = -1)
         @test o.Vx > 1.8
         @test o.Vy > 1.8

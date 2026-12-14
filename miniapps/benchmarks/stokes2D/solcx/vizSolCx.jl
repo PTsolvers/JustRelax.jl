@@ -1,8 +1,32 @@
 using ExactFieldSolutions
 
-# reference solution: Stokes2D_SolCx_Zhong1996 (Zhong, 1996), matching the density/viscosity
-# fields used in solCx_density/solCx_viscosity (SolCx.jl): ρ = sin(π*y)*cos(π*x),
-# η = η_left for x≤0.5, η_right for x>0.5.
+# Phase 1 (η_left) lies left of the jump at x = 0.5, phase 2 (η_right) right of it, on a uniform
+# single-process grid with its origin at x = 0. Each center and vertex holds the fraction of its
+# control volume (the cell, or the dual cell clipped at the walls) on either side. The fraction
+# is continuous in x, so round-off in the coordinates cannot flip a point lying on the jump.
+@inline function solCx_left_fraction(x, dx, lx)
+    a, b = max(x - dx / 2, 0), min(x + dx / 2, lx)
+    return clamp((0.5 - a) / (b - a), 0, 1)
+end
+
+@parallel_indices (i, j) function _solCx_phases!(phases, x, dx, lx)
+    f = solCx_left_fraction(x[i], dx, lx)
+    @index phases[1, i, j] = f
+    @index phases[2, i, j] = 1 - f
+    return nothing
+end
+
+function solCx_phases!(phase_ratios, grid)
+    ni = size(phase_ratios.center)
+    lx = grid.li[1]
+    dx = lx / ni[1]
+    @parallel (@idx ni) _solCx_phases!(phase_ratios.center, grid.xci[1], dx, lx)
+    @parallel (@idx ni .+ 1) _solCx_phases!(phase_ratios.vertex, grid.xvi[1], dx, lx)
+    return nothing
+end
+
+# reference solution: Stokes2D_SolCx_Zhong1996 (Zhong, 1996), matching the density field of
+# solCx_density, ρ = sin(π*y)*cos(π*x), and the viscosity η_left for x < 0.5, η_right for x > 0.5.
 #
 # solCx_density's ρ (no leading minus) has the opposite sign, at fixed g>0, from the
 # body force that makes Stokes2D_SolCx_Zhong1996's own (p, V) solve JustRelax's momentum

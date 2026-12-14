@@ -23,6 +23,13 @@ else
 end
 
 # Load script dependencies
+using JustPIC
+const backend_JP = @static if isCUDA
+    CUDA.CUDABackend # Options: JustPIC.CPU, CUDA.CUDABackend, AMDGPU.ROCBackend
+else
+    JustPIC.CPU # Options: JustPIC.CPU, CUDA.CUDABackend, AMDGPU.ROCBackend
+end
+
 using Printf, LinearAlgebra
 using JustRelax: MPI
 using CairoMakie

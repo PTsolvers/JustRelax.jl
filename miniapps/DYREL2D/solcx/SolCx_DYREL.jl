@@ -1,15 +1,11 @@
-# SolCx (viscosity jump across x=0.5) solved with the DYREL solver.
-# solve_DYREL! always derives viscosity from GeoParams rheology + phase_ratios
-# (compute_viscosity!), so a spatially varying field can't be written to
-# stokes.viscosity.η directly. Instead the exact discretized field (identical to
-# the normal-Stokes SolCx benchmark) is exposed through a single-phase
-# CustomRheology that reads it back per-cell via `args.η_target`.
+# SolCx (viscosity jump across x=0.5) solved with the DYREL solver. The two viscosities are
+# two material phases whose ratios hold the fraction of each control volume on either side of
+# the jump; `compute_viscosity!` mixes them harmonically.
 
 using GeoParams, CairoMakie, JLD2, LinearAlgebra
 using JustRelax, JustRelax.JustRelax2D
 using Pkg; Pkg.activate("miniapps")
 using ParallelStencil
-using ParallelStencil.FiniteDifferences2D
 @init_parallel_stencil(Threads, Float64, 2)
 
 const backend = CPUBackend
@@ -17,37 +13,8 @@ const backend = CPUBackend
 using JustPIC
 const backend_JP = JustPIC.CPU
 
-# analytical solution + solcx_error(geometry, stokes; order)
+# analytical solution, solcx_error(geometry, stokes; order) and solCx_phases!
 include("../../benchmarks/stokes2D/solcx/vizSolCx.jl")
-
-@parallel function smooth!(
-        A2::AbstractArray{T, 2}, A::AbstractArray{T, 2}, fact::Real
-    ) where {T}
-    @inn(A2) = @inn(A) + 1.0 / 4.1 / fact * (@d2_xi(A) + @d2_yi(A))
-    return nothing
-end
-
-# Step viscosity at x = 0.5, followed by `n_smooth` Laplacian smoothing passes (none by default).
-function solCx_viscosity(xci, ni; Δη = 1.0e6, n_smooth = 0)
-    xc, _ = xci
-    η = @zeros(ni...)
-    @parallel_indices (i, j) function _viscosity!(η, xc, Δη)
-        η[i, j] = ifelse(xc[i] ≤ 0.5, 1.0e0, Δη)
-        return nothing
-    end
-    @parallel (@idx ni) _viscosity!(η, xc, Δη)
-
-    η2 = deepcopy(η)
-    for _ in 1:n_smooth
-        @parallel smooth!(η2, η, 1.0)
-        @views η2[1, :] .= η2[2, :]
-        @views η2[end, :] .= η2[end - 1, :]
-        @views η2[:, 1] .= η2[:, 2]
-        @views η2[:, end] .= η2[:, end - 1]
-        η, η2 = η2, η # swap
-    end
-    return η
-end
 
 function solCx_density(xci, ni)
     xc, yc = xci
@@ -61,25 +28,9 @@ function solCx_density(xci, ni)
     return ρ
 end
 
-# single trivial phase everywhere: viscosity comes from args.η_target, not from phase ratios
-function init_phases!(phase_ratios)
-    ni = size(phase_ratios.center)
-    @parallel_indices (i, j) function init_phases!(phases)
-        @index phases[1, i, j] = 1.0
-        return nothing
-    end
-    @parallel (@idx ni) init_phases!(phase_ratios.center)
-    @parallel (@idx ni .+ 1) init_phases!(phase_ratios.vertex)
-    return nothing
-end
-
-# viscosity passthrough: η is whatever `args.η_target` holds at this cell, no strain-rate dependence
-@inline custom_εII(a::CustomRheology, TauII; η_target = 1.0, kwargs...) = TauII / η_target * 0.5
-@inline custom_τII(a::CustomRheology, EpsII; η_target = 1.0, kwargs...) = 2.0 * η_target * EpsII
-
 function solCx_DYREL(;
         Δη = 1.0e6, nx = 64, ny = 64, lx = 1.0e0, ly = 1.0e0,
-        ϵ = 1.0e-6, γfact = 20, n_smooth = 0,
+        ϵ = 1.0e-6, γfact = 20,
         init_MPI = true, finalize_MPI = false, figdir = nothing
     )
 
@@ -92,29 +43,25 @@ function solCx_DYREL(;
     (; xci, xvi) = grid
     dt = 1   # immaterial for the incompressible viscous solve (K, G → ∞): dt cancels
 
-    η_target = solCx_viscosity(xci, ni; Δη, n_smooth)
     ρ = solCx_density(xci, ni)
 
     # density passthrough: solve_DYREL! recomputes ρg from rheology every outer iteration
     # (compute_ρg!/update_ρg!), so a precomputed ρg array would be silently overwritten.
     # Vector_Density looks the value back up per-cell via args.index instead.
-    creep = CustomRheology(custom_εII, custom_τII, NamedTuple())
-    rheology = (
-        SetMaterialParams(;
-            Phase = 1,
-            Density = Vector_Density(; rho = vec(ρ)),
-            Gravity = ConstantGravity(; g = 1.0),
-            CompositeRheology = CompositeRheology((creep,)),
-        ),
+    material(phase, η) = SetMaterialParams(;
+        Phase = phase,
+        Density = Vector_Density(; rho = vec(ρ)),
+        Gravity = ConstantGravity(; g = 1.0),
+        CompositeRheology = CompositeRheology((LinearViscous(; η),)),
     )
+    rheology = (material(1, 1.0), material(2, Δη))
 
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
-    init_phases!(phase_ratios)
+    solCx_phases!(phase_ratios, grid)
 
     stokes = StokesArrays(backend, ni)
     ρg = @zeros(ni...), @zeros(ni...)
-    index_field = reshape(1:prod(ni), ni)
-    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = dt, η_target = η_target, index = index_field)
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = dt, index = reshape(1:prod(ni), ni))
     compute_ρg!(ρg[2], phase_ratios, rheology, args)
     compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
 
@@ -172,11 +119,11 @@ end
 
 # ϵ = 1e-7: the L2_p curve is only meaningful while the solver error sits below the
 # discretization error, which shrinks with resolution (see multiple_solKz_DYREL)
-function multiple_solCx_DYREL(; Δη = 1.0e6, nrange::UnitRange = 6:10, ϵ = 1.0e-7, n_smooth = 0)
+function multiple_solCx_DYREL(; Δη = 1.0e6, nrange::UnitRange = 6:10, ϵ = 1.0e-7)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
         nx = ny = 2^i - 1
-        geometry, stokes, = solCx_DYREL(; Δη, nx, ny, ϵ, n_smooth, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
+        geometry, stokes, = solCx_DYREL(; Δη, nx, ny, ϵ, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
         L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; Δη)
         push!(L2_vx, L2_vxi)
         push!(L2_vy, L2_vyi)

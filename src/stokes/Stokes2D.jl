@@ -31,7 +31,7 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `viscosity_relaxation = 1e-2`: relaxation factor for nonlinear viscosity updates.
 - `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `strain_increment = false`: accumulate strain increments instead of overwriting.
-- `free_surface = false`: enable free-surface stabilization.
+- `free_surface = false`: factor θ of the free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time.
 - `b_width = (4, 4, 0)`: halo width used when overlapping communication and computation.
 - `verbose = true`: print convergence progress.
 
@@ -228,6 +228,7 @@ function _solve!(
     )
 
     reject_timer(timer, "the 2D `solve!` method without phase ratios")
+    check_free_surface(free_surface)
     di = grid.di
     _di = grid._di
     (; ϵ_rel, ϵ_abs, r, θ_dτ) = pt_stokes
@@ -457,6 +458,7 @@ function _solve!(
         kwargs...,
     )
 
+    check_free_surface(free_surface)
     solve_section = solve_begin!(timer, "solve!", () -> @synchronize, stokes)
 
     di = grid.di

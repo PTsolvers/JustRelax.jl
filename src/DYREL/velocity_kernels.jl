@@ -373,7 +373,6 @@ end
     Base.@propagate_inbounds @inline av_xa(A) = _av_xa_wrap(A, i, j)
     Base.@propagate_inbounds @inline av_ya(A) = _av_ya_wrap(A, i, j)
 
-    nx, ny = size(ρgy)
     if i ≤ size(Rx, 1) && j ≤ size(Rx, 2)
         _dx_c = @dx(_di_center, i)
         _dy_v = @dy(_di_vertex, j)
@@ -389,17 +388,7 @@ end
         _dx_v = @dx(_di_vertex, i)
         Base.@propagate_inbounds @inline d_ya(A) = _d_ya_wrap(A, _dy_c, i, j)
         Base.@propagate_inbounds @inline d_xi(A) = _d_xi(A, _dx_v, i, j)
-        θ = 1.0
-        # Vertical velocity
-        Vyᵢⱼ = Vy[i + 1, j + 1]
-        # Get necessary buoyancy forces
-        j_N = wrap_next(j, ny)
-        ρg_S = ρgy[i, j]
-        ρg_N = ρgy[i, j_N]
-        # Spatial derivatives
-        ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
-        # correction term
-        ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
+        ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, nothing, _di_center, (size(Rx, 1) == size(ρgy, 1), false), (i, j))
 
         Ry[i, j] = isdirichlet(dirichlet.Vy, i + 1, j + 1) ? zero(T) :
             d_ya(τyy) + d_xi(τxy) - d_ya(P) - d_ya(ΔPψ) - av_ya(ρgy) + ρg_correction
@@ -502,9 +491,7 @@ end
         _dy = @dy(_di_vertex, j)
         _dz = @dz(_di_center, k)
 
-        k_T = wrap_next(k, size(ρgz, 3))
-        ∂ρg∂z = (ρgz[i, j, k_T] - ρgz[i, j, k]) * _dz
-        ρg_correction = Vz[i + 1, j + 1, k + 1] * ∂ρg∂z * dt
+        ρg_correction = fssa_residual(dt, Vz, (Vx, Vy), ρgz, nothing, _di_center, (size(Rx, 1) == size(ρgz, 1), size(Ry, 2) == size(ρgz, 2), false), (i, j, k))
         Rz[i, j, k] =
             d_za(τzz, _dz) +
             _dx * (τxz[i + 1, j, k + 1] - τxz[i, j, k + 1]) +
@@ -703,9 +690,7 @@ end
             _dx_v = @dx(_di_vertex, i)
             Base.@propagate_inbounds @inline d_ya(A) = _d_ya_wrap(A, _dy_c, i, j)
             Base.@propagate_inbounds @inline d_xi(A) = _d_xi(A, _dx_v, i, j)
-            j_N = wrap_next(j, size(ρgy, 2))
-            ∂ρg∂y = (ρgy[i, j_N] - ρgy[i, j]) * _dy_c
-            ρg_correction = Vy[i + 1, j + 1] * ∂ρg∂y * dt
+            ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, nothing, _di_center, (size(Rx, 1) == size(ρgy, 1), false), (i, j))
             Ry_ij = (d_ya(τyy) + d_xi(τxy) - d_ya(P) - d_ya(θc) - av_ya(ρgy) + ρg_correction) / Dy[i, j]
             Ry[i, j] = Ry_ij
 
@@ -810,9 +795,7 @@ end
             _dx = @dx(_di_vertex, i)
             _dy = @dy(_di_vertex, j)
             _dz = @dz(_di_center, k)
-            k_T = wrap_next(k, size(ρgz, 3))
-            ∂ρg∂z = (ρgz[i, j, k_T] - ρgz[i, j, k]) * _dz
-            ρg_correction = Vz[i + 1, j + 1, k + 1] * ∂ρg∂z * dt
+            ρg_correction = fssa_residual(dt, Vz, (Vx, Vy), ρgz, nothing, _di_center, (size(Rx, 1) == size(ρgz, 1), size(Ry, 2) == size(ρgz, 2), false), (i, j, k))
             Rz_ijk =
                 (
                 d_za(τzz, _dz) +

@@ -34,7 +34,8 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `iterMax_PH`: Maximum number of Powell-Hestenes passes. Default: `1.0e3`.
 - `iterMax_DR`: Maximum number of iterations for each dynamic-relaxation solve. Default: `50.0e3`.
 - `iterMax`: Compatibility alias for `iterMax_DR`; used when `iterMax_DR` is not given.
-- `total_iterMax`: Maximum number of total dynamic-relaxation iterations. Default: `50.0e3`.
+- `total_iterMax`: Maximum number of total dynamic-relaxation iterations, checked after each
+  Powell-Hestenes pass, so a solve can exceed it by up to `iterMax_DR`. Default: `50.0e3`.
 - `nout`: Output frequency for residuals. Default: `100`.
 - `rel_drop`: Drop of the momentum error that ends each inner velocity solve; the inner tolerance is `max(rel_drop · errV, ϵ)`. Default: `1.0e-2`.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
@@ -96,7 +97,8 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `iterMax_PH`: Maximum number of Powell-Hestenes passes. Default: `1.0e3`.
 - `iterMax_DR`: Maximum number of iterations for each dynamic-relaxation solve. Default: `50.0e3`.
 - `iterMax`: Alias for `iterMax_DR`; used when `iterMax_DR` is not given.
-- `total_iterMax`: Maximum number of total dynamic-relaxation iterations. Default: `50.0e3`.
+- `total_iterMax`: Maximum number of total dynamic-relaxation iterations, checked after each
+  Powell-Hestenes pass, so a solve can exceed it by up to `iterMax_DR`. Default: `50.0e3`.
 - `nout`: Output frequency for residuals. Default: `100`.
 - `rel_drop`: Drop of the momentum error that ends each inner velocity solve; the inner tolerance is `max(rel_drop · errV, ϵ)`. Default: `1.0e-2`.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
@@ -242,7 +244,12 @@ function _solve_DYREL!(
     σ_ref = zero(ϵ)
 
     # Powell-Hestenes iterations
-    for itPH in 1:Int(iterMax_PH)
+    # One pass more than iterMax_PH: when a limit ends the solve, the extra pass only measures the
+    # residual of the final fields and stops before its velocity solve, so `err` and `converged`
+    # describe the returned fields, as they do for a converged solve.
+    final_check = false
+    for itPH in 1:(Int(iterMax_PH) + 1)
+        final_check = itPH > iterMax_PH || iter > total_iterMax
         @timed_section timer "PH iteration" begin
             update_material && @timed_section timer "material update" update_ρg!(ρg, phase_ratios, rheology, args)
 
@@ -306,7 +313,7 @@ function _solve_DYREL!(
                 converged = err < ϵ && itPH > 1
             end
 
-            if !converged
+            if !(converged || final_check)
                 # Set tolerance of velocity solve proportional to residual
                 if err > err_min * 1.05
                     rel_drop = max(rel_drop * 0.1, 1.0e-3)
@@ -435,7 +442,7 @@ function _solve_DYREL!(
                 end
             end
         end
-        (converged || iter > total_iterMax) && break
+        (converged || final_check) && break
     end
     if !converged && igg.me == 0
         @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax

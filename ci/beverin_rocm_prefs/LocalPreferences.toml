@@ -1,0 +1,6 @@
+# AMDGPU.jl preferences for the MI300A CI jobs (CSCS beverin): the ROCm of the uenv instead of the ROCm artifacts of AMDGPU.jl >= 2.12,
+# which fail to start HIP next to the uenv's ROCm libraries. ci/cscs-mi300.yml copies this file to the root of the checkout: test/runtests.jl
+# adds AMDGPU and ROCm_Runtime to the project of the package (first on LOAD_PATH), and preferences apply to the direct dependencies of
+# the project next to which they are.
+[ROCm_Runtime]
+local = true

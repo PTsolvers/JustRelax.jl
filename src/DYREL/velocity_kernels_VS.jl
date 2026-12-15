@@ -14,10 +14,10 @@
 # deviatoric term once, in the stress divergence taken by the momentum kernels below.
 function compute_∇V_strain_rate_RP!(
         stokes, dyrel, rheology, phase_ratios, ϕ::JustRelax.RockRatio, _di, ni, dt, do_strain_rate = true;
-        ΔT = nothing, melt_fraction = nothing, kwargs...,
+        ΔT = nothing, melt_fraction = nothing, air_phase::Integer = 0, kwargs...,
     )
     if ndims(stokes.P) == 3
-        return compute_variational_kinematics3D!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, do_strain_rate, ΔT, melt_fraction)
+        return compute_variational_kinematics3D!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, do_strain_rate, ΔT, melt_fraction, air_phase)
     end
     @parallel_async (@idx ni .+ 1) compute_∇V_strain_rate_RP!(
         @strain(stokes)...,
@@ -32,6 +32,7 @@ function compute_∇V_strain_rate_RP!(
         _di.velocity...,
         rheology,
         phase_ratios.center,
+        air_phase,
         ΔT,
         melt_fraction,
         dt,
@@ -57,6 +58,7 @@ end
         _di_vy,
         rheology,
         phase_ratio,
+        air_phase,
         ΔT,
         melt_fraction,
         dt,
@@ -107,7 +109,7 @@ end
                 # do_strain_rate = false before the pressure update so it reflects the final
                 # velocity.
                 RP[i, j] = variational_continuity_residual(
-                    _RP_cell(P[i, j], P0[i, j], div_ij, Q[i, j], ηb[i, j], dt, rheology, phase_ratio, ΔT, melt_fraction, i, j),
+                    _RP_cell(P[i, j], P0[i, j], div_ij, Q[i, j], ηb[i, j], dt, rheology, phase_ratio, air_phase, ΔT, melt_fraction, i, j),
                     ϕ.center[i, j],
                 )
             else
@@ -125,8 +127,8 @@ end
 
 ## RESIDUALS (masked)
 
-# The masked PH residual includes the ϕ-weighted implicit free-surface advection term
-# (Vy·∂ρg∂y·dt). Passing `dt = 0` disables it without a duplicate kernel.
+# The masked PH residual includes the ϕ-weighted free-surface stabilization term
+# (`fssa_residual`). Passing `dt = 0` disables it without a duplicate kernel.
 @parallel_indices (i, j) function compute_PH_residual_V!(
         Rx::AbstractArray{T, 2},
         Ry,
@@ -143,6 +145,7 @@ end
         _di_center,
         _di_vertex,
         dt,
+        dirichlet,
     ) where {T}
     # Cell-centred fields are differenced with the wrapping stencil: a momentum row reaches the
     # last cell index only when its direction is periodic, and that row is the seam face, whose
@@ -151,15 +154,14 @@ end
     Base.@propagate_inbounds @inline av_xa(A, ϕ) = _av_xa_wrap(A, ϕ, i, j)
     Base.@propagate_inbounds @inline av_ya(A, ϕ) = _av_ya_wrap(A, ϕ, i, j)
 
-    ny = size(ρgy, 2)
     @inbounds begin
         if all((i, j) .≤ size(Rx))
             _dx_c = @dx(_di_center, i)
             _dy_v = @dy(_di_vertex, j)
             Base.@propagate_inbounds @inline d_xa(A, ϕ) = _d_xa_wrap(A, ϕ, _dx_c, i, j)
             Base.@propagate_inbounds @inline d_yi(A, ϕ) = _d_yi(A, ϕ, _dy_v, i, j)
-            Rx[i, j] = if isvalid_vx(ϕ, i + 1, j)
-                d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) - d_xa(ΔPψ, ϕ.center) - av_xa(ρgx, ϕ.center)
+            Rx[i, j] = if isvalid_vx(ϕ, i + 1, j) && !isdirichlet(dirichlet.Vx, i + 1, j + 1)
+                d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) - d_xa(ΔPψ, ϕ.center) - _face_body_force(ρgx, ϕ.center, ϕ.Vx[i + 1, j], Val(1), i, j)
             else
                 0.0e0
             end
@@ -169,17 +171,10 @@ end
             _dx_v = @dx(_di_vertex, i)
             Base.@propagate_inbounds @inline d_ya(A, ϕ) = _d_ya_wrap(A, ϕ, _dy_c, i, j)
             Base.@propagate_inbounds @inline d_xi(A, ϕ) = _d_xi(A, ϕ, _dx_v, i, j)
-            Ry[i, j] = if isvalid_vy(ϕ, i, j + 1)
-                # stabilizing part of the free-surface stabilization term (ρg masked by ϕ.center, see `stabilizing_∂ρg∂y`)
-                θ = 1.0
-                Vyᵢⱼ = Vy[i + 1, j + 1]
-                j_N = wrap_next(j, ny)
-                ρg_S = center(ρgy, ϕ.center, i, j)
-                ρg_N = center(ρgy, ϕ.center, i, j_N)
-                ∂ρg∂y = stabilizing_∂ρg∂y((ρg_N - ρg_S) * _dy_c)
-                ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
+            Ry[i, j] = if isvalid_vy(ϕ, i, j + 1) && !isdirichlet(dirichlet.Vy, i + 1, j + 1)
+                ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, ϕ, _di_center, (size(Rx, 1) == size(ρgy, 1), false), (i, j))
 
-                d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(ΔPψ, ϕ.center) - av_ya(ρgy, ϕ.center) + ρg_correction
+                d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(ΔPψ, ϕ.center) - _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j) + ρg_correction
             else
                 0.0e0
             end
@@ -216,6 +211,7 @@ end
         _di_center,
         _di_vertex,
         dt,
+        dirichlet,
     ) where {T}
     # Cell-centred fields are differenced with the wrapping stencil: a momentum row reaches the
     # last cell index only when its direction is periodic, and that row is the seam face, whose
@@ -224,15 +220,20 @@ end
     Base.@propagate_inbounds @inline av_xa(A, ϕ) = _av_xa_wrap(A, ϕ, i, j)
     Base.@propagate_inbounds @inline av_ya(A, ϕ) = _av_ya_wrap(A, ϕ, i, j)
 
-    ny = size(ρgy, 2)
     @inbounds begin
+        # An eliminated (void) row stays eliminated; a prescribed velocity on a valid row is
+        # re-imposed every iteration and contributes no residual or damping history.
         if all((i, j) .≤ size(Rx))
             _dx_c = @dx(_di_center, i)
             _dy_v = @dy(_di_vertex, j)
             Base.@propagate_inbounds @inline d_xa(A, ϕ) = _d_xa_wrap(A, ϕ, _dx_c, i, j)
             Base.@propagate_inbounds @inline d_yi(A, ϕ) = _d_yi(A, ϕ, _dy_v, i, j)
-            if isvalid_vx(ϕ, i + 1, j)
-                Rx_ij = (d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) - d_xa(θc, ϕ.center) - av_xa(ρgx, ϕ.center)) / Dx[i, j]
+            if isvalid_vx(ϕ, i + 1, j) && isdirichlet(dirichlet.Vx, i + 1, j + 1)
+                apply_dirichlet!(Vx, dirichlet.Vx, i + 1, j + 1)
+                Rx[i, j] = zero(T)
+                dVxdτ[i, j] = zero(T)
+            elseif isvalid_vx(ϕ, i + 1, j)
+                Rx_ij = (d_xa(τxx, ϕ.center) + d_yi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(1), _dx_c, i, j) - d_xa(θc, ϕ.center) - _face_body_force(ρgx, ϕ.center, ϕ.Vx[i + 1, j], Val(1), i, j)) / Dx[i, j]
                 Rx[i, j] = Rx_ij
                 dVx_new, ΔVx = damped_update_V(dVxdτ[i, j], Rx_ij, αVx[i, j], βVx[i, j], dτVx[i, j])
                 dVxdτ[i, j] = dVx_new
@@ -248,17 +249,14 @@ end
             _dx_v = @dx(_di_vertex, i)
             Base.@propagate_inbounds @inline d_ya(A, ϕ) = _d_ya_wrap(A, ϕ, _dy_c, i, j)
             Base.@propagate_inbounds @inline d_xi(A, ϕ) = _d_xi(A, ϕ, _dx_v, i, j)
-            if isvalid_vy(ϕ, i, j + 1)
-                # stabilizing part of the free-surface stabilization term (ρg masked by ϕ.center, see `stabilizing_∂ρg∂y`)
-                θ = 1.0
-                Vyᵢⱼ = Vy[i + 1, j + 1]
-                j_N = wrap_next(j, ny)
-                ρg_S = center(ρgy, ϕ.center, i, j)
-                ρg_N = center(ρgy, ϕ.center, i, j_N)
-                ∂ρg∂y = stabilizing_∂ρg∂y((ρg_N - ρg_S) * _dy_c)
-                ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
+            if isvalid_vy(ϕ, i, j + 1) && isdirichlet(dirichlet.Vy, i + 1, j + 1)
+                apply_dirichlet!(Vy, dirichlet.Vy, i + 1, j + 1)
+                Ry[i, j] = zero(T)
+                dVydτ[i, j] = zero(T)
+            elseif isvalid_vy(ϕ, i, j + 1)
+                ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, ϕ, _di_center, (size(Rx, 1) == size(ρgy, 1), false), (i, j))
 
-                Ry_ij = (d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(θc, ϕ.center) - av_ya(ρgy, ϕ.center) + ρg_correction) / Dy[i, j]
+                Ry_ij = (d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) - variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) - d_ya(θc, ϕ.center) - _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j) + ρg_correction) / Dy[i, j]
                 Ry[i, j] = Ry_ij
                 dVy_new, ΔVy = damped_update_V(dVydτ[i, j], Ry_ij, αVy[i, j], βVy[i, j], dτVy[i, j])
                 dVydτ[i, j] = dVy_new

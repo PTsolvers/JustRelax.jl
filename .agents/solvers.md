@@ -3,7 +3,9 @@
 Companion to [`AGENTS.md`](../AGENTS.md). Covers the four solver families, what they
 expect, and how their iteration loops are structured. Calling conventions are in
 [`api.md`](api.md), field layout in [`grid.md`](grid.md), distributed behavior in
-[`mpi.md`](mpi.md).
+[`mpi.md`](mpi.md). Read [maths.md](maths.md) before changing equations,
+constitutive behavior, solver coefficients, or convergence definitions; it maps
+mathematical conventions and assumptions to source and verification cases.
 
 All solvers are matrix-free accelerated pseudo-transient (APT) iterations: the steady
 equations are augmented with pseudo-time derivatives and relaxed to a fixed point. They
@@ -47,7 +49,7 @@ through `JustRelax.legacy_uniform_grid`, which rebuilds a uniform `Geometry` —
 reconstructs the *global* domain from `nx_g()`/`ny_g()`/`nz_g()`.
 
 Keywords: `iterMax = 50e3`, `iterMin = 1e2`, `nout = 500`, `viscosity_cutoff = (-Inf, Inf)`,
-`viscosity_relaxation = 1e-2`, `λ_relaxation = 0.2`, `strain_increment = false`,
+`viscosity_relaxation = 1e-2`, `λ_relaxation = 1`, `strain_increment = false`,
 `free_surface = false`, `b_width = (4, 4, 0)`, `verbose = true`. Defaults differ slightly
 between the four forms — read the method you are calling.
 
@@ -99,7 +101,7 @@ surface explicitly. Refresh the mask each step with
 
 Extra keywords beyond `solve!`: `air_phase::Integer = 0` (phase excluded from material
 averages; `0` disables), `strain_increment = false` (accumulate strain increments, for
-large deformation), `λ_relaxation = 0.2`, `free_surface = false`.
+large deformation), `λ_relaxation = 1`, `free_surface = false`.
 
 Pressure convention: a cell whose center fraction is invalid has its pressure degree of
 freedom eliminated, and `compute_variational_P!` sets `P[i,j] = RP[i,j] = 0` there. So
@@ -122,8 +124,11 @@ Note the argument order differs from `solve!`: `ρg` and `dyrel` come second and
 
 Instead of fixed PT damping, DYREL estimates the largest eigenvalue of the iteration
 operator from Gershgorin bounds (`src/DYREL/Gershgorin.jl`, `Gershgorin_VS.jl`) and
-recomputes per-node pseudo-time steps `dτVx/dτVy` and damping `βV`, `αV`, `cV` at each
-outer Powell–Hestenes iteration. This removes CFL/damping hand-tuning for strongly
+recomputes per-node pseudo-time steps `dτVx/dτVy` and damping `βV`, `αV`, `cV` at every
+inner residual check (`nout`). With a nonlinear viscosity, which changes every inner
+iteration, the bound is also recomputed as soon as any viscosity has risen 1.5× above the
+value it was computed from (`viscosity_outgrew_bound`); a stale bound makes the step too
+large and the iteration diverges. This removes CFL/damping hand-tuning for strongly
 heterogeneous or non-linear rheologies.
 
 `DYREL(...; global_penalty=true)` uses mean finite viscosity for the numerical penalty
@@ -163,8 +168,9 @@ the PT coefficients from the local phase ratios each iteration. Shear heating co
 
 - Kernels go in `src/common.jl` or a file it includes; the 2D and 3D kernel files are
   strictly separated and must not cross-include.
-- A change to the shared iteration structure hits all four module variants and both GPU
-  extensions — check that each still includes the file you touched.
+- A change to shared iteration structure affects every CPU/GPU dimension module
+  that includes it. Inspect the six module headers rather than assuming symmetry;
+  see [backends.md](backends.md).
 - Solvers assume `stokes`, `thermal`, `ρg`, and `phase_ratios` are all on the same backend.
   Mixing raises a `MethodError` at the trait dispatch, which is the intended behavior.
 - Convergence-affecting changes need a miniapp or benchmark run, not just unit tests; see

@@ -55,6 +55,19 @@ _periodic_flow_bcs() = VelocityBoundaryConditions(;
     periodic = (left = true, right = true, top = false, bot = false),
 )
 
+# Cell widths of an irregular grid spanning `lx`, unequal at the two ends.
+function _periodic_widths(n, lx)
+    w = [1.0 + 0.8 * sinpi(2 * (i - 0.3) / n) + 0.3 * isodd(i) for i in 1:n]
+    return w .* (lx / sum(w))
+end
+
+# Grid periodic in x whose cell widths are `widths` translated by `shift` cells.
+function _shifted_periodic_grid(widths, shift, ny, ly)
+    xv = cumsum([0.0; circshift(widths, shift)])
+    yv = collect(range(0.0, ly; length = ny + 1))
+    return Geometry(PTArray(backend), xv, yv; distributed = false, periodic = (true, false))
+end
+
 _linear_phase(η, phase = 1) = SetMaterialParams(;
     Phase = phase,
     Density = ConstantDensity(; ρ = 0.0),
@@ -147,19 +160,35 @@ end
         plain = StokesArrays(backend, ni)
         @test JustRelax.periodic_dims(plain) == (false, false)
         @test_throws "do not match the StokesArrays allocation" JustRelax.check_periodic_bcs(
-            plain, bcs, igg
+            plain, bcs, igg, ntuple(_ -> 1.0, 2)
         )
+
+        # a stretched grid must place its x ghost nodes across the seam
+        xv = cumsum([0.0; 1.0:nx]) ./ (nx * (nx + 1) / 2)
+        yv = collect(range(0.0, 1.0; length = ny + 1))
+        mirrored = Geometry(Array, xv, yv; distributed = false)
+        wrapped = Geometry(Array, xv, yv; distributed = false, periodic = (true, false))
+        @test_throws "not the wrapped boundary cells" JustRelax.check_periodic_bcs(
+            stokes, bcs, igg, mirrored.di
+        )
+        @test isnothing(JustRelax.check_periodic_bcs(stokes, bcs, igg, wrapped.di))
+        @test wrapped.di.center[1][end] ≈ (xv[2] - xv[1] + xv[end] - xv[end - 1]) / 2
+        @test wrapped.di.velocity[2][1][[1, end]] ≈ fill(wrapped.di.center[1][end], 2)
     end
 
-    @testset "shift invariance across the seam" begin
+    @testset "shift invariance across the seam, $(stretched ? "stretched" : "uniform") grid" for stretched in (false, true)
         # A material field that varies in x, translated by `m` cells, must translate the solution
         # by `m` cells. Any stencil that special-cases the seam instead of wrapping breaks this.
+        # On the stretched grid the cell widths are translated with the material, so the seam
+        # sits between cells of different widths.
         n, m = 32, 7
-        grid = Geometry((n, n), (1.0, 1.0); origin = (0.0, 0.0))
+        widths = _periodic_widths(n, 1.0)
+        shifted_grid(shift) = stretched ? _shifted_periodic_grid(widths, shift, n, 1.0) :
+            Geometry((n, n), (1.0, 1.0); origin = (0.0, 0.0))
         rheology = (_linear_phase(1.0, 1), _linear_phase(100.0, 2))
 
-        a = _solve_periodic_shear(grid, 0, rheology, igg)
-        b = _solve_periodic_shear(grid, m, rheology, igg)
+        a = _solve_periodic_shear(shifted_grid(0), 0, rheology, igg)
+        b = _solve_periodic_shear(shifted_grid(m), m, rheology, igg)
 
         # sanity: the input really is an exact translation
         @test circshift(a.η, (m, 0)) ≈ b.η
@@ -174,7 +203,7 @@ end
         n, m = 32, 7
         rheology = (_linear_phase(1.0, 1), _linear_phase(100.0, 2))
         vertices(widths) = vcat(0.0, cumsum(widths) ./ sum(widths))
-        refined(xv, yv) = Geometry(PTArray(backend), xv, yv; distributed = false)
+        refined(xv, yv) = Geometry(PTArray(backend), xv, yv; distributed = false, periodic = (true, false))
 
         # A grid built from vertex vectors stores even uniform spacings as vectors, so the seam
         # face needs its own spacing; the same vertices as the scalar grid must give its solution.
@@ -234,7 +263,7 @@ end
             return ϕ
         end
 
-        function solve_variational(shift; contrast = true, cut = false)
+        function solve_variational(shift; contrast = true, cut = false, geometry = grid)
             rheology = contrast ? (_linear_phase(1.0, 1), _linear_phase(100.0, 2)) :
                 (_linear_phase(1.0, 1), _linear_phase(1.0, 2))
             phase_ratios = PhaseRatios(backend_JP, 2, ni)
@@ -253,9 +282,9 @@ end
             ϕ = RockRatio(backend, ni)
             fill_phi!(ϕ, shift, cut)
 
-            yVx = grid.xi_vel[1][2]
+            yVx = geometry.xi_vel[1][2]
             stokes.V.Vx .= PTArray(backend)(
-                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in yVx]
+                [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in Array(yVx)]
             )
             @views stokes.V.Vx[:, 2:(end - 1)] .= 0.0
             fill!(stokes.V.Vy, 0.0)
@@ -264,10 +293,10 @@ end
 
             ρg = @zeros(ni...), @zeros(ni...)
             dyrel = JustRelax2D.DYREL(
-                backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-10
+                backend, stokes, rheology, phase_ratios, ϕ, geometry.di, dt; ϵ = 1.0e-10
             )
             out = solve_VariationalDYREL!(
-                stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
+                stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, geometry, dt, igg;
                 kwargs = (;
                     verbose_PH = false, verbose_DR = false, iterMax = 100.0e3,
                     total_iterMax = 200.0e3, nout = 50, rel_drop = 1.0e-3,
@@ -286,7 +315,7 @@ end
         uniform = solve_variational(0; contrast = false)
         @test uniform.converged
         yVx = grid.xi_vel[1][2]
-        exact = [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in yVx]
+        exact = [2 * εbg * (y - ly / 2) for _i in 1:(n + 1), y in Array(yVx)]
         @test maximum(abs, uniform.Vx .- exact) / (εbg * ly) < 1.0e-6
         @test uniform.Vx[1, :] ≈ uniform.Vx[end, :]
 
@@ -309,5 +338,93 @@ end
             @test a.εxy[1, :] ≈ a.εxy[end, :]
             @test a.τxy[1, :] ≈ a.τxy[end, :]
         end
+
+        # cell widths translated with the material on a stretched grid
+        widths = _periodic_widths(n, li[1])
+        a = solve_variational(0; cut = true, geometry = _shifted_periodic_grid(widths, 0, n, li[2]))
+        b = solve_variational(m; cut = true, geometry = _shifted_periodic_grid(widths, m, n, li[2]))
+        @test a.converged && b.converged
+        scale = maximum(abs, a.Vx)
+        @test maximum(
+            abs, circshift(unwrap_vertex(a.Vx), (m, 0)) .- unwrap_vertex(b.Vx)
+        ) / scale < 1.0e-10
+        @test maximum(
+            abs, circshift(unwrap_ghosted(a.Vy), (m, 0)) .- unwrap_ghosted(b.Vy)
+        ) / scale < 1.0e-10
+        @test a.εxy[1, :] ≈ a.εxy[end, :]
+    end
+end
+
+# the backend's own module, for the unexported DYREL kernels
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
+# Viscosity given directly by the field argument `η_target`, which has no ghost cells.
+@inline _passthrough_εII(a::CustomRheology, TauII; η_target = 1.0, kwargs...) = TauII / η_target * 0.5
+@inline _passthrough_τII(a::CustomRheology, EpsII; η_target = 1.0, kwargs...) = 2.0 * η_target * EpsII
+
+@testset "vertex viscosity arguments wrap across the seam" begin
+    # mean of the four cells around vertex (1, j) of a grid periodic in x, wrapped across the seam
+    seam_mean(η, j) = (η[end, j - 1] + η[1, j - 1] + η[end, j] + η[1, j]) / 4
+
+    @testset "local_viscosity_args_vertex" begin
+        P = [10.0^i + j for i in 1:4, j in 1:3]
+        wrapped = JustRelax2D.local_viscosity_args_vertex((; P), (true, false), 1, 2).P
+        clamped = JustRelax2D.local_viscosity_args_vertex((; P), (false, false), 1, 2).P
+        @test wrapped ≈ seam_mean(P, 2)
+        @test clamped ≈ (P[1, 1] + P[1, 2]) / 2
+        @test JustRelax2D.local_viscosity_args_vertex((; P), 1, 2).P == clamped
+    end
+
+    ni = nx, ny = 8, 4
+    rheology = (
+        SetMaterialParams(;
+            Phase = 1,
+            CompositeRheology = CompositeRheology((CustomRheology(_passthrough_εII, _passthrough_τII, NamedTuple()),)),
+        ),
+    )
+    phase_ratios = PhaseRatios(backend_JP, 1, ni)
+    phase_ratios.center.data .= 1.0
+    phase_ratios.vertex.data .= 1.0
+    # a different viscosity in every column, by orders of magnitude across the seam
+    η_host = [10.0^i for i in 1:nx, _ in 1:ny]
+    args = (; T = @zeros(ni .+ 2...), P = @zeros(ni...), η_target = PTArray(backend)(η_host))
+    seam_expected = [seam_mean(η_host, j) for j in 2:ny]
+
+    # both copies of every interior seam vertex hold the wrapped mean
+    function seam_matches(ηv)
+        ηv = Array(ηv)
+        return ηv[1, 2:ny] ≈ seam_expected && ηv[end, 2:ny] ≈ seam_expected
+    end
+
+    @testset "compute_viscosity!" begin
+        stokes = StokesArrays(backend, ni, _periodic_flow_bcs())
+        @test JustRelax.periodic_dims(stokes) == (true, false)
+        compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
+        @test seam_matches(stokes.viscosity.ηv)
+    end
+
+    @testset "compute_viscosity! with a rock ratio" begin
+        stokes = StokesArrays(backend, ni, _periodic_flow_bcs())
+        ϕ = RockRatio(backend, ni)
+        update_rock_ratio!(ϕ, phase_ratios, 0)
+        compute_viscosity!(stokes, phase_ratios, ϕ, args, rheology, (-Inf, Inf))
+        @test seam_matches(stokes.viscosity.ηv)
+    end
+
+    @testset "fused vertex viscosity update of the stress kernel" begin
+        stokes = StokesArrays(backend, ni, _periodic_flow_bcs())
+        stokes.viscosity.η .= args.η_target
+        stokes.viscosity.ηv .= 1.0
+        θc, γ_eff = @zeros(ni...), @zeros(ni...)
+        JR2K.compute_stress_viscosity_DYREL!(
+            stokes, θc, γ_eff, rheology, phase_ratios, 1.0, 1.0, 1.0, args, (-Inf, Inf), false
+        )
+        @test seam_matches(stokes.viscosity.ηv)
     end
 end

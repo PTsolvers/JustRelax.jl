@@ -130,15 +130,19 @@ in `metadata.float_type`, so the two precisions form separate dashboard series.
 ```sh
 julia --project=benchmarking --threads=4 benchmarking/compare.jl --rev=main
 julia --project=benchmarking --threads=4 benchmarking/compare.jl --rev=origin/main --group=Stokes
+julia --project=benchmarking --threads=4 benchmarking/compare.jl --rounds=5 --samples=4
 ```
 
 The script checks out `--rev` (default `main`) in a temporary git worktree, installs the
-working tree's benchmark harness into it, and runs the suite on that revision and then on the
-working tree, on the same machine and with the same arguments. It prints each benchmark's
-change in median time in percent, median time, interquartile spread, and allocations. Both
-runs must share a backend, element type, and hardware fingerprint. A change larger than the
-combined spread of both runs is marked 🔴 (slower) or 🟢 (faster); a change within it is not
-evidence of a change. Repeat the comparison before acting on a marked change.
+working tree's benchmark harness into it, and runs the suite on that revision and on the
+working tree, on the same machine and with the same arguments. It runs both sides
+`--rounds=N` times (default 3), alternating their order between rounds so that a drift in the
+machine's speed affects both alike, and pools the samples of all rounds of each side. It
+prints each benchmark's change in median time in percent, median time, interquartile spread,
+and allocations. Both sides must share a backend, element type, and hardware fingerprint. A
+change larger than both the combined spread of the two sides and 5% is marked 🔴 (slower) or
+🟢 (faster); a smaller change is not evidence of a change. Repeat the comparison before
+acting on a marked change.
 
 Pull requests that touch `src/`, `ext/`, `benchmarking/`, or `Project.toml` run this
 comparison on a shared `ubuntu-latest` runner (`.github/workflows/Benchmarks.yml`) and post

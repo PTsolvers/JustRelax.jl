@@ -16,7 +16,7 @@ end
 end
 
 ## Upwind alphas
-@inline function weno_alphas_upwind(::JustRelax.WENO5, ::Type{Any}, β0, β1, β2)
+@inline function weno_alphas_upwind(::JustRelax.WENO5, ::Any, β0, β1, β2)
     return error("Unknown method for the WENO Scheme")
 end
 

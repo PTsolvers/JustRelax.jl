@@ -110,7 +110,7 @@ function main(igg; nx = 64, ny = 24, ar = 8, nt = 10_000, t_end_Myr = 4.5e3, npl
     M_top = tanh_monitor(α, inv(w), -(δ_ref + w); direction = :right)
     M_bot = tanh_monitor(α, inv(w), -ly + δ_ref + w; direction = :left)
     yv = solve_grid(-ly, 0.0, y -> M_top(y) + M_bot(y) - 1, ny)
-    grid = Geometry(PTArray(backend), collect(LinRange(0.0, lx, nx + 1)), yv)
+    grid = Geometry(PTArray(backend), collect(LinRange(0.0, lx, nx + 1)), yv; periodic = (true, false))
     (; xci, xvi) = grid
     di_min = minimum.(grid.di.vertex)
 

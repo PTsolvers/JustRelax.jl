@@ -5,7 +5,7 @@ Populate `thermal.shear_heating` from the current deviatoric stress and strain-r
 fields stored in `stokes`.
 
 The kernel evaluates the elastic strain-rate contribution from `stokes.τ`,
-`stokes.τ_o`, the shear modulus in `rheology`, and the pseudo-time step `dt`.
+`stokes.τ_o`, the shear modulus in `rheology`, and the physical time step `dt`.
 The resulting volumetric heating term is written in place on thermal cell centers.
 
 When phase ratios are passed as an extra positional argument, phase-weighted
@@ -33,8 +33,10 @@ end
     ) where {N, T}
     _Gdt = inv(get_shear_modulus(rheology) * dt)
     τij, τij_o, εij = cache_tensors(τ, τ_old, ε, I...)
-    εij_el = @. 0.5 * ((τij - τij_o) * _Gdt)
-    shear_heating[I...] = max(0.0e0, compute_shearheating(rheology, τij, εij, εij_el))
+    εij_el = @. (τij - τij_o) * _Gdt / 2
+    # The clamp removes small negative heating from discretization error; NaN passes through.
+    H = compute_shearheating(rheology, τij, εij, εij_el)
+    shear_heating[I...] = max(zero(H), H)
     return nothing
 end
 
@@ -63,10 +65,12 @@ end
         rheology,
         dt,
     ) where {N, T}
-    phase = @inbounds phase_ratios[I...]
+    phase = phase_ratios[I...]
     _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
     τij, τij_o, εij = cache_tensors(τ, τ_old, ε, I...)
-    εij_el = @. 0.5 * ((τij - τij_o) * _Gdt)
-    shear_heating[I...] = max(0.0e0, compute_shearheating(rheology, phase, τij, εij, εij_el))
+    εij_el = @. (τij - τij_o) * _Gdt / 2
+    # The clamp removes small negative heating from discretization error; NaN passes through.
+    H = compute_shearheating(rheology, phase, τij, εij, εij_el)
+    shear_heating[I...] = max(zero(H), H)
     return nothing
 end

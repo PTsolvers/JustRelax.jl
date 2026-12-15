@@ -1,6 +1,3 @@
-## 3D VISCO-ELASTIC STOKES SOLVER
-
-# backend trait
 """
     solve_VariationalStokes!(stokes::JustRelax.StokesArrays, args...; kwargs...)
 
@@ -30,11 +27,12 @@ connectivity rule the weights encode.
 - `air_phase`: Phase index excluded from material averages; `0` disables the correction. Default: `0`.
 - `viscosity_cutoff`: Limits for viscosity `(min, max)`. Default: `(-Inf, Inf)`.
 - `viscosity_relaxation`: Relaxation factor for viscosity updates. Default: `1.0e-2`.
+- `λ_relaxation`: Relaxation factor for the plastic multiplier; `1` means no relaxation. Default: `1`.
 - `iterMax`: Maximum number of pseudo-transient iterations. Default: `10.0e3`.
 - `nout`: Output frequency for residuals. Default: `500`.
 - `verbose`: Print iteration info. Default: `true`.
 - `b_width`: Halo width used to overlap communication with computation. Default: `(4, 4, 4)`.
-- `free_surface`: Include the density-gradient free-surface stabilization term. Default: `false`.
+- `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
@@ -50,7 +48,6 @@ function solve_VariationalStokes!(stokes::JustRelax.StokesArrays, args...; kwarg
     )
 end
 
-# entry point for extensions
 function solve_VariationalStokes!(::CPUBackendTrait, stokes, args...; kwargs)
     return _solve_VS!(stokes, args...; kwargs...)
 end
@@ -74,35 +71,38 @@ function _solve_VS!(
         b_width = (4, 4, 4),
         verbose = true,
         viscosity_relaxation = 1.0e-2,
+        λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         free_surface = false,
         surface_pressure = nothing,
+        timer = nothing,
         kwargs...,
     ) where {N}
 
-    ## UNPACK
-
-    # solver related
-    ϵ_rel = pt_stokes.ϵ_rel
-    ϵ_abs = pt_stokes.ϵ_abs
-    # geometry
-    di = grid.di
-    _di = grid._di
-    di = di isa NamedTuple ? di.center : di
+    reject_timer(timer, "`solve_VariationalStokes!`")
+    (; ϵ_rel, ϵ_abs) = pt_stokes
     require_uniform_spacing(grid, "`solve_VariationalStokes!`")
-    _di = _di isa NamedTuple ? _di.center : _di
+    _di = grid._di.center
     ni = size(stokes.P)
-    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ, flow_bcs)
+    reject_free_surface_bcs(flow_bcs, "solve_VariationalStokes!")
+    check_free_surface(free_surface)
+    momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ)
     (; η, η_vep) = stokes.viscosity
 
-    # errors
-    # the residual norms count each overlap entry on its owner only
-    weightRx, weightRy, weightRz = map(R -> owned_cells(R, (1, 1, 1)), @residuals(stokes.R))
-    weightRP = owned_cells(stokes.R.RP)
+    # the residual norms count each overlap entry on its owner only, and rock only; ϕ is fixed
+    # during the solve
+    weightRx = owned_cells(stokes.R.Rx, (1, 1, 1)) .& (@views(ϕ.Vx[2:(end - 1), :, :]) .> 0)
+    weightRy = owned_cells(stokes.R.Ry, (1, 1, 1)) .& (@views(ϕ.Vy[:, 2:(end - 1), :]) .> 0)
+    weightRz = owned_cells(stokes.R.Rz, (1, 1, 1)) .& (@views(ϕ.Vz[:, :, 2:(end - 1)]) .> 0)
+    weightRP = owned_cells(stokes.R.RP) .& (ϕ.center .> 0)
+    nRx, nRy, nRz, nRP = map(masked_count_mpi, (weightRx, weightRy, weightRz, weightRP), ("Rx", "Ry", "Rz", "RP"))
+    Vi = velocity_unknowns(@velocity(stokes), @residuals(stokes.R), 3)
+    lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
+    rel_err = 1.0
+    scales1 = (1.0, 1.0, 0.0)
     err = Inf
     iter = 0
-    cont = 0
     err_evo1 = Float64[]
     err_evo2 = Int64[]
     norm_Rx = Float64[]
@@ -117,7 +117,6 @@ function _solve_VS!(
     λv_xz = @zeros(size(stokes.τ.xz)...)
     λv_xy = @zeros(size(stokes.τ.xy)...)
 
-    # solver loop
     wtime0 = 0.0
     ητ = deepcopy(η)
     # compute_V! uses enough registers that CUDA caps its blocks at 256 threads, while
@@ -125,14 +124,12 @@ function _solve_VS!(
     nthreads_V = (32, 4, 1)
     nblocks_V = cld.(ni .+ 1, nthreads_V)
 
-    # compute buoyancy forces and viscosity
     compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
     compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff; air_phase)
 
-    # convert displacement to velocity
     displacement2velocity!(stokes, dt, flow_bcs)
 
-    while iter < 2 || (((err / err_it1) > ϵ_rel && err > ϵ_abs) && iter ≤ iterMax)
+    while iter < 2 || ((rel_err > ϵ_rel && err > ϵ_abs) && iter ≤ iterMax)
         wtime0 += @elapsed begin
             # ~preconditioner
             compute_maxloc!(ητ, η)
@@ -152,24 +149,23 @@ function _solve_VS!(
                 dt,
                 pt_stokes.r,
                 pt_stokes.θ_dτ,
-                args,
+                args;
+                air_phase,
             )
 
             @parallel (@idx ni .+ 1) compute_strain_rate!(
                 stokes.∇V, @strain(stokes)..., @velocity(stokes)..., ϕ, _di, _di, _di, _di
             )
 
-            # Update buoyancy
             update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 
-            # Update viscosity
             update_viscosity_τII!(
                 stokes,
                 phase_ratios,
                 args,
                 rheology,
                 viscosity_cutoff;
-                air_phase = air_phase,
+                air_phase,
                 relaxation = viscosity_relaxation,
             )
 
@@ -179,7 +175,6 @@ function _solve_VS!(
                 @plastic_strain(stokes),
                 stokes.EII_pl,
                 stokes.ε_vol_pl,
-                stokes.EVol_pl,
                 @tensor_center(stokes.τ),
                 (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
                 @tensor_center(stokes.τ_o),
@@ -192,21 +187,20 @@ function _solve_VS!(
                 (λv_yz, λv_xz, λv_xy),
                 stokes.τ.II,
                 stokes.viscosity.η_vep,
-                0.2,
+                λ_relaxation,
                 dt,
                 pt_stokes.θ_dτ,
                 rheology,
                 phase_ratios.center,
-                phase_ratios.vertex,
                 phase_ratios.xy,
                 phase_ratios.yz,
                 phase_ratios.xz,
                 ϕ,
+                air_phase,
             )
             update_halo!(stokes.τ.yz)
             update_halo!(stokes.τ.xz)
             update_halo!(stokes.τ.xy)
-            free_surface_stress_bcs!(stokes, flow_bcs, Val(3))
 
             @parallel (@idx ni .+ 1) nblocks_V nthreads_V compute_V!(
                 @velocity(stokes)...,
@@ -220,64 +214,60 @@ function _solve_VS!(
                 _di,
                 dt * free_surface,
             )
-            # apply boundary conditions
             velocity2displacement!(stokes, dt)
             flow_bcs!(stokes, flow_bcs)
-            free_surface_bcs!(stokes, flow_bcs, η_vep, grid.di.velocity..., Val(3))
             update_halo!(@velocity(stokes)...)
         end
 
         iter += 1
         if iter % nout == 0 && iter > 1
-            cont += 1
-            for (norm_Ri, Ri, weightRi) in zip((norm_Rx, norm_Ry, norm_Rz), @residuals(stokes.R), (weightRx, weightRy, weightRz))
-                push!(
-                    norm_Ri,
-                    masked_norm_mpi(weightRi, Ri) / √((nx_g() - 1) * (ny_g() - 1) * (nz_g() - 1)),
-                )
+            for (norm_Ri, Ri, weightRi, nRi) in zip((norm_Rx, norm_Ry, norm_Rz), @residuals(stokes.R), (weightRx, weightRy, weightRz), (nRx, nRy, nRz))
+                push!(norm_Ri, masked_rms_mpi(weightRi, Ri, nRi))
             end
-            push!(norm_∇V, masked_norm_mpi(weightRP, stokes.R.RP) / (nx_g() * ny_g() * nz_g()))
-            err = max(norm_Rx[cont], norm_Ry[cont], norm_Rz[cont], norm_∇V[cont])
+            push!(norm_∇V, masked_rms_mpi(weightRP, stokes.R.RP, nRP))
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel, last(scales1))
+            isempty(err_evo1) && (scales1 = scales)
+            err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales)
             push!(err_evo1, err)
             push!(err_evo2, iter)
-            err_it1 = max(norm_Rx[1], norm_Ry[1], norm_Rz[1], norm_∇V[1])
-            rel_err = err / err_it1
+            # the relative test keeps the scales of the first check, so it measures the drop of the residuals alone
+            length(err_evo1) == 1 && (err_it1 = err)
+            rel_err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales1) / err_it1
 
-            if igg.me == 0 && ((verbose && (err / err_it1) > ϵ_rel && err > ϵ_abs) || iter == iterMax)
+            if igg.me == 0 && ((verbose && rel_err > ϵ_rel && err > ϵ_abs) || iter == iterMax)
                 @printf(
                     "iter = %d, abs_err = %1.3e, rel_err = %1.3e [norm_Rx=%1.3e, norm_Ry=%1.3e, norm_Rz=%1.3e, norm_∇V=%1.3e] \n",
                     iter,
                     err,
                     rel_err,
-                    norm_Rx[cont],
-                    norm_Ry[cont],
-                    norm_Rz[cont],
-                    norm_∇V[cont]
+                    norm_Rx[end],
+                    norm_Ry[end],
+                    norm_Rz[end],
+                    norm_∇V[end]
                 )
             end
             isnan(err) && error("NaN(s)")
         end
 
-        if igg.me == 0 && ((err / err_it1) < ϵ_rel || (err < ϵ_abs))
+        if igg.me == 0 && (rel_err < ϵ_rel || (err < ϵ_abs))
             println("Pseudo-transient iterations converged in $iter iterations")
         end
     end
 
-    av_time = wtime0 / (iter - 1) # average time per iteration
+    av_time = wtime0 / (iter - 1)
 
-    # compute vorticity
+    extend_velocity_into_air!(stokes, ϕ, flow_bcs)
+
     @parallel (@idx ni .+ 1) compute_vorticity!(
         stokes.ω.yz, stokes.ω.xz, stokes.ω.xy, @velocity(stokes)..., grid._di.velocity...
     )
 
     update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)
 
-    # Interpolate shear components to cell center arrays
     shear2center!(stokes.ε)
     shear2center!(stokes.ε_pl)
     shear2center!(stokes.Δε)
 
-    # accumulate plastic strain tensor
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     stokes.λ .= λ
     stokes.λv_yz .= λv_yz
@@ -288,17 +278,7 @@ function _solve_VS!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (
-        iter = iter,
-        err_evo1 = err_evo1,
-        err_evo2 = err_evo2,
-        norm_Rx = norm_Rx,
-        norm_Ry = norm_Ry,
-        norm_Rz = norm_Rz,
-        norm_∇V = norm_∇V,
-        time = wtime0,
-        av_time = av_time,
-    )
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
 end
 
 function _solve_VS!(

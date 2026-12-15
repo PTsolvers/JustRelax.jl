@@ -7,13 +7,8 @@ end
 
 Adapt.@adapt_structure SurfacePressure
 
-function prepare_surface_pressure(P, surface_pressure, ϕ, flow_bcs)
+function prepare_surface_pressure(P, surface_pressure, ϕ)
     isnothing(surface_pressure) && return P
-    flow_bcs.free_surface && throw(
-        ArgumentError(
-            "`surface_pressure` applies to the embedded RockRatio interface; use `flow_bcs.free_surface = false` to avoid the zero-traction box-top condition",
-        )
-    )
     load = if surface_pressure isa Real
         isfinite(surface_pressure) || throw(ArgumentError("`surface_pressure` must be finite"))
         convert(eltype(P), surface_pressure)

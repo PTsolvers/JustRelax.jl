@@ -3,7 +3,11 @@
 Companion to [`AGENTS.md`](../AGENTS.md). Covers the grid objects, where each field lives
 on the staggered mesh, and how spacing is addressed in kernels. See [`api.md`](api.md) for
 constructors, [`solvers.md`](solvers.md) for what consumes them, and [`mpi.md`](mpi.md) for
-the distributed case.
+the distributed case. Read [maths.md](maths.md) before changing discrete operators,
+interpolation semantics, or geometry-dependent mathematical assumptions.
+Its [spatial discretization section](maths.md#spatial-discretization) gives the
+actual centre/face difference formulas and their spacing and boundary contracts;
+this file owns storage layout and coordinate construction.
 
 Source: [`src/grid/`](../src/grid/) — `Grid.jl` (entry, `IGG`, coordinate builders),
 `Cartesian.jl` (`Geometry`), `Annulus.jl` (`GeometryAnnulus`), `Utils.jl` (`x_g`/`y_g`/`z_g`

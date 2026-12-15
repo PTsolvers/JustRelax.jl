@@ -118,7 +118,7 @@ end
 Update `stokes.viscosity.η` in place from the second invariant of the **deviatoric
 stress** (`τII`), evaluating `rheology` (a single `GeoParams.MaterialParams`, or one per
 phase when `phase_ratios` is given) at each cell and relaxing towards the new value with
-factor `relaxation` (`1.0` = no damping). `cutoff = (ηmin, ηmax)` clamps the result.
+factor `relaxation` in log space, `η_old^(1-relaxation) * η_new^relaxation` (`1.0` = no damping). `cutoff = (ηmin, ηmax)` clamps the result.
 `air_phase` (multi-phase form only) excludes that phase from the update.
 
 See also [`compute_viscosity_εII!`](@ref) for the strain-rate-invariant convention, and
@@ -192,7 +192,7 @@ end
 
         # compute and update stress viscosity
         ηi = fn_viscosity(rheology, AII, args_ij)
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -224,7 +224,7 @@ end
         # compute and update stress viscosity
         ηi = fn_viscosity(rheology, AII_ij, args_ij)
 
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -331,7 +331,7 @@ function _compute_viscosity!(
             air_phase,
             cutoff,
             fn_viscosity,
-            local_viscosity_args_vertex,
+            vertex_viscosity_args(periodic_dims(stokes)),
         )
     end
     return nothing
@@ -359,9 +359,6 @@ end
         η, ν, ratios_center, Axx, Ayy, Axyv, args, rheology, air_phase::Integer, cutoff, fn_viscosity::F1, fn_args::F2
     ) where {F1, F2}
 
-    # convenience closure
-    Base.@propagate_inbounds @inline gather(A) = _gather(A, I...)
-
     @inbounds begin
         # cache
         A = Axx[I...], Ayy[I...], Axyv[I...]
@@ -371,7 +368,6 @@ end
 
         # argument fields at local index
         args_ij = fn_args(args, I...)
-        # args_ij = local_viscosity_args(args, I...)
 
         # local phase ratio, with the air dropped if requested
         ratio_ij = viscosity_phase_ratio(air_phase, @cell(ratios_center[I...]))
@@ -382,7 +378,7 @@ end
 
         # compute and update stress viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ij, AII, fn_viscosity, args_ij)
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -416,7 +412,7 @@ end
 
         # update stress and effective viscosity
         ηi = fn_viscosity(rheology, AII, args_ijk)
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -466,7 +462,7 @@ end
 
         # update stress and effective viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ijk, AII, fn_viscosity, args_ijk)
-        ηi = continuation_linear(ηi, η[I...], ν)
+        ηi = continuation_log(ηi, η[I...], ν)
         η[I...] = clamp(ηi, cutoff...)
     end
 
@@ -483,7 +479,6 @@ getindex_or_scalar(A::Number, I::Vararg{Integer, N}) where {N} = A
     args = (; args0...)
     v = getindex_or_scalar.(values(args), I...)
     T_ijk = getindex_or_scalar(T, I .+ 1...)
-    # local_args = (; T=T_ijk, zip(keys(args), v)..., dt = Inf, τII_old = 0.0)
     local_args = merge(
         (; zip(keys(args), v)...),
         (; T = T_ijk, dt = Inf, τII_old = 0.0)
@@ -492,15 +487,22 @@ getindex_or_scalar(A::Number, I::Vararg{Integer, N}) where {N} = A
 end
 
 @inline local_viscosity_args_vertex(args, I::Vararg{Integer, N}) where {N} = local_viscosity_args_vertex(I...; args...)
+# The cell stencil of a vertex wraps across a periodic seam instead of clamping onto the cells on
+# one side of it; `T` carries ghost cells, whose seam values the thermal boundary conditions set.
+@inline local_viscosity_args_vertex(args, periodic::NTuple{N, Bool}, I::Vararg{Integer, N}) where {N} =
+    local_viscosity_args_vertex(periodic, I...; args...)
+@inline local_viscosity_args_vertex(i, j; kwargs...) = local_viscosity_args_vertex((false, false), i, j; kwargs...)
 
-@inline function local_viscosity_args_vertex(i, j; T = 0.0e0, args0...)
+# vertex sampler for the viscosity kernels, wrapping at the periodic seams of `periodic`;
+# `Vararg{Integer, N}` keeps the closure specialized, since a bare `I...` allocates in kernels
+vertex_viscosity_args(periodic) = function (args, I::Vararg{Integer, N}) where {N}
+    return local_viscosity_args_vertex(args, periodic, I...)
+end
+
+@inline function local_viscosity_args_vertex(periodic::NTuple{2, Bool}, i, j; T = 0.0e0, args0...)
     args = (; args0...)
-    # clamp indices
-    nx, ny = size(args[1])
-    il = max(i - 1, 1)  # left
-    ir = min(i, nx)     # right
-    jb = max(j - 1, 1)  # bottom
-    jt = min(j, ny)     # top
+    # left, bottom, right, top cell indices, clamped at walls and wrapped at periodic seams
+    il, jb, ir, jt = clamped_indices(size(args[1]), periodic, i, j)
     # average values at cell centers surrounding vertex
     v11 = getindex_or_scalar.(values(args), il, jb)
     v12 = getindex_or_scalar.(values(args), ir, jb)
@@ -587,23 +589,6 @@ end
         inv(η)
     end
 end
-
-# @generated function compute_phase_viscosity_εII(
-#         rheology::NTuple{N, AbstractMaterialParamsStruct}, ratio, εII::T, args
-#     ) where {N, T}
-#     return quote
-#         Base.@_inline_meta
-#         η = zero(T)
-#         Base.@nexprs $N i -> (
-#             η += if iszero(ratio[i])
-#                 zero(T)
-#             else
-#                 compute_viscosity_εII(rheology[i].CompositeRheology[1], εII, args) * ratio[i]
-#             end
-#         )
-#         return η
-#     end
-# end
 
 """
     viscosity_phase_ratio(air_phase, ratio)

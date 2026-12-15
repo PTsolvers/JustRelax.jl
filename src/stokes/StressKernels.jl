@@ -131,7 +131,6 @@ end
 @parallel_indices (i, j) function compute_τ_vertex!(
         τxy::AbstractArray{T, 2}, εxy, η, θ_dτ
     ) where {T}
-    @inline av(A) = _av_a(A, i, j)
     @inline harm(A) = _harm_a(A, i, j)
 
     # Shear components
@@ -459,13 +458,6 @@ end
     return nothing
 end
 
-@parallel_indices (I...) function tensor_invariant_center!(
-        II, tensor::NTuple{N, T}
-    ) where {N, T}
-    @inbounds II[I...] = second_invariant_staggered(getindex.(tensor, I...)...)
-    return nothing
-end
-
 """
     tensor_invariant!(A::JustRelax.SymmetricTensor)
 
@@ -532,8 +524,11 @@ stencil. Omitting `periodic` clamps every direction.
 In 3D the raw `I` is appended: arrays with `n + 1` entries along a vertex direction must be
 indexed with it, since clamping to the `n` cells would drop their last plane.
 """
+# A branch, not `ifelse`: `mod1` is a 64-bit integer division, costly on GPUs, and the
+# condition is uniform across a launch, so the branch does not diverge. On an RTX 3080 the 2D
+# DYREL stress kernel at 2048² cells takes 4.6 ms with the branch and 5.9 ms with `ifelse`.
 Base.@propagate_inbounds @inline _clamped_index(i, n, periodic::Bool) =
-    ifelse(periodic, mod1(i, n), clamp(i, 1, n))
+    periodic ? mod1(i, n) : clamp(i, 1, n)
 
 Base.@propagate_inbounds @inline function clamped_indices(
         ni::NTuple{3, Integer}, periodic::NTuple{3, Bool}, i, j, k
@@ -636,7 +631,6 @@ end
         ε_pl::NTuple{6},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{6},         # whole Voigt tensor @ centers
         τshear_v::NTuple{3},  # shear tensor components @ vertices
         τ_o::NTuple{6},
@@ -654,7 +648,6 @@ end
         θ_dτ,
         rheology,
         phase_center,
-        phase_vertex,
         phase_xy,
         phase_yz,
         phase_xz,
@@ -928,7 +921,6 @@ end
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{3},         # whole Voigt tensor @ centers
         τshear_v::NTuple{1},  # shear tensor components @ vertices
         τ_o::NTuple{3},
@@ -1068,7 +1060,6 @@ end
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        EVol_pl,              # accumulated volumetric plastic strain invariant @ centers
         τ::NTuple{3},         # whole Voigt tensor @ centers
         τshear_v::NTuple{1},  # shear tensor components @ vertices
         τ_o::NTuple{3},
@@ -1227,9 +1218,4 @@ end
 
 Base.@propagate_inbounds @inline function harm_clamped(A, i0, j0, ic, jc)
     return 4 / (1 / A[i0, j0] + 1 / A[ic, jc] + 1 / A[i0, jc] + 1 / A[ic, j0])
-end
-
-# `harm_clamped` from stored reciprocals `A_inv = 1 ./ A` (see `harm_inv_clamped_yz`)
-Base.@propagate_inbounds @inline function harm_inv_clamped(A_inv, i0, j0, ic, jc)
-    return 4 / (A_inv[i0, j0] + A_inv[ic, jc] + A_inv[i0, jc] + A_inv[ic, j0])
 end

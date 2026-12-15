@@ -49,6 +49,10 @@ using Test, Suppressor, JustRelax, JustRelax.JustRelax3D
         # ghost cells extend the transverse directions by 2 in 3D as well
         @test length(grid_nu.xi_vel[1][2]) == length(grid_nu.xci[2]) + 2
         @test length(grid_nu.xi_vel[3][1]) == length(grid_nu.xci[1]) + 2
+        @test grid_nu.xi_vel[1][2][1] == 2xv2[1] - grid_nu.xci[2][1]
+        @test grid_nu.xi_vel[1][2][end] == 2xv2[end] - grid_nu.xci[2][end]
+        @test grid_nu.di.velocity[1][2][1] ≈ grid_nu.di.vertex[2][1]
+        @test grid_nu.di.velocity[1][2][end] ≈ grid_nu.di.vertex[2][end]
 
         # tuple-of-vectors dispatcher: forwards to Geometry(Array, xvi...)
         grid_nu2 = Geometry((xv1, xv2, xv3))

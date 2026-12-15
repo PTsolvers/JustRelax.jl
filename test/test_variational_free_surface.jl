@@ -213,7 +213,6 @@ end
         @printf("  %8.2f %12.5f %12.5f %12.5f %14.2e\n", δ, errs..., v)
         @test all(isfinite, errs)
         @test v < 1.0e-10
-        expected = δ in (0.25, 0.5) ? -δ / 2 : 0.0
-        @test errs ≈ fill(expected, 3) atol = 1.0e-10
+        @test errs ≈ zeros(3) atol = 1.0e-10
     end
 end

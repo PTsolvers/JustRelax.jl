@@ -147,7 +147,7 @@ end
 # here — it is folded with the (similarly small) plastic pressure correction ΔPψ into the single
 # `θc` correction array by the stress kernel. Only these two small corrections are summed; the large
 # hydrostatic P is kept separate in the momentum kernel to preserve precision (see
-# compute_stress_viscosity_DYREL!).
+# `update_center_θc_and_viscosity!` in stress_kernels.jl).
 # NB: ∇V itself is NOT stored here — it is dead inside the DYREL/PH loop (RP is derived from the
 # in-register `div_ij`, and nothing on this path reads ∇V back). The public `stokes.∇V` diagnostic
 # is recomputed once from the converged velocity field after the loop in `_solve_DYREL!`.
@@ -234,7 +234,7 @@ end
             end
             # fused pressure residual (reuses `div_ij` in-register); the numerical pressure
             # P_num = γ_eff·RP is folded into θc (with ΔPψ) downstream by the stress kernel.
-            RP[i, j] = _RP_cell(P[i, j], P0[i, j], div_ij, Q[i, j], ηb[i, j], dt, rheology, phase_ratio, ΔT, melt_fraction, i, j)
+            RP[i, j] = _RP_cell(P[i, j], P0[i, j], div_ij, Q[i, j], ηb[i, j], dt, rheology, phase_ratio, 0, ΔT, melt_fraction, i, j)
         end
     end
 
@@ -286,7 +286,7 @@ end
             end
             # fused pressure residual (reuses `div_ijk` in-register); the numerical pressure
             # P_num = γ_eff·RP is folded into θc (with ΔPψ) downstream by the stress kernel.
-            RP[i, j, k] = _RP_cell(P[i, j, k], P0[i, j, k], div_ijk, Q[i, j, k], ηb[i, j, k], dt, rheology, phase_ratio, ΔT, melt_fraction, i, j, k)
+            RP[i, j, k] = _RP_cell(P[i, j, k], P0[i, j, k], div_ijk, Q[i, j, k], ηb[i, j, k], dt, rheology, phase_ratio, 0, ΔT, melt_fraction, i, j, k)
         end
 
         if do_strain_rate && all((i, j, k) .≤ size(εyz))
@@ -335,7 +335,6 @@ end
     Base.@propagate_inbounds @inline av_xa(A) = _av_xa_wrap(A, i, j)
     Base.@propagate_inbounds @inline av_ya(A) = _av_ya_wrap(A, i, j)
 
-    # @inbounds begin
     if i ≤ size(Rx, 1) && j ≤ size(Rx, 2)
         _dx_c = @dx(_di_center, i)
         _dy_v = @dy(_di_vertex, j)
@@ -350,7 +349,6 @@ end
         Base.@propagate_inbounds @inline d_xi(A) = _d_xi(A, _dx_v, i, j)
         Ry[i, j] = d_ya(τyy) + d_xi(τxy) - d_ya(P) - d_ya(ΔPψ) - av_ya(ρgy)
     end
-    # end
     return nothing
 end
 
@@ -369,18 +367,20 @@ end
         _di_center,
         _di_vertex,
         dt,
+        dirichlet,
     ) where {T}
     # See the overload above: cell-centred fields wrap, the vertex field `τxy` does not.
     Base.@propagate_inbounds @inline av_xa(A) = _av_xa_wrap(A, i, j)
     Base.@propagate_inbounds @inline av_ya(A) = _av_ya_wrap(A, i, j)
 
-    nx, ny = size(ρgy)
     if i ≤ size(Rx, 1) && j ≤ size(Rx, 2)
         _dx_c = @dx(_di_center, i)
         _dy_v = @dy(_di_vertex, j)
         Base.@propagate_inbounds @inline d_xa(A) = _d_xa_wrap(A, _dx_c, i, j)
         Base.@propagate_inbounds @inline d_yi(A) = _d_yi(A, _dy_v, i, j)
-        Rx[i, j] = d_xa(τxx) + d_yi(τxy) - d_xa(P) - d_xa(ΔPψ) - av_xa(ρgx)
+        # momentum row (i, j) drives Vx[i + 1, j + 1]; a prescribed velocity has no residual
+        Rx[i, j] = isdirichlet(dirichlet.Vx, i + 1, j + 1) ? zero(T) :
+            d_xa(τxx) + d_yi(τxy) - d_xa(P) - d_xa(ΔPψ) - av_xa(ρgx)
     end
 
     if i ≤ size(Ry, 1) && j ≤ size(Ry, 2)
@@ -388,19 +388,10 @@ end
         _dx_v = @dx(_di_vertex, i)
         Base.@propagate_inbounds @inline d_ya(A) = _d_ya_wrap(A, _dy_c, i, j)
         Base.@propagate_inbounds @inline d_xi(A) = _d_xi(A, _dx_v, i, j)
-        θ = 1.0
-        # Vertical velocity
-        Vyᵢⱼ = Vy[i + 1, j + 1]
-        # Get necessary buoyancy forces
-        j_N = wrap_next(j, ny)
-        ρg_S = ρgy[i, j]
-        ρg_N = ρgy[i, j_N]
-        # Spatial derivatives
-        ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
-        # correction term
-        ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
+        ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, nothing, _di_center, (size(Rx, 1) == size(ρgy, 1), false), (i, j))
 
-        Ry[i, j] = d_ya(τyy) + d_xi(τxy) - d_ya(P) - d_ya(ΔPψ) - av_ya(ρgy) + ρg_correction
+        Ry[i, j] = isdirichlet(dirichlet.Vy, i + 1, j + 1) ? zero(T) :
+            d_ya(τyy) + d_xi(τxy) - d_ya(P) - d_ya(ΔPψ) - av_ya(ρgy) + ρg_correction
     end
 
     return nothing
@@ -458,8 +449,9 @@ end
 end
 
 @parallel_indices (i, j, k) function compute_PH_residual_V!(
-        Rx::AbstractArray{T, 3}, Ry, Rz, Vx, Vy, Vz, P, ΔPψ, τxx, τyy, τzz, τyz, τxz, τxy, ρgx, ρgy, ρgz, _di_center, _di_vertex, dt
+        Rx::AbstractArray{T, 3}, Ry, Rz, Vx, Vy, Vz, P, ΔPψ, τxx, τyy, τzz, τyz, τxz, τxy, ρgx, ρgy, ρgz, _di_center, _di_vertex, dt, dirichlet
     ) where {T}
+    # `dirichlet` is always empty in 3D; see `check_velocity_dirichlet`
 
     # Cell-centred fields are differenced with the wrapping stencil: a momentum row reaches the
     # last cell index only when its direction is periodic, and that row is the seam face, whose
@@ -499,9 +491,7 @@ end
         _dy = @dy(_di_vertex, j)
         _dz = @dz(_di_center, k)
 
-        k_T = wrap_next(k, size(ρgz, 3))
-        ∂ρg∂z = (ρgz[i, j, k_T] - ρgz[i, j, k]) * _dz
-        ρg_correction = Vz[i + 1, j + 1, k + 1] * ∂ρg∂z * dt
+        ρg_correction = fssa_residual(dt, Vz, (Vx, Vy), ρgz, nothing, _di_center, (size(Rx, 1) == size(ρgz, 1), size(Ry, 2) == size(ρgz, 2), false), (i, j, k))
         Rz[i, j, k] =
             d_za(τzz, _dz) +
             _dx * (τxz[i + 1, j, k + 1] - τxz[i, j, k + 1]) +
@@ -592,26 +582,6 @@ end
     return nothing
 end
 
-@parallel_indices (I...) function update_V_damping_DR_V!(
-        V::NTuple{N, AbstractArray{T, N}},
-        dVdτ::NTuple{N, AbstractArray{T, N}},
-        R::NTuple{N, AbstractArray{T, N}},
-        αV::NTuple{N, AbstractArray{T, N}},
-        βV::NTuple{N, AbstractArray{T, N}},
-        dτV::NTuple{N, AbstractArray{T, N}},
-    ) where {N, T}
-
-    ntuple(Val(N)) do d
-        @inline
-        if all(I .≤ size(R[d]))
-            dVdτ[d][I...] = αV[d][I...] * dVdτ[d][I...] + R[d][I...]
-            V[d][I .+ 1...] += dVdτ[d][I...] * βV[d][I...] * dτV[d][I...]
-        end
-    end
-
-    return nothing
-end
-
 @parallel_indices (I...) function compute_dV!(
         dV::NTuple{N, AbstractArray{T, N}},
         dVdτ::NTuple{N, AbstractArray{T, N}},
@@ -644,9 +614,9 @@ end
 end
 
 ## DR VELOCITY RESIDUAL + DAMPED UPDATE (fused)
-# Per-index damped pseudo-transient velocity update, shared between the fused residual kernel
-# below and the standalone `update_V_damping_DR_V!`. Returns (dVdτⁿ⁺¹, ΔV) so the caller can
-# update V without re-reading the residual from global memory. GPU-safe (tuple return).
+# Per-index damped pseudo-transient velocity update of the fused residual kernels. Returns
+# (dVdτⁿ⁺¹, ΔV) so the caller can update V without re-reading the residual from global memory.
+# GPU-safe (tuple return).
 @inline function damped_update_V(dVdτ, R, α, β, dτ)
     dVdτ_new = α * dVdτ + R
     return dVdτ_new, dVdτ_new * β * dτ
@@ -654,7 +624,7 @@ end
 
 # Fuses the velocity residual (R = ∂ⱼτiⱼ − ∂ᵢ(P + θc) − ρgᵢ, /Dᵢ, where the
 # small pressure correction θc = P_num + ΔPψ is assembled once per iteration by the stress kernel)
-# with the damped update of `update_V_damping_DR_V!`. Folding only the two small corrections (not the
+# with the damped update `damped_update_V`. Folding only the two small corrections (not the
 # large hydrostatic P) collapses three neighbour-stencil reads into two while keeping P differenced
 # at full precision. R[I] is written to global memory (needed by the residual norm / λmin) and
 # immediately reused in-register for the velocity update.
@@ -683,6 +653,7 @@ end
         _di_center,
         _di_vertex,
         dt,
+        dirichlet,
     ) where {T}
     # Cell-centred fields are differenced with the wrapping stencil: a momentum row reaches the
     # last cell index only when its direction is periodic, and that row is the seam face, whose
@@ -692,7 +663,13 @@ end
     Base.@propagate_inbounds @inline av_ya(A) = _av_ya_wrap(A, i, j)
 
     @inbounds begin
-        if i ≤ size(Rx, 1) && j ≤ size(Rx, 2)
+        # A prescribed velocity is re-imposed every iteration and contributes no residual or
+        # damping history.
+        if i ≤ size(Rx, 1) && j ≤ size(Rx, 2) && isdirichlet(dirichlet.Vx, i + 1, j + 1)
+            apply_dirichlet!(Vx, dirichlet.Vx, i + 1, j + 1)
+            Rx[i, j] = zero(T)
+            dVxdτ[i, j] = zero(T)
+        elseif i ≤ size(Rx, 1) && j ≤ size(Rx, 2)
             _dx_c = @dx(_di_center, i)
             _dy_v = @dy(_di_vertex, j)
             Base.@propagate_inbounds @inline d_xa(A) = _d_xa_wrap(A, _dx_c, i, j)
@@ -704,14 +681,16 @@ end
             dVxdτ[i, j] = dVx_new
             Vx[i + 1, j + 1] += ΔVx
         end
-        if i ≤ size(Ry, 1) && j ≤ size(Ry, 2)
+        if i ≤ size(Ry, 1) && j ≤ size(Ry, 2) && isdirichlet(dirichlet.Vy, i + 1, j + 1)
+            apply_dirichlet!(Vy, dirichlet.Vy, i + 1, j + 1)
+            Ry[i, j] = zero(T)
+            dVydτ[i, j] = zero(T)
+        elseif i ≤ size(Ry, 1) && j ≤ size(Ry, 2)
             _dy_c = @dy(_di_center, j)
             _dx_v = @dx(_di_vertex, i)
             Base.@propagate_inbounds @inline d_ya(A) = _d_ya_wrap(A, _dy_c, i, j)
             Base.@propagate_inbounds @inline d_xi(A) = _d_xi(A, _dx_v, i, j)
-            j_N = wrap_next(j, size(ρgy, 2))
-            ∂ρg∂y = (ρgy[i, j_N] - ρgy[i, j]) * _dy_c
-            ρg_correction = Vy[i + 1, j + 1] * ∂ρg∂y * dt
+            ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, nothing, _di_center, (size(Rx, 1) == size(ρgy, 1), false), (i, j))
             Ry_ij = (d_ya(τyy) + d_xi(τxy) - d_ya(P) - d_ya(θc) - av_ya(ρgy) + ρg_correction) / Dy[i, j]
             Ry[i, j] = Ry_ij
 
@@ -760,7 +739,9 @@ end
         _di_center,
         _di_vertex,
         dt,
+        dirichlet,
     ) where {T}
+    # `dirichlet` is always empty in 3D; see `check_velocity_dirichlet`
 
     # Cell-centred fields are differenced with the wrapping stencil: a momentum row reaches the
     # last cell index only when its direction is periodic, and that row is the seam face, whose
@@ -814,9 +795,7 @@ end
             _dx = @dx(_di_vertex, i)
             _dy = @dy(_di_vertex, j)
             _dz = @dz(_di_center, k)
-            k_T = wrap_next(k, size(ρgz, 3))
-            ∂ρg∂z = (ρgz[i, j, k_T] - ρgz[i, j, k]) * _dz
-            ρg_correction = Vz[i + 1, j + 1, k + 1] * ∂ρg∂z * dt
+            ρg_correction = fssa_residual(dt, Vz, (Vx, Vy), ρgz, nothing, _di_center, (size(Rx, 1) == size(ρgz, 1), size(Ry, 2) == size(ρgz, 2), false), (i, j, k))
             Rz_ijk =
                 (
                 d_za(τzz, _dz) +

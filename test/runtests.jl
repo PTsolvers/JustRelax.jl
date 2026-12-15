@@ -28,7 +28,9 @@ skip_mpi, _ = parse_flags!(args, "--no-mpi")
 include(joinpath(@__DIR__, "add_backend_package.jl"))
 
 @static if backend_name == "AMDGPU"
-    add_backend_package("AMDGPU")
+    # preferences only apply to direct dependencies of the test environment: add ROCm_Runtime
+    # to honour a preset local ROCm (e.g. of a CSCS uenv, see ci/beverin_rocm_prefs)
+    add_backend_package(["AMDGPU", "ROCm_Runtime"])
     ENV["JULIA_JUSTRELAX_BACKEND"] = "AMDGPU"
     using AMDGPU; AMDGPU.versioninfo()
 elseif backend_name == "CUDA"

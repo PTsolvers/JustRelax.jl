@@ -40,10 +40,13 @@ import JustRelax:
     periodic_dims,
     flow_bcs_of,
     check_periodic_bcs,
+    check_velocity_dirichlet,
+    velocity_dirichlet,
     reject_periodic_bcs
 
 import JustRelax: normal_stress, shear_stress, shear_vorticity, grid_stress, unwrap
 import JustRelax: @dxi, @dx, @dy, @dz
+import JustRelax: @timed_section, solve_begin!, solve_end!, reject_timer
 
 import JustPIC: numphases, nphases, PhaseRatios, update_phase_ratios!, cell_index
 
@@ -55,29 +58,8 @@ include("../../variational_stokes/Stokes2D.jl")
 include("../../DYREL/solver.jl")
 include("../../DYREL/solver_VS.jl")
 
-@parallel_indices (i, j) function _apply_free_surface_diagonal_CUDA!(
-        Dy, λmaxVy, ρgy, di_center, dt
-    )
-    @inbounds if i ≤ size(Dy, 1) && j ≤ size(Dy, 2)
-        _dy = inv(@dy(di_center, j))
-        j_N = min(j + 1, size(ρgy, 2))
-        c_fs = JR2D.free_surface_diagonal(ρgy[i, j], ρgy[i, j_N], _dy, dt)
-        D_old = Dy[i, j]
-        row_sum = λmaxVy[i, j] * D_old + c_fs
-        D_new = D_old + c_fs
-        Dy[i, j] = D_new
-        λmaxVy[i, j] = row_sum / D_new
-    end
-    return nothing
-end
-
-function JR2D.apply_free_surface_diagonal!(
-        Dy::CuArray, λmaxVy::CuArray, ρgy::CuArray, di_center, dt
-    )
-    @parallel (@idx size(Dy)) _apply_free_surface_diagonal_CUDA!(
-        Dy, λmaxVy, ρgy, di_center, dt
-    )
-    return nothing
+function JR2D.apply_free_surface_diagonal!(Dy::CuArray, λmaxVy::CuArray, ρgy::CuArray, di_center, dt, periodic = (false, false))
+    return apply_free_surface_diagonal!(Dy, λmaxVy, ρgy, di_center, dt, periodic)
 end
 
 # Types
@@ -504,12 +486,16 @@ function JR2D.subgrid_characteristic_time!(
         phases::JustPIC.PhaseRatios,
         rheology,
         thermal::JustRelax.ThermalArrays,
-        stokes::JustRelax.StokesArrays,
+        stokes::JustRelax.StokesArrays;
+        args = (;),
+        enthalpy::Bool = false,
     )
     ni = size(stokes.P)
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
+    check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases.center, rheology, thermal.T, stokes.P, particle_cell_spacing(particles)
+        dt₀, phases.center, rheology, thermal.T, stokes.P, args,
+        particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
 end
@@ -521,12 +507,16 @@ function JR2D.subgrid_characteristic_time!(
         phases::AbstractArray{Int, N},
         rheology,
         thermal::JustRelax.ThermalArrays,
-        stokes::JustRelax.StokesArrays,
+        stokes::JustRelax.StokesArrays;
+        args = (;),
+        enthalpy::Bool = false,
     ) where {N}
     ni = size(stokes.P)
     size(dt₀) == ni .+ 2 || throw(DimensionMismatch("dt₀ must have size $(ni .+ 2), got $(size(dt₀))"))
+    check_subgrid_args(args, ni)
     @parallel (@idx ni) subgrid_characteristic_time!(
-        dt₀, phases, rheology, thermal.T, stokes.P, particle_cell_spacing(particles)
+        dt₀, phases, rheology, thermal.T, stokes.P, args,
+        particle_cell_spacing(particles), Val(enthalpy),
     )
     return nothing
 end
@@ -539,10 +529,12 @@ function JR2D.subgrid_characteristic_time!(
         rheology,
         thermal::JustRelax.ThermalArrays,
         stokes::JustRelax.StokesArrays,
-        di,
+        di;
+        args = (;),
+        enthalpy::Bool = false,
     ) where {N}
     return subgrid_characteristic_time!(
-        subgrid_arrays, particles, dt₀, phases, rheology, thermal, stokes, di
+        subgrid_arrays, particles, dt₀, phases, rheology, thermal, stokes, di; args, enthalpy
     )
 end
 

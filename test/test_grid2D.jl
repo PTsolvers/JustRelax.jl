@@ -53,6 +53,10 @@ using Test, Suppressor, JustRelax, JustRelax.JustRelax2D
         # on each side, so length = length(xci) + 2
         @test length(grid_nu.xi_vel[1][2]) == length(grid_nu.xci[2]) + 2
         @test length(grid_nu.xi_vel[2][1]) == length(grid_nu.xci[1]) + 2
+        @test grid_nu.xi_vel[1][2][1] == 2xv2[1] - grid_nu.xci[2][1]
+        @test grid_nu.xi_vel[1][2][end] == 2xv2[end] - grid_nu.xci[2][end]
+        @test grid_nu.di.velocity[1][2][1] ≈ grid_nu.di.vertex[2][1]
+        @test grid_nu.di.velocity[1][2][end] ≈ grid_nu.di.vertex[2][end]
 
         # tuple-of-vectors dispatcher: forwards to Geometry(Array, xvi...)
         grid_nu2 = Geometry((xv1, xv2))

@@ -124,7 +124,7 @@ const powerlaw = (η0 = 2.0, n = 3.0, ε0 = 1.0)
     @testset "single rheology: relaxation and cutoff" begin
         ν = 0.4
         η_new = η_arrhenius.(T_center)
-        relaxed = (1 - ν) .* η_old .+ ν .* η_new
+        relaxed = η_old .^ (1 - ν) .* η_new .^ ν
         cutoff = (sort(vec(relaxed))[5], sort(vec(relaxed))[end - 4])
         expected = clamp.(relaxed, cutoff...)
         @test count(==(cutoff[1]), expected) ≥ 4 && count(==(cutoff[2]), expected) ≥ 4
@@ -165,11 +165,11 @@ const powerlaw = (η0 = 2.0, n = 3.0, ε0 = 1.0)
         AII = [0.2 + 0.5 * (1 + sin(i + 2j)) for i in 1:nx, j in 1:ny]
         η = to_device(η_old)
         JR2K.compute_viscosity_εII!(η, ν, to_device(AII), args, rheo_powerlaw, cutoff)
-        @test Array(η) ≈ clamp.((1 - ν) .* η_old .+ ν .* η_powerlaw.(AII), cutoff...)
+        @test Array(η) ≈ clamp.(η_old .^ (1 - ν) .* η_powerlaw.(AII) .^ ν, cutoff...)
         η = to_device(η_old)
         # scalar entries of args apply to every cell
         JR2K.compute_viscosity_τII!(η, ν, to_device(AII), (; T = args.T, P = 2.0), rheo_arrhenius, cutoff)
-        @test Array(η) ≈ clamp.((1 - ν) .* η_old .+ ν .* η_arrhenius.(T_center), cutoff...)
+        @test Array(η) ≈ clamp.(η_old .^ (1 - ν) .* η_arrhenius.(T_center) .^ ν, cutoff...)
     end
 
     @testset "phase ratios: harmonic average without the air phase" begin
@@ -210,8 +210,8 @@ const powerlaw = (η0 = 2.0, n = 3.0, ε0 = 1.0)
             cutoff = (1.0e-2, 5.0)
             stokes = stokes_with_fields(η_old)
             fn!(stokes, phase_ratios, args, rheology, cutoff; air_phase, relaxation = ν)
-            @test Array(stokes.viscosity.η) ≈ clamp.((1 - ν) .* η_old .+ ν .* η_c, cutoff...)
-            @test Array(stokes.viscosity.ηv) ≈ clamp.((1 - ν) .+ ν .* η_v, cutoff...)
+            @test Array(stokes.viscosity.η) ≈ clamp.(η_old .^ (1 - ν) .* η_c .^ ν, cutoff...)
+            @test Array(stokes.viscosity.ηv) ≈ clamp.(η_v .^ ν, cutoff...)
         end
         # the air-only cell carries the air viscosity
         stokes = stokes_with_fields(η_old)

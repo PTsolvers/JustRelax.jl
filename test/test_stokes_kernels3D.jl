@@ -296,11 +296,11 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
         for _ in 1:80
             @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
-                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
                 @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
                 @tensor_center(stokes.τ_o), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
                 stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                0.5, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
+                0.5, dt, 0.0, rheology, phase_ratios.center,
                 phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
             )
         end
@@ -367,11 +367,11 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
         for _ in 1:80
             @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
-                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
                 @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
                 @tensor_center(stokes.τ_o), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
                 stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                0.5, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
+                0.5, dt, 0.0, rheology, phase_ratios.center,
                 phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
             )
         end
@@ -404,11 +404,11 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
         for _ in 1:80
             @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
-                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
                 @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
                 @tensor_center(stokes.τ_o), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
                 stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                0.5, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
+                0.5, dt, 0.0, rheology, phase_ratios.center,
                 phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
             )
         end
@@ -441,11 +441,11 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
         for _ in 1:80
             @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
-                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl, stokes.EVol_pl,
+                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
                 @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
                 @tensor_center(stokes.τ_o), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
                 stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                0.5, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
+                0.5, dt, 0.0, rheology, phase_ratios.center,
                 phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
             )
         end

@@ -60,10 +60,10 @@ end
     return nothing
 end
 
-@parallel_indices (I...) function compute_vorticity!(
+@parallel_indices (i, j, k) function compute_vorticity!(
         ωyz, ωxz, ωxy, Vx, Vy, Vz, _di_vx, _di_vy, _di_vz
     )
-    i, j, k = I
+    I = (i, j, k)
 
     if all(I .≤ size(ωyz))
         _dy_vz = @dy(_di_vz, j)

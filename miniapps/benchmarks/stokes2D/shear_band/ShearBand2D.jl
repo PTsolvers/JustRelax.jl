@@ -7,7 +7,7 @@
 #
 # A higher-resolution run shows the localized shear-band evolution:
 #
-# ![Shear-band evolution](../assets/movies/DP_nx2058_2D.gif)
+# ![Animated shear-band evolution: the stress, plastic-strain and strain-rate fields develop conjugate shear bands that cross the domain from the inclusion, and the stress history departs from the analytical Maxwell curve once the material yields](../assets/movies/DP_nx2058_2D.gif)
 #
 # Run this miniapp from the repository root with
 #
@@ -22,6 +22,8 @@
 # The model uses the threaded CPU backend for both JustRelax and JustPIC.
 # `ParallelStencil` supplies the device-agnostic phase-initialization kernel,
 # `GeoParams` defines the material behavior, and CairoMakie writes the figures.
+
+const isCUDA = false
 
 using GeoParams, CairoMakie
 using JustRelax, JustRelax.JustRelax2D
@@ -243,7 +245,7 @@ function main(igg; nx = 64, ny = 64, figdir = "model_figs")
 
         println("it = $it; t = $t \n")
 
-        # visualisation
+        # ::: details Visualization
         th = 0:(pi / 50):(3 * pi)
         xunit = @. radius * cos(th) + 0.5
         yunit = @. radius * sin(th) + 0.5
@@ -262,6 +264,7 @@ function main(igg; nx = 64, ny = 64, figdir = "model_figs")
         hidexdecorations!(ax1)
         hidexdecorations!(ax3)
         save(joinpath(figdir, "$(it).png"), fig)
+        # :::
     end
 
     return nothing

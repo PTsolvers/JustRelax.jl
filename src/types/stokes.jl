@@ -231,7 +231,10 @@ pseudo-time step also includes the local diagonal `-dt * ∂y(ρg)` introduced b
 stabilization.
 
 # Keyword arguments
-- `ϵ_rel`, `ϵ_abs`: relative/absolute convergence tolerances.
+- `ϵ_rel`, `ϵ_abs`: relative and absolute convergence tolerances on a dimensionless error: the
+  largest root-mean-square momentum residual times the domain length over the maximum deviatoric
+  stress, and the root-mean-square continuity residual times the domain length over the velocity
+  scale. The error does not depend on the units of the model.
 - `Re`: Reynolds number.
 - `CFL`: Courant-Friedrichs-Lewy number bounding the pseudo-time step.
 - `r`: ratio of the damping coefficients for the bulk and shear rheology.

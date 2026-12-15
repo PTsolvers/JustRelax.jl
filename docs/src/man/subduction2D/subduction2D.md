@@ -2,6 +2,12 @@
 
 Model setups taken from [Hummel et al 2024](https://doi.org/10.5194/se-15-567-2024).
 
+After 990 time steps (about 12 Myr) the oceanic slab has sunk into the mantle and folded back beneath the overriding plate:
+
+![Four panels of the subduction model after 12 Myr: temperature, logarithm of the strain-rate invariant, material phase, and logarithm of viscosity, each showing the cold, stiff slab curving down to about 600 km depth](../../assets/Subduction2D_990.png)
+
+*Temperature, strain rate, phase and viscosity after 990 time steps.*
+
 # Initialize packages
 
 Load JustRelax necessary modules and define backend.
@@ -321,7 +327,3 @@ save_vtk(
     t=t
 )
 ```
-
-### Final model
-Solution after 990 time steps
-![](../../assets/Subduction2D_990.png)

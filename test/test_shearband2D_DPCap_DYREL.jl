@@ -194,7 +194,7 @@ end
         out = ShearBand2D_DPCap_DYREL()
 
         # Outer (Powell–Hestenes) loop reached the requested tolerance
-        @test out.iters.err_evo_tot[end] < 1.0e-5
+        @test out.iters.converged
         @test isfinite(out.τII_max)
         @test out.τII_max < 2.0
         @test out.ε_pl_max > 0.0

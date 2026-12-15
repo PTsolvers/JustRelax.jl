@@ -1,39 +1,3 @@
-# Grid spacings `di` (`center`, `vertex`, `velocity`, as in `Geometry`) with the seam of every
-# periodic direction filled in. The seam face lies between the last and the first cell, whose
-# centers are `(Δv[1] + Δv[end]) / 2` apart across the wrap. `Geometry` does not know which
-# directions wrap: its cell-center spacing stops one entry short of the seam row, and its
-# cell-centered velocity grids place the ghost nodes by mirroring the first and last center
-# spacing. Scalar (uniform) spacings already describe the seam, and a center spacing that already
-# has the seam entry is kept, so applying this twice changes nothing.
-function periodic_spacing(di::NamedTuple, periodic::NTuple{N, Bool}) where {N}
-    center = ntuple(d -> periodic[d] ? _seam_center(di.center[d], di.vertex[d]) : di.center[d], Val(N))
-    velocity = ntuple(Val(N)) do c
-        ntuple(d -> periodic[d] && c != d ? _seam_ghosts(di.velocity[c][d], di.vertex[d]) : di.velocity[c][d], Val(N))
-    end
-    return (; center, vertex = di.vertex, velocity)
-end
-
-inv_spacing(di::NamedTuple) = (;
-    center = map(x -> inv.(x), di.center),
-    vertex = map(x -> inv.(x), di.vertex),
-    velocity = map(x -> map(y -> inv.(y), x), di.velocity),
-)
-
-# one-element array holding the seam spacing: slicing keeps device arrays on the device
-_seam(Δv::AbstractVector) = (view(Δv, 1:1) .+ view(Δv, lastindex(Δv):lastindex(Δv))) ./ 2
-
-_seam_center(Δc::Number, _) = Δc
-_seam_center(Δc::AbstractVector, Δv::AbstractVector) = length(Δc) == length(Δv) ? Δc : vcat(Δc, _seam(Δv))
-
-_seam_ghosts(Δg::Number, _) = Δg
-function _seam_ghosts(Δg::AbstractVector, Δv::AbstractVector)
-    s = _seam(Δv)
-    out = copy(Δg)
-    view(out, 1:1) .= s
-    view(out, lastindex(out):lastindex(out)) .= s
-    return out
-end
-
 """
     DYREL(ni::NTuple{N, Integer}[, periodic]; ϵ=1e-6, ϵ_vel=1e-6, CFL=0.99, c_fact=0.5, γfact=20.0) where N
 
@@ -46,7 +10,7 @@ Creates a new `DYREL` struct with fields initialized to zero.
   off the containers instead, so the two cannot disagree.
 
 # Keyword arguments
-- `ϵ`: General convergence tolerance. Default: `1.0e-6`.
+- `ϵ`: Convergence tolerance on dimensionless errors: the root-mean-square momentum residual times the domain length over the maximum deviatoric stress, and the root-mean-square continuity residual times the domain length over the velocity scale. It does not depend on the units of the model. Default: `1.0e-6`.
 - `ϵ_vel`: Velocity convergence tolerance. Default: `1.0e-6`.
 - `CFL`: Courant-Friedrichs-Lewy number. Default: `0.99`.
 - `c_fact`: Damping scaling factor. Default: `0.5`.
@@ -173,7 +137,7 @@ end
 
 
 """
-    DYREL(stokes, rheology, phase_ratios, di, dt; ϵ=1e-6, ϵ_vel=1e-6, CFL=0.99, c_fact=0.5, γfact=20.0)
+    DYREL(stokes, rheology, phase_ratios, di, dt; ϵ=1e-6, ϵ_vel=1e-6, CFL=0.99, c_fact=0.5, γfact=20.0, global_penalty=true)
     DYREL(stokes, rheology, phase_ratios, ϕ::RockRatio, di, dt; kwargs...)
 
 Constructs and initializes a `DYREL` object based on existing Stokes fields.
@@ -195,7 +159,7 @@ This function:
 - `dt`: Time step.
 
 # Keyword arguments
-- `ϵ`: General convergence tolerance. Default: `1.0e-6`.
+- `ϵ`: Convergence tolerance on dimensionless errors: the root-mean-square momentum residual times the domain length over the maximum deviatoric stress, and the root-mean-square continuity residual times the domain length over the velocity scale. It does not depend on the units of the model. Default: `1.0e-6`.
 - `ϵ_vel`: Velocity convergence tolerance. Default: `1.0e-6`.
 - `CFL`: Courant-Friedrichs-Lewy number. Default: `0.99`.
 - `c_fact`: Damping scaling factor. Default: `0.5`.
@@ -214,7 +178,7 @@ function DYREL(stokes::JustRelax.StokesArrays, rheology, phase_ratios, di, dt; �
     compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, γfact, dt)
 
     # compute Gershgorin estimates for maximum eigenvalues and diagonal preconditioners
-    Gershgorin_Stokes_SchurComplement!(dim, dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, periodic_spacing(di, periodic_dims(stokes)), dt)
+    Gershgorin_Stokes_SchurComplement!(dim, dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, di, dt)
 
     # compute damping coefficients
     update_dτV_α_β!(dyrel, CFL)
@@ -231,6 +195,7 @@ end
 
 """
     DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, di, dt; CFL=dyrel.CFL, γfact=dyrel.γfact)
+    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, di, dt, ρgy = nothing, θdt = dt; CFL=dyrel.CFL, γfact=dyrel.γfact, air_phase=0)
 
 Updates the fields of the `DYREL` struct in-place for the current time step.
 
@@ -243,10 +208,14 @@ This function recomputes:
 - `dyrel`: `JustRelax.DYREL` struct to modify.
 - `stokes`: `JustRelax.StokesArrays` containing current simulation state.
 - `rheology`, `phase_ratios`: Material properties.
+- `ϕ`: `JustRelax.RockRatio` volume fractions (variational method only).
 - `di`: Grid spacing.
 - `dt`: Current time step.
+- `ρgy`: normal body force for the free-surface diagonal; `nothing` omits it (variational method only).
+- `θdt`: free-surface stabilization time `θ·dt` (variational method only).
 - `CFL`: Courant number (default: the value stored in `dyrel`).
 - `γfact`: Penalty factor (default: the value stored in `dyrel`).
+- `air_phase`: Phase index excluded from the bulk modulus average; `0` disables the correction (variational method only).
 
 Returns `nothing`.
 """
@@ -257,7 +226,7 @@ function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology
     compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, γfact, dt)
 
     # compute Gershgorin estimates for maximum eigenvalues and diagonal preconditioners
-    Gershgorin_Stokes_SchurComplement!(dim, dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, periodic_spacing(di, periodic_dims(stokes)), dt)
+    Gershgorin_Stokes_SchurComplement!(dim, dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, di, dt)
 
     # compute damping coefficients
     update_dτV_α_β!(dyrel, CFL)
@@ -266,15 +235,15 @@ function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology
 end
 
 # variational version
-function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, ϕ, di, dt, ρgy = nothing; CFL = dyrel.CFL, γfact = dyrel.γfact)
+function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, ϕ, di, dt, ρgy = nothing, θdt = dt; CFL = dyrel.CFL, γfact = dyrel.γfact, air_phase::Integer = 0)
     # compute bulk viscosity and penalty parameter
-    compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt)
+    compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt, air_phase)
     if ndims(stokes.P) == 3 && ImplicitGlobalGrid.grid_is_initialized()
         update_halo!(stokes.viscosity.η, dyrel.γ_eff)
     end
 
     # compute Gershgorin estimates for maximum eigenvalues and diagonal preconditioners
-    Gershgorin_variational!(Val(ndims(stokes.P)), dyrel, stokes, phase_ratios, ϕ, rheology, periodic_spacing(di, periodic_dims(stokes)), dt, ρgy)
+    Gershgorin_variational!(Val(ndims(stokes.P)), dyrel, stokes, phase_ratios, ϕ, rheology, di, dt, ρgy, θdt; air_phase)
 
     # compute damping coefficients
     update_dτV_α_β!(dyrel, CFL)
@@ -286,26 +255,22 @@ end
 """
     compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, γfact, dt)
 
-Computes the bulk viscosity `ηb` and the effective penalty parameter `γ_eff`.
+Compute the bulk viscosity `dyrel.ηb` and the effective penalty `dyrel.γ_eff` at cell
+centers, with `Kb` the phase-averaged bulk modulus:
 
-1. **Bulk Viscosity (`ηb`)**: Computed based on the bulk modulus of the material phases.
-   - If `Kb` is infinite (incompressible), `ηb` defaults to `γfact * η_mean`.
-   - Otherwise `ηb = Kb * dt`.
-
-2. **Penalty Parameter (`γ_eff`)**: A combination of numerical (`γ_num`) and physical (`γ_phy`) penalty terms.
-   - `γ_num = γfact * η_mean`, with `η_mean` the mean of the finite viscosities
-   - `γ_phy = Kb * dt` (or `γ_num` where `Kb` is infinite)
-   - `γ_eff = (γ_phy * γ_num) / (γ_phy + γ_num)`
+- `ηb = Kb * dt` (infinite for incompressible phases);
+- `γ_num = γfact * η`, with `η` the local viscosity, or the mean of the finite
+  viscosities when `dyrel.global_penalty` is set or the local viscosity is infinite;
+- `γ_phy = Kb * dt` (`γ_num` where `Kb` is infinite);
+- `γ_eff = γ_phy * γ_num / (γ_phy + γ_num)`.
 
 # Arguments
 - `dyrel`: `JustRelax.DYREL` struct to update.
 - `stokes`: `JustRelax.StokesArrays`.
 - `rheology`: Material properties.
 - `phase_ratios`: Phase fraction information.
-- `γfact`: Numerical factor for penalty parameter (default: 20.0).
+- `γfact`: Numerical factor for penalty parameter.
 - `dt`: Time step.
-
-This function parallelizes the computation across grid cells.
 """
 function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, γfact, dt)
     ni = size(stokes.P)
@@ -343,11 +308,11 @@ end
 
 # variational version
 
-function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt)
+function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt, air_phase)
     ni = size(stokes.P)
     η = stokes.viscosity.η
     η_mean = mean_penalty_viscosity(η)
-    @parallel (@idx ni) compute_bulk_viscosity_and_penalty!(dyrel.ηb, dyrel.γ_eff, rheology, phase_ratios.center, η, ϕ, η_mean, γfact, dt, dyrel.global_penalty)
+    @parallel (@idx ni) compute_bulk_viscosity_and_penalty!(dyrel.ηb, dyrel.γ_eff, rheology, phase_ratios.center, η, ϕ, air_phase, η_mean, γfact, dt, dyrel.global_penalty)
     return nothing
 end
 
@@ -365,10 +330,10 @@ end
 # fraction back in (`γ_eff * RP`, followed by the masked pressure gradient), so
 # the Schur term carries γ_eff * ϕ.center^2; `isvalid_c`
 # guarantees the divisor is positive.
-@parallel_indices (I...) function compute_bulk_viscosity_and_penalty!(ηb, γ_eff, rheology, phase_ratios_center, η, ϕ::JustRelax.RockRatio, η_mean, γfact, dt, global_penalty)
+@parallel_indices (I...) function compute_bulk_viscosity_and_penalty!(ηb, γ_eff, rheology, phase_ratios_center, η, ϕ::JustRelax.RockRatio, air_phase, η_mean, γfact, dt, global_penalty)
 
     if isvalid_c(ϕ, I...)
-        ratios = @cell phase_ratios_center[I...]
+        ratios = viscosity_phase_ratio(air_phase, @cell(phase_ratios_center[I...]))
         Kbdt = fn_ratio(get_bulk_modulus, rheology, ratios) * dt
         ηb[I...] = Kbdt
 

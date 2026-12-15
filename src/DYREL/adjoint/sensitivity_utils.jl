@@ -204,6 +204,7 @@ end
 function compute_viscosity_parameter_gradients!(
         stokes, adjoint, phases, rheology, args, viscosity_cutoff, gradients;
         air_phase::Integer = 0, viscosity_seed = adjoint.viscosity.η,
+        vertex_viscosity_seed = adjoint.viscosity.ηv,
     )
     isempty(gradients) && return nothing
     names = keys(gradients)
@@ -214,24 +215,34 @@ function compute_viscosity_parameter_gradients!(
     any(_has_parameter_paths, parameters) || return nothing
     # Copies, so that a primal write of the recomputed viscosity cannot replace the forward
     # viscosity, e.g. one scaled by `η_multiplier`. `DuplicatedNoNeed` does not rule it out.
-    differentiate_pointwise_material_kernel!(
-        compute_viscosity_kernel_point!, size(phases.center),
-        map(entry -> entry.center, gradients), parameters,
-        (
-            copy(stokes.viscosity.η) => copy(viscosity_seed),
-            1.0 => nothing,
-            phases.center => nothing,
-            stokes.τ.xx => nothing,
-            stokes.τ.yy => nothing,
-            stokes.τ.xy_c => nothing,
-            args => nothing,
-            rheology => Enzyme.Active,
-            air_phase => nothing,
-            viscosity_cutoff => nothing,
-            compute_viscosity_τII => nothing,
-            local_viscosity_args => nothing,
-        ),
+    # The vertex viscosity is evaluated from the vertex stress and the interpolated arguments.
+    locations = (
+        (entry -> entry.center, stokes.viscosity.η, viscosity_seed, phases.center,
+            (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c), args, local_viscosity_args),
+        (entry -> entry.vertex, stokes.viscosity.ηv, vertex_viscosity_seed, phases.vertex,
+            (stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy), sample_vertex_viscosity_args(args, stokes),
+            sampled_args),
     )
+    foreach(locations) do (location, η, seed, ratios, τ, args, fn_args)
+        differentiate_pointwise_material_kernel!(
+            compute_viscosity_kernel_point!, size(η),
+            map(location, gradients), parameters,
+            (
+                copy(η) => copy(seed),
+                1.0 => nothing,
+                ratios => nothing,
+                τ[1] => nothing,
+                τ[2] => nothing,
+                τ[3] => nothing,
+                args => nothing,
+                rheology => Enzyme.Active,
+                air_phase => nothing,
+                viscosity_cutoff => nothing,
+                compute_viscosity_τII => nothing,
+                fn_args => nothing,
+            ),
+        )
+    end
     return nothing
 end
 

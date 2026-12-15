@@ -117,6 +117,7 @@ end
     end
     center_objective(rheology)
     adjoint.viscosity.η .= 1.0
+    adjoint.viscosity.ηv .= 0.0
     gradients = material_controls(CPUBackend, ni, (:η0,); nphases = 1)
     JustRelax2D.compute_viscosity_parameter_gradients!(
         stokes, adjoint, phases, rheology, args, (-Inf, Inf), gradients,
@@ -308,7 +309,7 @@ end
     )
     JustRelax2D.compute_viscosity_parameter_gradients!(
         stokes, adjoint, phases, rheology, args, (-Inf, Inf), gradients;
-        viscosity_seed = scratch.η,
+        viscosity_seed = scratch.η, vertex_viscosity_seed = scratch.ηv,
     )
     for name in keys(powerlaw_parameters)
         h = 1.0e-6

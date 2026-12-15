@@ -63,7 +63,7 @@ function compute_sensitivities!(
     )
 
     # 2. Retain the direct seed for linear rheology, or form the implicit nonlinear seed.
-    viscosity_seed = prepare_viscosity_parameter_seed!(
+    viscosity_seed, vertex_viscosity_seed = prepare_viscosity_parameter_seed!(
         constitutive_scratch, stokes, stokes_ad, rheology, phase_ratios, ϕ,
         λ_relaxation, dt, args, viscosity_cutoff; air_phase,
     )
@@ -75,11 +75,11 @@ function compute_sensitivities!(
         air_phase,
     )
 
-    # 4. Pull the saved center-viscosity seed back to the material parameters of the
-    #    viscosity law.
+    # 4. Pull the saved center and vertex viscosity seeds back to the material parameters of
+    #    the viscosity law.
     compute_viscosity_parameter_gradients!(
         stokes, stokes_ad, phase_ratios, rheology, args, viscosity_cutoff, gradients;
-        air_phase, viscosity_seed,
+        air_phase, viscosity_seed, vertex_viscosity_seed,
     )
 
     # 5. Differentiate buoyancy and the continuity residual, form the density derivative, and
@@ -92,26 +92,25 @@ function compute_sensitivities!(
     return stokes_ad
 end
 
-# The variational stress kernel interpolates center viscosity to vertices. Its nonlinear
-# pullback therefore returns one center-viscosity seed, including that interpolation path.
+# The center and vertex viscosity seeds: the direct stress-kernel seeds for linear viscosity,
+# the implicit seeds for nonlinear viscosity.
 function prepare_viscosity_parameter_seed!(
         constitutive_scratch, stokes, stokes_ad, rheology, phase_ratios,
         ϕ::JustRelax.RockRatio, λ_relaxation, dt, args, viscosity_cutoff;
         air_phase::Integer = 0,
     )
-    isnothing(constitutive_scratch) && return stokes_ad.viscosity.η
+    isnothing(constitutive_scratch) && return stokes_ad.viscosity.η, stokes_ad.viscosity.ηv
     enzyme_prepare_variational_implicit_viscosity_τII!(
         constitutive_scratch, stokes, stokes_ad, rheology, phase_ratios, ϕ,
         λ_relaxation, dt, args, viscosity_cutoff; air_phase,
     )
-    return constitutive_scratch.η
+    return constitutive_scratch.η, constitutive_scratch.ηv
 end
 
 # Pull the converged stress seeds in `adjoint.τ` (and the plastic pressure correction seed
 # `adjoint.θ`) back through the stress kernel, point by point with the rheology active. This
-# fills `adjoint.viscosity.η` and adds the stress-path material-parameter derivatives to
-# `gradients`. There is no vertex viscosity: the vertex contributions reach
-# `adjoint.viscosity.η` through `harm_clamped`.
+# fills `adjoint.viscosity.η` and `adjoint.viscosity.ηv` and adds the stress-path
+# material-parameter derivatives to `gradients`.
 function compute_stress_sensitivities!(
         stokes, adjoint, phases, ϕ::JustRelax.RockRatio, rheology, λ_relaxation, dt,
         gradients, args; air_phase::Integer = 0,

@@ -259,15 +259,16 @@ end
         air_phase = 2
         cutoff = (-Inf, Inf)
         center_stress = (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c)
-        JR2K.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt)
+        JR2K.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt; air_phase)
         seeds = (
             adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c, adjoint.τ.xx_v, adjoint.τ.yy_v,
             adjoint.τ.xy, adjoint.τ.II, adjoint.θ,
         )
         initial = map((A, k) -> TA(pseudo_random(size(A), 200 + k)), seeds, Tuple(eachindex(seeds)))
-        reverse_stress!(τ̄; η̄) = JR2K.enzyme_reverse_stress_DYREL!(
+        reverse_stress!(τ̄; η̄, η̄v) = JR2K.enzyme_reverse_stress_DYREL!(
             stokes, rheology, phase_ratios, ϕ, 1.0, dt, args;
             τ_bar = τ̄[1:3], τv_bar = τ̄[4:6], τII_bar = τ̄[7], θ_bar = τ̄[8], η_bar = η̄,
+            ηv_bar = η̄v, air_phase,
         )
         # reverse of one center-viscosity evaluation: τ̄ += (∂η/∂τ)ᵀ η̄, and P̄ += (∂η/∂P)ᵀ η̄
         # when `P_bar` is given
@@ -290,19 +291,44 @@ end
             return nothing
         end
         zeros_like(A) = fill!(similar(A), 0)
+        # the same at the vertices, from the vertex stresses and the arguments interpolated to
+        # the vertices; P̄ goes through that interpolation
+        args_v = JR2K.sample_vertex_viscosity_args(args, stokes)
+        vertex_stress = (stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy)
+        function reverse_vertex_viscosity!(η̄, τ̄; P_bar = nothing)
+            P̄v = zeros_like(η̄)
+            JR2K.enzyme_reverse_pointwise!(
+                JR2K.compute_viscosity_pressure_point!, size(η̄),
+                (
+                    copy(stokes.viscosity.ηv) => η̄, 1.0 => nothing, phase_ratios.vertex => nothing,
+                    vertex_stress[1] => τ̄[1], vertex_stress[2] => τ̄[2], vertex_stress[3] => τ̄[3],
+                    args_v.P => P̄v, merge(args_v, (; P = nothing)) => nothing,
+                    rheology => nothing, air_phase => nothing, cutoff => nothing,
+                    JR2K.compute_viscosity_τII => nothing, JR2K.sampled_args => nothing,
+                ),
+            )
+            isnothing(P_bar) || JR2K.enzyme_reverse_pointwise!(
+                JR2K.vertex_pressure_point!, size(η̄),
+                (zeros_like(η̄) => P̄v, stokes.P => P_bar, JR2K.periodic_dims(stokes) => nothing),
+            )
+            return nothing
+        end
 
         # definition
         foreach(copyto!, seeds, initial)
         adjoint.P .= 0
-        η̄ = zeros_like(stokes.viscosity.η)
-        reverse_stress!(map(copy, initial); η̄)
-        F = zeros_like(η̄)
+        η̄, η̄v = zeros_like(stokes.viscosity.η), zeros_like(stokes.viscosity.ηv)
+        reverse_stress!(map(copy, initial); η̄, η̄v)
+        F, Fv = zeros_like(η̄), zeros_like(η̄v)
         τ̄_unit = (map(zeros_like, center_stress)..., map(zeros_like, seeds[4:6])...)
         reverse_viscosity!(fill!(similar(η̄), 1), τ̄_unit[1:3])
-        reverse_stress!((τ̄_unit..., zeros_like(stokes.τ.II), zeros_like(stokes.ΔPψ)); η̄ = F)
+        reverse_vertex_viscosity!(fill!(similar(η̄v), 1), τ̄_unit[4:6])
+        reverse_stress!((τ̄_unit..., zeros_like(stokes.τ.II), zeros_like(stokes.ΔPψ)); η̄ = F, η̄v = Fv)
         η̄ ./= 1 .- F
-        expected_η = Array(η̄)
+        η̄v ./= 1 .- Fv
+        expected_η, expected_ηv = Array(η̄), Array(η̄v)
         reverse_viscosity!(η̄, seeds[1:3]; P_bar = adjoint.P)
+        reverse_vertex_viscosity!(η̄v, seeds[4:6]; P_bar = adjoint.P)
         expected = (map(Array, seeds)..., Array(adjoint.P))
 
         # cached
@@ -317,6 +343,9 @@ end
         @test maximum(abs, expected[end]) > 1.0e-3
         @test Array(scratch.feedback) ≈ Array(F) rtol = 1.0e-10
         @test Array(scratch.η) ≈ expected_η rtol = 1.0e-10
+        @test maximum(abs, Array(Fv)) > 1.0e-3
+        @test Array(scratch.feedback_v) ≈ Array(Fv) rtol = 1.0e-10
+        @test Array(scratch.ηv) ≈ expected_ηv rtol = 1.0e-10
         for (A, B) in zip((map(Array, seeds)..., Array(adjoint.P)), expected)
             @test A ≈ B rtol = 1.0e-10
         end
@@ -353,10 +382,11 @@ end
             flow_bcs!(stokes, bcs)
             JR2K.update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
             JR2K.compute_∇V_strain_rate_RP!(
-                stokes, dyrel, rheology, phase_ratios, ϕ, grid._di, ni, dt, true; args...
+                stokes, dyrel, rheology, phase_ratios, ϕ, grid._di, ni, dt, true; args..., air_phase
             )
             JR2K.compute_stress_DYREL!(
-                stokes, rheology, phase_ratios, ϕ, 1.0, dt; Pf = JR2K.fluid_pressure(args, stokes.P)
+                stokes, rheology, phase_ratios, ϕ, 1.0, dt;
+                Pf = JR2K.fluid_pressure(args, stokes.P), air_phase,
             )
             @parallel (@idx ni) JR2K.compute_PH_residual_V!(
                 stokes.R.Rx, stokes.R.Ry, @velocity(stokes)..., stokes.P, stokes.ΔPψ,

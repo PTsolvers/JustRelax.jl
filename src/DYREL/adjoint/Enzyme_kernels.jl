@@ -142,16 +142,15 @@ Differentiate the masked variational DYREL stress kernel. `adjoint.τ` and `adjo
 stress and plastic-pressure-correction outputs; reverse-mode derivatives accumulate in
 `adjoint.ε`, `adjoint.P`, and `adjoint.viscosity.η`.
 
-The variational solver stores only center viscosity. A vertex stress
-uses `harm_clamped(η)` of four surrounding centers. Reversing the stress kernel therefore maps
-both center- and vertex-stress seeds into the center field `adjoint.viscosity.η`; there is no
-independent vertex-viscosity adjoint.
+A center stress reads the center viscosity `η`, a vertex stress the vertex viscosity `ηv`,
+which the forward solver evaluates at the vertex. Reversing the stress kernel therefore fills
+`adjoint.viscosity.η` and `adjoint.viscosity.ηv` independently.
 
 For nonlinear viscosity, `enzyme_compute_variational_stress_DYREL!` first forms the implicit
-center-viscosity seed η̄ = (∂τ/∂η)ᵀ τ̄ / (1 − F), including the transpose of `harm_clamped`,
-and adds (∂η/∂τ)ᵀ η̄ to the stress seeds, from local derivatives computed once per adjoint
-solve (`implicit_viscosity_scratch`). It then reverses the stress kernel with the corrected
-stress seeds.
+viscosity seeds η̄ = (∂τ/∂η)ᵀ τ̄ / (1 − F) at centers and vertices and adds (∂η/∂τ)ᵀ η̄ to the
+stress seeds, from local derivatives computed once per adjoint solve
+(`implicit_viscosity_scratch`). It then reverses the stress kernel with the corrected stress
+seeds.
 """
 function enzyme_compute_stress_DYREL!(
         stokes, adjoint, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt,
@@ -364,51 +363,73 @@ end
     implicit_viscosity_scratch(stokes, ϕ::JustRelax.RockRatio)
 
 Storage of the implicit viscosity pullback of the variational DYREL adjoint, computed once per
-adjoint solve and stress relaxation (`ensure_constitutive_tangent!`). There is no vertex
-viscosity: a vertex stress reads the harmonic mean H of the four surrounding center
-viscosities.
+adjoint solve and stress relaxation (`ensure_constitutive_tangent!`). Centers and vertices each
+iterate their own viscosity on their own stress, so each has its own implicit seed.
 
-- `s`: ∂(τxx, τyy, τxy, τII, ΔPψ)/∂η at centers, `s_v`: ∂(τxx, τyy, τxy)/∂H at vertices;
-- `v`: ∂η/∂(τxx, τyy, τxy), `vP`: ∂η/∂P; `feedback`: F = (∂η/∂τ)(∂τ/∂η) at centers.
+- `s`: ∂(τxx, τyy, τxy, τII, ΔPψ)/∂η at centers, `s_v`: ∂(τxx, τyy, τxy)/∂ηv at vertices;
+- `v`: ∂η/∂(τxx, τyy, τxy), `vP`: ∂η/∂P at centers, `vP_v`: ∂ηv/∂P at vertices, with P the
+  pressure interpolated to the vertex;
+- `vertex_args`: the viscosity arguments sampled at the vertices (`sample_vertex_viscosity_args`);
+- `feedback`, `feedback_v`: F = (∂η/∂τ)(∂τ/∂η) at centers and vertices.
 
-`η` receives the implicit viscosity seed, which the material gradients reuse.
+`η` and `ηv` receive the implicit viscosity seeds, which the material gradients reuse.
 """
 function implicit_viscosity_scratch(stokes, ::JustRelax.RockRatio)
     center() = similar(stokes.viscosity.η)
     vertex() = similar(stokes.viscosity.ηv)
     return (;
         η_target = copy(stokes.viscosity.η),
+        ηv_target = copy(stokes.viscosity.ηv),
         η = center(),
+        ηv = vertex(),
+        ηv_seed = vertex(),
+        vP_v = vertex(),
+        Pv = vertex(),
+        vertex_args = Ref{Any}(nothing),
         feedback = center(),
+        feedback_v = vertex(),
         feedback_λ = Ref{Any}(nothing),
         s = ntuple(_ -> center(), 5),
         s_v = ntuple(_ -> vertex(), 3),
         v = ntuple(_ -> center(), 3),
         vP = center(),
-        H = vertex(),
-        H_seed = vertex(),
-        direct = center(),
     )
 end
 
-# Harmonic mean of the center viscosities around a vertex, as read by the vertex stress.
-@inline function vertex_viscosity_point!(H, η, periodic, I::Vararg{Integer, 2})
-    Ic = clamped_indices(size(η), periodic, I...)
-    @inbounds H[I...] = harm_clamped(η, Ic...)
+# The viscosity arguments at the vertices, sampled once with the interpolation of the forward
+# vertex viscosity (`vertex_viscosity_args`). The vertex viscosity pullbacks then index them as
+# the center ones do: Enzyme cannot prove the activity of the interpolating closure.
+function sample_vertex_viscosity_args(args, stokes)
+    names = Tuple(unique((filter(!=(:T), keys(args))..., :T, :dt, :τII_old)))
+    out = NamedTuple{names}(ntuple(_ -> similar(stokes.viscosity.ηv), length(names)))
+    @parallel (@idx size(stokes.viscosity.ηv)) sample_vertex_args!(out, args, periodic_dims(stokes))
+    return out
+end
+
+@parallel_indices (I...) function sample_vertex_args!(out, args, periodic)
+    values = local_viscosity_args_vertex(args, periodic, I...)
+    foreach(name -> (@inbounds getproperty(out, name)[I...] = getproperty(values, name)), keys(out))
     return nothing
 end
 
-@parallel_indices (I...) function vertex_viscosity!(H, η, periodic)
-    vertex_viscosity_point!(H, η, periodic, I...)
-    return nothing
-end
+@inline sampled_args(args, I::Vararg{Integer, N}) where {N} = map(A -> @inbounds(A[I...]), args)
 
-# The vertex part of (∂τ/∂η)ᵀ τ̄, before it is spread to the centers.
-@parallel_indices (I...) function vertex_viscosity_seed!(H̄, τ̄_v, s_v)
-    @inbounds H̄[I...] = s_v[1][I...] * τ̄_v[1][I...] + s_v[2][I...] * τ̄_v[2][I...] +
-        s_v[3][I...] * τ̄_v[3][I...]
-    return nothing
-end
+# The arguments of the vertex viscosity evaluation `compute_viscosity_kernel_point!` as
+# `x => dx` pairs, with the shadows `τ̄` of the vertex stresses and the sampled arguments.
+vertex_viscosity_point_args(scratch, stokes, phase_ratios, args, rheology, cutoff, τ̄, η̄; air_phase) = (
+    scratch.ηv_target => η̄,
+    one(eltype(stokes.P)) => nothing,
+    phase_ratios.vertex => nothing,
+    stokes.τ.xx_v => τ̄[1],
+    stokes.τ.yy_v => τ̄[2],
+    stokes.τ.xy => τ̄[3],
+    args => nothing,
+    rheology => nothing,
+    air_phase => nothing,
+    cutoff => nothing,
+    compute_viscosity_τII => nothing,
+    sampled_args => nothing,
+)
 
 function enzyme_compute_variational_stress_DYREL!(
         scratch, stokes, adjoint, rheology, phase_ratios,
@@ -429,31 +450,57 @@ function compute_constitutive_tangent!(
         scratch, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio,
         λ_relaxation, dt, args, cutoff; air_phase::Integer = 0,
     )
-    # ∂τ/∂η with the tangent η̇ = η: H is homogeneous of degree one, so then Ḣ = H, and the
-    # center and vertex derivatives follow by division
-    copyto!(scratch.η, stokes.viscosity.η)
+    # ∂τ/∂η and ∂τ/∂ηv with unit viscosity tangents: a point reads only its own viscosity
+    fill!(scratch.η, 1)
+    fill!(scratch.ηv, 1)
     enzyme_forward_pointwise!(
         compute_stress_DYREL_point!,
         size(phase_ratios.vertex),
         stress_point_args(
             stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
             τ = scratch.s[1:3], τ_v = scratch.s_v, τII = scratch.s[4], η = scratch.η,
-            ΔPψ = scratch.s[5], air_phase,
+            ηv = scratch.ηv, ΔPψ = scratch.s[5], air_phase,
         ),
     )
-    @parallel (@idx size(scratch.H)) vertex_viscosity!(
-        scratch.H, stokes.viscosity.η, periodic_dims(stokes),
-    )
-    foreach(A -> A ./= stokes.viscosity.η, scratch.s)
-    foreach(A -> A ./= scratch.H, scratch.s_v)
     viscosity_tangent!(
         scratch.v, scratch.vP, scratch.η_target, phase_ratios.center,
         (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c), stokes, args, rheology, cutoff,
         local_viscosity_args; air_phase,
     )
-    # the viscosity reads only center stresses, so the vertex stresses do not feed back
     compute_viscosity_feedback!(scratch.feedback, scratch.v, scratch.s)
+    scratch.vertex_args[] = sample_vertex_viscosity_args(args, stokes)
+    vertex_viscosity_tangent!(
+        scratch, stokes, phase_ratios, scratch.vertex_args[], rheology, cutoff,
+        !isnothing(viscosity_pressure_adjoint(args, stokes, true)); air_phase,
+    )
     scratch.feedback_λ[] = λ_relaxation
+    return nothing
+end
+
+# F at the vertices, the derivative of ηv along the stress tangent s_v, and ∂ηv/∂P.
+function vertex_viscosity_tangent!(
+        scratch, stokes, phase_ratios, args_v, rheology, cutoff, pressure; air_phase,
+    )
+    fill!(scratch.feedback_v, 0)
+    enzyme_forward_pointwise!(
+        compute_viscosity_kernel_point!, size(scratch.ηv),
+        vertex_viscosity_point_args(
+            scratch, stokes, phase_ratios, args_v, rheology, cutoff, scratch.s_v,
+            scratch.feedback_v; air_phase,
+        ),
+    )
+    fill!(scratch.vP_v, 0)
+    if pressure
+        unit, null = fill!(similar(scratch.ηv), 1), fill!(similar(scratch.ηv), 0)
+        point_args = vertex_viscosity_point_args(
+            scratch, stokes, phase_ratios, args_v, rheology, cutoff, (null, null, null),
+            scratch.vP_v; air_phase,
+        )
+        enzyme_forward_pointwise!(
+            compute_viscosity_pressure_point!, size(scratch.ηv),
+            (point_args[1:6]..., args_v.P => unit, merge(args_v, (; P = nothing)) => nothing, point_args[8:end]...),
+        )
+    end
     return nothing
 end
 
@@ -479,14 +526,14 @@ function check_viscosity_feedback!(
         scratch, stokes, rheology, phase_ratios, ϕ,
         λ_relaxation, dt, args, cutoff; air_phase,
     )
-    feedback_max = maximum_mpi(scratch.feedback)
+    feedback_max = max(maximum_mpi(scratch.feedback), maximum_mpi(scratch.feedback_v))
     isfinite(feedback_max) && feedback_max < 1 || error(
         "The nonlinear constitutive tangent is singular or unstable: maximum feedback = $feedback_max"
     )
     return nothing
 end
 
-# Form the corrected stress seeds and the implicit center-viscosity seed, which the material
+# Form the corrected stress seeds and the implicit viscosity seeds, which the material
 # gradients reuse. The final reverse through the stress kernel is done by the caller.
 function enzyme_prepare_variational_implicit_viscosity_τII!(
         scratch, stokes, adjoint, rheology, phase_ratios,
@@ -497,25 +544,28 @@ function enzyme_prepare_variational_implicit_viscosity_τII!(
         scratch, stokes, rheology, phase_ratios, ϕ,
         λ_relaxation, dt, args, cutoff; air_phase,
     )
-    # vertex stresses reach η through H: spread their part over the four centers
-    @parallel (@idx size(scratch.H_seed)) vertex_viscosity_seed!(
-        scratch.H_seed, (adjoint.τ.xx_v, adjoint.τ.yy_v, adjoint.τ.xy), scratch.s_v,
-    )
-    fill!(scratch.direct, 0)
-    enzyme_reverse_pointwise!(
-        vertex_viscosity_point!,
-        size(scratch.H),
-        (
-            scratch.H => scratch.H_seed,
-            stokes.viscosity.η => scratch.direct,
-            periodic_dims(stokes) => nothing,
-        ),
-    )
     τ̄ = (adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c, adjoint.τ.II, adjoint.θ)
     @parallel (@idx size(scratch.η)) implicit_viscosity_seed!(
-        scratch.η, scratch.direct, τ̄, scratch.s, scratch.v, adjoint.P, scratch.vP,
-        scratch.feedback,
+        scratch.η, τ̄, scratch.s, scratch.v, adjoint.P, scratch.vP, scratch.feedback,
     )
+    # vertices: η̄v = (∂τ/∂ηv)ᵀ τ̄ / (1 − F), then τ̄ += (∂ηv/∂τ)ᵀ η̄v by reversing the vertex
+    # viscosity, and P̄ += (∂ηv/∂P)ᵀ η̄v by reversing the interpolation of P to the vertex
+    τ̄_v = (adjoint.τ.xx_v, adjoint.τ.yy_v, adjoint.τ.xy)
+    @parallel (@idx size(scratch.ηv)) implicit_vertex_viscosity_seed!(
+        scratch.ηv, τ̄_v, scratch.s_v, scratch.feedback_v,
+    )
+    copyto!(scratch.ηv_seed, scratch.ηv)
+    reverse_vertex_viscosity!(
+        scratch, stokes, phase_ratios, scratch.vertex_args[], rheology, cutoff, τ̄_v; air_phase,
+    )
+    P̄ = viscosity_pressure_adjoint(args, stokes, adjoint.P)
+    if !isnothing(P̄)
+        @. scratch.ηv_seed = scratch.vP_v * scratch.ηv
+        enzyme_reverse_pointwise!(
+            vertex_pressure_point!, size(scratch.ηv),
+            (scratch.Pv => scratch.ηv_seed, stokes.P => P̄, periodic_dims(stokes) => nothing),
+        )
+    end
     return nothing
 end
 
@@ -651,12 +701,9 @@ function compute_viscosity_feedback!(F, v, s)
 end
 
 # η̄ = (∂τ/∂η)ᵀ τ̄ / (1 − F), then τ̄ += (∂η/∂τ)ᵀ η̄ and P̄ += (∂η/∂P)ᵀ η̄, at one center.
-# `direct` holds the part of (∂τ/∂η)ᵀ τ̄ that reaches the center through the vertex stresses.
-@parallel_indices (I...) function implicit_viscosity_seed!(
-        η̄, direct, τ̄, s, v, P̄, vP, F,
-    )
+@parallel_indices (I...) function implicit_viscosity_seed!(η̄, τ̄, s, v, P̄, vP, F)
     @inbounds begin
-        seed = direct[I...]
+        seed = zero(eltype(η̄))
         for k in eachindex(s)
             seed += s[k][I...] * τ̄[k][I...]
         end
@@ -667,5 +714,31 @@ end
         end
         P̄[I...] += vP[I...] * seed
     end
+    return nothing
+end
+
+function reverse_vertex_viscosity!(
+        scratch, stokes, phase_ratios, args_v, rheology, cutoff, τ̄_v; air_phase,
+    )
+    enzyme_reverse_pointwise!(
+        compute_viscosity_kernel_point!, size(scratch.ηv),
+        vertex_viscosity_point_args(
+            scratch, stokes, phase_ratios, args_v, rheology, cutoff, τ̄_v, scratch.ηv_seed;
+            air_phase,
+        ),
+    )
+    return nothing
+end
+
+# The pressure the vertex viscosity reads: P interpolated as in `vertex_viscosity_args`.
+@inline function vertex_pressure_point!(Pv, P, periodic, I::Vararg{Integer, 2})
+    @inbounds Pv[I...] = local_viscosity_args_vertex((; P), periodic, I...).P
+    return nothing
+end
+
+# η̄v = (∂τ/∂ηv)ᵀ τ̄ / (1 − F) at one vertex.
+@parallel_indices (I...) function implicit_vertex_viscosity_seed!(η̄, τ̄, s, F)
+    @inbounds η̄[I...] = (s[1][I...] * τ̄[1][I...] + s[2][I...] * τ̄[2][I...] +
+        s[3][I...] * τ̄[3][I...]) / (1 - F[I...])
     return nothing
 end

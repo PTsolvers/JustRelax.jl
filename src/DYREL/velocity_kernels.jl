@@ -401,7 +401,7 @@ end
         dirichlet,
     ) where {T}
     compute_PH_residual_V_point!(
-        Rx, Ry, Vx, Vy, P, ΔPψ, τxx, τyy, τxy, ρgx, ρgy, _di_center, _di_vertex, dt, i, j,
+        Rx, Ry, Vx, Vy, P, ΔPψ, τxx, τyy, τxy, ρgx, ρgy, _di_center, _di_vertex, dt, dirichlet, i, j,
     )
     return nothing
 end
@@ -423,6 +423,7 @@ end
         _di_center,
         _di_vertex,
         dt,
+        dirichlet,
         i::Integer, j::Integer,
     ) where {T}
     # See the overload above: cell-centred fields wrap, the vertex field `τxy` does not.

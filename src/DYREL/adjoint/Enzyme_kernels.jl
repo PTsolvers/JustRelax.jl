@@ -102,6 +102,8 @@ function enzyme_compute_PH_residual_V!(
             _di.center => nothing,
             _di.vertex => nothing,
             free_surface_dt => nothing,
+            # no interior Dirichlet velocities in the adjoint (see `check_adjoint_support`)
+            JustRelax.parse_velocity_dirichlet((;), Val(2)) => nothing,
         ),
     )
     return nothing

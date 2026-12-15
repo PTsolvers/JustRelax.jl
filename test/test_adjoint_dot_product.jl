@@ -361,6 +361,7 @@ end
             @parallel (@idx ni) JR2K.compute_PH_residual_V!(
                 stokes.R.Rx, stokes.R.Ry, @velocity(stokes)..., stokes.P, stokes.ΔPψ,
                 @stress(stokes)..., ρg..., ϕ, grid._di.center, grid._di.vertex, dt * free_surface,
+                VelocityBoundaryConditions().dirichlet,
             )
             return nothing
         end

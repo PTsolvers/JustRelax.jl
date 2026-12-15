@@ -74,7 +74,7 @@ function configure_adjoint_penalty!(dyrel, stokes, phases, rock, rheology, grid,
         throw(ArgumentError("local adjoint penalty must be finite and nonnegative"))
     Gershgorin_Stokes2D_SchurComplement!(
         dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy,
-        stokes.viscosity.η, dyrel.γ_eff, phases, rock, rheology, grid.di, dt,
+        stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phases, rock, rheology, grid.di, dt,
         free_surface ? ρg[end] : nothing,
     )
     update_dτV_α_β!(dyrel)

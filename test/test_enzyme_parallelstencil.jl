@@ -160,10 +160,11 @@ end
 _momentum_residual!(stokes, ρg, ϕ, grid) = @parallel (@idx size(stokes.P)) JustRelax2D.compute_PH_residual_V!(
     stokes.R.Rx, stokes.R.Ry, stokes.V.Vx, stokes.V.Vy, stokes.P, stokes.ΔPψ,
     stokes.τ.xx, stokes.τ.yy, stokes.τ.xy, ρg..., ϕ, grid._di.center, grid._di.vertex, 0.0,
+    VelocityBoundaryConditions().dirichlet,
 )
 
 function _continuity_residual_objective!(stokes, adjoint, dyrel, rheology, phases, ϕ, grid, dt)
-    JustRelax2D.compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phases, ϕ, 1.0, dt)
+    JustRelax2D.compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phases, ϕ, 1.0, dt, 0)
     JustRelax2D.compute_∇V_strain_rate_RP!(
         stokes, dyrel, rheology, phases, ϕ, grid._di, size(stokes.P), dt, false
     )

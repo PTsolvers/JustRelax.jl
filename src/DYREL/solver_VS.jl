@@ -47,7 +47,7 @@ function _solve_VariationalDYREL!(
     solve_section = solve_begin!(timer, "solve_VariationalDYREL!", () -> @synchronize, stokes)
     adjoint && isnothing(stokes_ad) &&
         throw(ArgumentError("adjoint = true requires AdjointStokesArrays as the second argument"))
-    adjoint && check_adjoint_support(Val(N), igg)
+    adjoint && check_adjoint_support(Val(N), igg, velocity_dirichlet(flow_bcs))
     t0 = time_ns()
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)

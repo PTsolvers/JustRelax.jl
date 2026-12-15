@@ -323,15 +323,6 @@ end
 
 end
 
-@testset "Variational DYREL directional gravity" begin
-    stokes, result, _ = _full_volume_dyrel(
-        TEST_IGG; variational = true, hydrostatic = true, dipping_gravity = true
-    )
-
-    @test result.converged
-    @test all(isfinite, stokes.P)
-    @test all(isfinite, stokes.V.Vx)
-    @test all(isfinite, stokes.V.Vy)
 # Gravity tilted by 45° in the x-z plane: both buoyancy components drive the solve, so the
 # fluid at rest carries a hydrostatic pressure that changes along x as well as along y.
 function _test_directional_hydrostatics(stokes; atol_V = 1.0e-5)

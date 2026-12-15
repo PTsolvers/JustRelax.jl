@@ -182,7 +182,7 @@ end
         dirichlet,
     ) where {T}
     compute_PH_residual_V_point!(
-        Rx, Ry, Vx, Vy, P, ΔPψ, τxx, τyy, τxy, ρgx, ρgy, ϕ, _di_center, _di_vertex, dt, i, j,
+        Rx, Ry, Vx, Vy, P, ΔPψ, τxx, τyy, τxy, ρgx, ρgy, ϕ, _di_center, _di_vertex, dt, dirichlet, i, j,
     )
     return nothing
 end
@@ -205,6 +205,7 @@ end
         _di_center,
         _di_vertex,
         dt,
+        dirichlet,
         i::Integer, j::Integer,
     ) where {T}
     # Cell-centred fields are differenced with the wrapping stencil: a momentum row reaches the
@@ -276,7 +277,7 @@ end
     compute_DR_residual_update_V_point!(
         Rx, Ry, Vx, Vy, dVxdτ, dVydτ, P, θc, τxx, τyy, τxy, ρgx, ρgy,
         Dx, Dy, αVx, αVy, βVx, βVy, dτVx, dτVy, ϕ, _di_center, _di_vertex,
-        dt, i, j,
+        dt, dirichlet, i, j,
     )
     return nothing
 end
@@ -307,6 +308,7 @@ end
         _di_center,
         _di_vertex,
         dt,
+        dirichlet,
         i::Integer,
         j::Integer,
     ) where {T}

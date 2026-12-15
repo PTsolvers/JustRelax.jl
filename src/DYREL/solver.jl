@@ -590,14 +590,20 @@ end
 
 # The adjoint differentiates the 2D kernels point by point, and its reverse pass adds into
 # neighbouring cells, which would need a summing halo exchange across ranks.
-function check_adjoint_support(::Val{N}, igg) where {N}
+function check_adjoint_support(::Val{N}, igg, dirichlet = ()) where {N}
     N == 2 || throw(ArgumentError("the adjoint DYREL solver is implemented in 2D only"))
     nprocs = hasproperty(igg, :nprocs) ? igg.nprocs : 1
     nprocs == 1 || throw(
         ArgumentError("the adjoint DYREL solver does not support MPI yet (nprocs = $nprocs)")
     )
+    all(no_dirichlet, dirichlet) || throw(
+        ArgumentError("the adjoint DYREL solver does not support interior Dirichlet velocities")
+    )
     return nothing
 end
+
+no_dirichlet(::JustRelax.AbstractDirichletBoundaryCondition{Nothing, Nothing}) = true
+no_dirichlet(_) = false
 
 function update_stress_halo!(stokes::JustRelax.StokesArrays, ::Val{2}, linear_viscosity)
     if linear_viscosity

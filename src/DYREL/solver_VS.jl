@@ -48,7 +48,6 @@ function _solve_VariationalDYREL!(
     adjoint && isnothing(stokes_ad) &&
         throw(ArgumentError("adjoint = true requires AdjointStokesArrays as the second argument"))
     adjoint && check_adjoint_support(Val(N), igg, velocity_dirichlet(flow_bcs))
-    t0 = time_ns()
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
     reject_free_surface_bcs(flow_bcs, "solve_VariationalDYREL!")
@@ -411,9 +410,6 @@ function _solve_VariationalDYREL!(
     if !converged && igg.me == 0
         @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax
     end
-    # forward wall time; @parallel launches and the residual norms synchronize, so the device is idle here
-    time = (time_ns() - t0) / 1.0e9
-
     # The adjoint linearizes around the converged state, so it runs before the plastic pressure
     # correction is absorbed into P and before τ_o is overwritten. ϕ and the masks stay frozen.
     adjoint && !converged && error(
@@ -463,7 +459,7 @@ function _solve_VariationalDYREL!(
 
     solve_end!(timer, solve_section, () -> @synchronize, converged, iter)
 
-    out = (; err_evo_it, err_evo_V, err_evo_P, err_evo_tot, err, iter, converged, time, err0)
+    out = (; err_evo_it, err_evo_V, err_evo_P, err_evo_tot, err, iter, converged, err0)
     return adjoint ? (; out..., adjoint = adjoint_out) : out
 
 end

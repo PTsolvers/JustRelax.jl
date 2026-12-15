@@ -316,17 +316,6 @@ function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_rati
     return nothing
 end
 
-# Mean of the finite viscosities over the rock cells, across all ranks. Eliminated (air) cells
-# are left out: they are not part of the solve, and their weak viscosity would shrink the
-# penalty of the whole domain.
-function rock_mean_viscosity(η, ϕ::JustRelax.RockRatio)
-    # count every global cell once, so the mean does not depend on the domain decomposition
-    weight = owned_cells(η) .& isfinite.(η) .& (ϕ.center .> 0)
-    count = sum_mpi(weight)
-    iszero(count) && return one(eltype(η))
-    return sum_mpi((ηᵢ, w) -> w ? ηᵢ : zero(ηᵢ), η, weight) / count
-end
-
 # `ηb` holds the same material quantity as the full-volume solver: the rock fraction
 # reaches the continuity equation through the assembled residual (see
 # `variational_continuity_residual`), not through its coefficients.

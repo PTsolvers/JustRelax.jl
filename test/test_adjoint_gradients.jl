@@ -227,7 +227,7 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         @test stats.stokes_ad === stokes_ad
         @test stats.converged && stats.err < stats.ϵ ≤ stats.err0
         @test stats.sweeps > 0
-        @test result.time > 0 && stats.time > 0 && stats.time_sensitivities > 0
+        @test stats.time > 0 && stats.time_sensitivities > 0
     end
 
     @testset "adjoint DYREL state" begin

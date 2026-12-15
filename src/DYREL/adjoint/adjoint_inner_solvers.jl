@@ -96,8 +96,14 @@ function AdjointDR(stokes_ad, dyrel, maskV, maskRi, periodic, constitutive_scrat
     amplification = if isnothing(constitutive_scratch)
         nothing
     else
-        F = constitutive_scratch.feedback
-        max.(one(eltype(F)), abs.(inv.(1 .- F)))
+        (; feedback, feedback_v) = constitutive_scratch
+        amplify(F) = max(one(F), abs(inv(1 - F)))
+        # a cell also takes the amplification of its four vertices, whose stresses relax with it
+        v = feedback_v
+        @views max.(
+            amplify.(feedback), amplify.(v[1:(end - 1), 1:(end - 1)]), amplify.(v[2:end, 1:(end - 1)]),
+            amplify.(v[1:(end - 1), 2:end]), amplify.(v[2:end, 2:end]),
+        )
     end
     dr = AdjointDR(
         (stokes_ad.λV.Vx, stokes_ad.λV.Vy), (stokes_ad.V.Vx, stokes_ad.V.Vy), dyrel, masks,

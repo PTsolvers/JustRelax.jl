@@ -187,8 +187,6 @@ function _solve_DYREL!(
     _di = grid._di
     ni = size(stokes.P)
 
-    igg.me == 0 && @printf("\n######## Running forward Stokes solver (DYREL) ########\n")
-
     residuals = @residuals(stokes.R)
     fields = dyrel_fields(dyrel, dim)
     # the residual norms (viscosity included) and the Rayleigh quotient count each overlap entry on

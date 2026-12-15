@@ -123,6 +123,30 @@ recomputes them from the current viscosity instead.
 
 *Error history of one plastic time step of the 32 × 32 shear-band benchmark, each solver measured by its own convergence criterion against the tolerance 10⁻⁶ (dashed).*
 
+### Unconverged solves
+
+The keyword `allow_unconverged` sets what a Stokes solver does when it stops at its iteration
+limit without reaching the tolerance. It applies to `solve!`, `solve_VariationalStokes!`,
+`solve_DYREL!`, and `solve_VariationalDYREL!`:
+
+| Value | Behavior |
+|---|---|
+| `true` (default) | Warns with the final residuals and returns; `stokes` holds the unconverged solution. |
+| `false` | Throws an error with the final residuals. |
+
+In MPI runs the warning is printed on rank 0 only, and the error is thrown on every rank.
+
+In both cases the solver has already updated `stokes`. With the default, a time loop continues
+from the unconverged solution, so check the `converged` field of the returned `NamedTuple`
+where accuracy matters, or stop the run at the first failed solve:
+
+```julia
+out = solve!(
+    stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, dt, igg;
+    kwargs = (; iterMax = 50.0e3, nout = 500, allow_unconverged = false)
+)
+```
+
 ## Reference
 
 Räss, L., Utkin, I., Duretz, T., Omlin, S., and Podladchikov, Y. Y. (2022).

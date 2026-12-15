@@ -34,7 +34,7 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `free_surface = false`: factor θ of the free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time.
 - `b_width = (4, 4, 0)`: halo width used when overlapping communication and computation.
 - `verbose = true`: print convergence progress.
-- `allow_unconverged = false`: warn instead of throwing an error when the iterations stop at `iterMax` without converging.
+- `allow_unconverged = true`: warn when the iterations stop at `iterMax` without converging; `false` throws an error instead.
 
 The returned `NamedTuple` includes `converged`.
 
@@ -64,7 +64,7 @@ function _solve!(
         b_width = (4, 4, 0),
         verbose = true,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     )
 
@@ -232,7 +232,7 @@ function _solve!(
         verbose = true,
         free_surface = false,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     )
 
@@ -467,7 +467,7 @@ function _solve!(
         b_width = (4, 4, 0),
         verbose = true,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     )
 

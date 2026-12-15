@@ -154,8 +154,8 @@ function flatten_solver_kwargs(kwargs)
     return merge(bundle, Base.structdiff(options, (; kwargs = bundle)))
 end
 
-# Called after a solver leaves its iteration loop: throws if the solver did not meet its
-# tolerance, or warns instead when `allow_unconverged = true`. `converged` and `errors` must be
+# Called after a solver leaves its iteration loop: if the solver did not meet its tolerance,
+# warns when `allow_unconverged = true` and throws otherwise. `converged` and `errors` must be
 # global (MPI-reduced) values, so that every rank takes the same branch.
 function check_convergence(
         converged::Bool, allow_unconverged::Bool, solver, iter, errors::NamedTuple, tolerances::NamedTuple, igg
@@ -163,9 +163,8 @@ function check_convergence(
     converged && return nothing
     fmt(nt) = join(("$k = $(@sprintf("%1.3e", v))" for (k, v) in pairs(nt)), ", ")
     msg = "$solver did not converge in $(Int(iter)) iterations: $(fmt(errors)) " *
-        "(tolerances: $(fmt(tolerances))). Pass `allow_unconverged = true` to continue " *
-        "with the unconverged solution."
+        "(tolerances: $(fmt(tolerances)))."
     allow_unconverged || error(msg)
-    igg.me == 0 && @warn msg
+    igg.me == 0 && @warn "$msg Continuing with the unconverged solution; pass `allow_unconverged = false` to throw an error instead."
     return nothing
 end

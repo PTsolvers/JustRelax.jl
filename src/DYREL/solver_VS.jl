@@ -34,7 +34,7 @@ function _solve_VariationalDYREL!(
         free_surface = false,
         surface_pressure = nothing,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     ) where {N}
 

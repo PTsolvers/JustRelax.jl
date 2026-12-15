@@ -56,7 +56,7 @@ instability.
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
 - `b_width`: Halo width used to overlap communication with computation. Default: `(4, 4, 0)`.
-- `allow_unconverged`: Warn instead of throwing an error when the iterations stop at `iterMax` without converging; the returned `NamedTuple` includes `converged`. Default: `false`.
+- `allow_unconverged`: If `true`, warn when the iterations stop at `iterMax` without converging; if `false`, throw an error. The returned `NamedTuple` includes `converged`. Default: `true`.
 
 Options may be passed either as plain keywords or bundled as a single
 `kwargs = (; ...)` NamedTuple.
@@ -96,7 +96,7 @@ function _solve_VS!(
         free_surface = false,
         surface_pressure = nothing,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     )
 

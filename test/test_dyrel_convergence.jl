@@ -238,9 +238,11 @@ end
     @testset "iteration limit" begin
         # one Powell-Hestenes pass, or one residual check, cannot meet the tolerance
         for (pseudo_transient, cap) in ((false, (; iterMax_PH = 1)), (true, (; iterMax = 100)))
-            @test_throws "did not converge" @suppress run_steps(igg, steps[1:1]; pseudo_transient, options = cap)
+            @test_throws "did not converge" @suppress run_steps(
+                igg, steps[1:1]; pseudo_transient, options = (; cap..., allow_unconverged = false)
+            )
             r = @test_logs (:warn, r"did not converge") match_mode = :any run_steps(
-                igg, steps[1:1]; pseudo_transient, options = (; cap..., allow_unconverged = true)
+                igg, steps[1:1]; pseudo_transient, options = cap
             )
             @test !r.converged[1]
         end

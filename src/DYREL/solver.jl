@@ -43,7 +43,7 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `update_material`: Recompute viscosity and buoyancy from `rheology`. Set to `false` when
   those fields are prescribed by the caller. Default: `true`.
-- `allow_unconverged`: Warn instead of throwing an error when the Powell-Hestenes iterations stop at `iterMax_PH` or `total_iterMax` without reaching `dyrel.ϵ`; the returned `NamedTuple` includes `converged`. Default: `false`.
+- `allow_unconverged`: If `true`, warn when the Powell-Hestenes iterations stop at `iterMax_PH` or `total_iterMax` without reaching `dyrel.ϵ`; if `false`, throw an error. The returned `NamedTuple` includes `converged`. Default: `true`.
 
 Options may be passed either as plain keywords or bundled as a single
 `kwargs = (; ...)` NamedTuple.
@@ -107,7 +107,7 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
-- `allow_unconverged`: Warn instead of throwing an error when the Powell-Hestenes iterations stop at `iterMax_PH` or `total_iterMax` without reaching `dyrel.ϵ`; the returned `NamedTuple` includes `converged`. Default: `false`.
+- `allow_unconverged`: If `true`, warn when the Powell-Hestenes iterations stop at `iterMax_PH` or `total_iterMax` without reaching `dyrel.ϵ`; if `false`, throw an error. The returned `NamedTuple` includes `converged`. Default: `true`.
 
 Options may be passed either as plain keywords or bundled as a single
 `kwargs = (; ...)` NamedTuple.
@@ -151,7 +151,7 @@ function _solve_DYREL!(
         free_surface = false,
         update_material = true,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     ) where {N}
 

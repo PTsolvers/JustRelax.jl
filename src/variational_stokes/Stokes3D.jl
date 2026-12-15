@@ -32,7 +32,7 @@ connectivity rule the weights encode.
 - `nout`: Output frequency for residuals. Default: `500`.
 - `verbose`: Print iteration info. Default: `true`.
 - `b_width`: Halo width used to overlap communication with computation. Default: `(4, 4, 4)`.
-- `allow_unconverged`: Warn instead of throwing an error when the iterations stop at `iterMax` without converging; the returned `NamedTuple` includes `converged`. Default: `false`.
+- `allow_unconverged`: If `true`, warn when the iterations stop at `iterMax` without converging; if `false`, throw an error. The returned `NamedTuple` includes `converged`. Default: `true`.
 - `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
@@ -77,7 +77,7 @@ function _solve_VS!(
         free_surface = false,
         surface_pressure = nothing,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     ) where {N}
 

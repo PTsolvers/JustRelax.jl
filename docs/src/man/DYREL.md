@@ -97,6 +97,7 @@ solve_DYREL!(
         linear_viscosity     = true,
         viscosity_cutoff     = (-Inf, Inf),
         free_surface         = false,
+        allow_unconverged    = true,
     )
 );
 ```
@@ -110,7 +111,7 @@ where the solver keyword arguments are:
 - `verbose_DR` $\rightarrow$ print solver metrics during the inner Dynamic Relaxation loop.
 - `viscosity_relaxation` $\rightarrow$ relaxation coefficient $\nu$ for the viscosity, applied in log space: $\eta \leftarrow \eta_{old}^{1-\nu}\,\eta_{new}^{\nu}$, so stiffening and weakening by the same factor relax equally fast. `viscosity_relaxation=1` means no relaxation.
 - `linear_viscosity` $\rightarrow$ if the rheology is linear (viscosity will not be updated during the solver iterations).
-- `allow_unconverged` $\rightarrow$ if `false` (default), the solver throws an error when it stops at its iteration limit without converging; if `true`, it warns instead. The returned named tuple includes `converged`.
+- `allow_unconverged` $\rightarrow$ if `true` (default), the solver warns when it stops at its iteration limit without converging and returns the unconverged solution; if `false`, it throws an error. See [Unconverged solves](@ref).
 - `viscosity_cutoff` $\rightarrow$ viscosity is clamped so that `viscosity_cutoff[1]` $\leq \eta \leq$ `viscosity_cutoff[2]`.
 - `free_surface` $\rightarrow$ include the [free-surface stabilization](@ref "Free-surface stabilization") in the momentum residual, the vertical diagonal preconditioner `Dy` and its Gershgorin row bound. The default is `false`.
 - `anderson_PH` $\rightarrow$ depth $m$ of the Anderson acceleration of the Powell--Hestenes pressure update. The default `0` takes the plain update.

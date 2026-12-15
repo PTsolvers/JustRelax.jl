@@ -13,9 +13,9 @@ mutate their state container in place and return a named tuple of iteration coun
 residual histories.
 
 The Stokes solvers (`solve!`, `solve_VariationalStokes!`, `solve_DYREL!`,
-`solve_VariationalDYREL!`) throw an error when they stop at their iteration limit without
-converging (`check_convergence`, `src/common.jl`); `allow_unconverged = true` downgrades it to a
-rank-0 warning, e.g. for fixed-iteration performance runs. Their named tuple includes `converged`.
+`solve_VariationalDYREL!`) warn on rank 0 when they stop at their iteration limit without
+converging (`check_convergence`, `src/common.jl`); `allow_unconverged = false` throws an error
+instead. Their named tuple includes `converged`.
 
 ## Availability
 

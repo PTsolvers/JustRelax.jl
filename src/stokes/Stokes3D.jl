@@ -47,7 +47,7 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - `λ_relaxation = 1`: relaxation factor for the plastic multiplier; `1` means no relaxation.
 - `b_width = (4, 4, 4)`: halo width used when overlapping communication and computation.
 - `verbose = true`: print convergence progress.
-- `allow_unconverged = false`: warn instead of throwing an error when the iterations stop at `iterMax` without converging.
+- `allow_unconverged = true`: warn when the iterations stop at `iterMax` without converging; `false` throws an error instead.
 
 The returned `NamedTuple` includes `converged`.
 
@@ -88,7 +88,7 @@ function _solve!(
         b_width = (4, 4, 4),
         verbose = true,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     )
 
@@ -268,7 +268,7 @@ function _solve!(
         viscosity_cutoff = (-Inf, Inf),
         verbose = true,
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     )
 
@@ -492,7 +492,7 @@ function _solve!(
         λ_relaxation = 1,
         viscosity_cutoff = (-Inf, Inf),
         timer = nothing,
-        allow_unconverged = false,
+        allow_unconverged = true,
         kwargs...,
     ) where {N}
 

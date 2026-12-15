@@ -119,6 +119,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
     # `Blankenbach_Rheology.jl`. Its thermal diffusivity sets the diffusive
     # time-step limit.
     rheology = init_rheologies()
+    rheology_thermal = init_thermal_rheologies(rheology)
     κ = (rheology[1].Conductivity[1].k / (rheology[1].HeatCapacity[1].Cp * rheology[1].Density[1].ρ0))
     dt = dt_diff = 0.9 * min(di...)^2 / κ / 4.0 # diffusive CFL timestep limiter
     # ----------------------------------------------------
@@ -189,7 +190,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
 
     # Allocate pseudo-transient coefficients for thermal diffusion.
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.5 / √2.1
+        backend, rheology_thermal, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.5 / √2.1
     )
 
     # Use free-slip velocity boundaries and synchronize the velocity halos.
@@ -286,7 +287,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
             thermal,
             pt_thermal,
             thermal_bc,
-            rheology,
+            rheology_thermal,
             args,
             dt,
             grid;
@@ -299,7 +300,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
             )
         )
         subgrid_characteristic_time!(
-            subgrid_arrays, particles, dt₀, phase_ratios, rheology, thermal, stokes
+            subgrid_arrays, particles, dt₀, phase_ratios, rheology_thermal, thermal, stokes
         )
         @views dt₀[1, :] .= dt₀[2, :]
         @views dt₀[end, :] .= dt₀[end - 1, :]
@@ -334,8 +335,9 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
         # $$
         Urms_it = let
             velocity2vertex!(Vx_v, Vy_v, stokes.V.Vx, stokes.V.Vy)
-            @. Vx_v .= hypot.(Vx_v, Vy_v) # we reuse Vx_v to store the velocity magnitude
-            sqrt(sum(Vx_v .^ 2 .* prod(di)) / lx / ly) *
+            @. Vx_v = Vx_v^2 + Vy_v^2 # we reuse Vx_v to store the squared velocity magnitude
+            V2 = @views sum(Vx_v[1:(end - 1), 1:(end - 1)] .+ Vx_v[2:end, 1:(end - 1)] .+ Vx_v[1:(end - 1), 2:end] .+ Vx_v[2:end, 2:end]) / 4
+            sqrt(V2 * prod(di) / lx / ly) *
                 ((ly * rheology[1].Density[1].ρ0 * rheology[1].HeatCapacity[1].Cp) / rheology[1].Conductivity[1].k)
         end
         push!(Urms, Urms_it)

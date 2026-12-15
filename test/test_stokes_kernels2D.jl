@@ -919,7 +919,7 @@ quiet(f) = redirect_stdout(f, devnull)
         @test maximum(abs, Array(stokes.P)) < 1.0e-8
     end
 
-    @testset "phase-ratio form, regularised Drucker-Prager" begin
+    @testset "phase-ratio form, regularised Drucker-Prager, dt = $dt" for dt in (dt, Inf)
         C, ϕ, ηvp = 0.4, 30.0, 0.2
         pl = DruckerPrager_regularised(; C, ϕ, Ψ = 0.0, η_vp = ηvp)
         rheo_pl = SetMaterialParams(;

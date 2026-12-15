@@ -294,7 +294,7 @@ end
 
     # plastic volumetric change K * dt * sinϕ * sinψ
     K = get_bulk_modulus(rheology[1])
-    volume = isinf(K) ? 0.0 : K * dt * sinϕ * sinψ
+    volume = isinf(K * dt) ? 0.0 : K * dt * sinϕ * sinψ
     plastic_parameters = (; is_pl, C, sinϕ, cosϕ, η_reg, volume)
 
     if has_tensile_cap(rheology, 1)
@@ -309,7 +309,7 @@ end
         )
         # ε_vol_pl = -λ dQ/dP = λ sinψ, the rate the augmented pressure below is built from
         ε_vol_pl[I...] = λ[I...] * sinψ
-        θ[I...] = P[I...] + (isinf(K) ? 0.0 : K * dt * ε_vol_pl[I...])
+        θ[I...] = P[I...] + (isinf(K * dt) ? 0.0 : K * dt * ε_vol_pl[I...])
     end
 
     return nothing
@@ -348,7 +348,7 @@ end
 
     # plastic volumetric change K * dt * sinϕ * sinψ
     K = fn_ratio(get_bulk_modulus, rheology, phase)
-    volume = isinf(K) ? 0.0 : K * dt * sinϕ * sinψ
+    volume = isinf(K * dt) ? 0.0 : K * dt * sinϕ * sinψ
     plastic_parameters = (; is_pl, C, sinϕ, cosϕ, η_reg, volume)
 
     if has_tensile_cap(rheology, phase)
@@ -361,7 +361,7 @@ end
         _compute_τ_nonlinear!(
             τ, τII, τ_old, ε, ε_pl, P, Pf, ηij, η_vep, λ, dτ_r, _Gdt, plastic_parameters, I...
         )
-        @inbounds θ[I...] = P[I...] + (isinf(K) ? 0.0 : K * dt * λ[I...] * sinψ)
+        @inbounds θ[I...] = P[I...] + (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * sinψ)
     end
 
     return nothing
@@ -943,7 +943,7 @@ const STRESS_PASSES_3D = (Val(:yz), Val(:xz), Val(:xy), Val(:center))
         end
         η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
         # augmented pressure: -K dt λ dQdP  (≡ K dt λ sinψ for DP)
-        Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
     end
 
     return nothing
@@ -1084,7 +1084,7 @@ end
         end
         @inbounds τII[I...] = τII_ij
         @inbounds η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
-        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
     end
 
     return nothing
@@ -1231,7 +1231,7 @@ end
 
         @inbounds τII[I...] = τII_ij
         @inbounds η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
-        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
     end
 
     return nothing

@@ -149,18 +149,45 @@ end
         rheology, phase_ratios_center, phase_ratios_vertex, λ_relaxation, dt,
         periodic, diagnostics,
     )
+    compute_stress_DYREL_point!(
+        τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I...,
+    )
+    return nothing
+end
 
-    Base.@propagate_inbounds @inline av(A) = sum(JustRelax2D._gather(A, I...)) / 4
+# Pointwise form of the 2D kernel: the vertex and the center update at `I`, as separate functions
+# so the update can be evaluated, or differentiated, one point at a time.
+@inline function compute_stress_DYREL_point!(
+        τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I::Vararg{Integer, 2},
+    )
+    compute_stress_DYREL_vertex!(
+        τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I...,
+    )
+    all(I .≤ size(phase_ratios_center)) && compute_stress_DYREL_center!(
+        τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I...,
+    )
+    return nothing
+end
 
-    ni = size(phase_ratios_center)
-
-    ## VERTEX CALCULATION
+@inline function compute_stress_DYREL_vertex!(
+        τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I::Vararg{Integer, 2},
+    )
     # The cell stencil of a vertex wraps across a periodic seam instead of degenerating onto the
     # cells on one side of it, so both copies of the seam plane see the same material.
     @inbounds begin
         # Masked points skip the stencil loads and get the zero solution.
         τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, _, λ_I, = if valid_stress(ϕ, Val(:vertex), I...)
-            Ic = clamped_indices(ni, periodic, I...)
+            Ic = clamped_indices(size(phase_ratios_center), periodic, I...)
             τij_o = τ_ov[1][I...], τ_ov[2][I...], τ_ov[3][I...]
             εij = av_clamped(ε[1], Ic...), av_clamped(ε[2], Ic...), ε[3][I...]
             λvij = λv[I...]
@@ -182,37 +209,43 @@ end
         τ_v[1][I...], τ_v[2][I...], τ_v[3][I...] = τxx_I, τyy_I, τxy_I
         stores_diagnostics(diagnostics) && (ε_pl[3][I...] = εxy_pl)
         λv[I...] = λ_I
-
-        ## CENTER CALCULATION
-        if all(I .≤ ni)
-            τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, τII_I, λ_I, ΔPψ_I, ηvep_I, ε_vol_pl_I = if valid_stress(ϕ, Val(:center), I...)
-                τij_o = τ_o[1][I...], τ_o[2][I...], τ_o[3][I...]
-                εij = ε[1][I...], ε[2][I...], av(ε[3])
-                λij = λ[I...]
-                ηij = η[I...]
-                Pij = P[I...]
-                Pfij = sample_Pf(Pf, getindex, Pij, I...)
-                EII = EII_pl[I...]
-                ratio = viscosity_phase_ratio(air_phase, phase_ratios_center[I...])
-                sol = compute_local_stress(εij, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EII, Pfij)
-                update_center_θc_and_viscosity!(viscosity_update, η, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, sol[9], I...)
-                sol
-            else
-                empty_stress_solution(eltype(P), Val(2))
-            end
-            # update arrays
-            τ[1][I...], τ[2][I...], τ[3][I...] = τxx_I, τyy_I, τxy_I
-            if stores_diagnostics(diagnostics)
-                ε_pl[1][I...], ε_pl[2][I...] = εxx_pl, εyy_pl
-                ε_vol_pl[I...] = ε_vol_pl_I
-                τII[I...] = τII_I
-                η_vep[I...] = ηvep_I
-            end
-            λ[I...] = λ_I
-            ΔPψ[I...] = ΔPψ_I
-        end
     end
+    return nothing
+end
 
+@inline function compute_stress_DYREL_center!(
+        τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I::Vararg{Integer, 2},
+    )
+    Base.@propagate_inbounds @inline av(A) = sum(JustRelax2D._gather(A, I...)) / 4
+    @inbounds begin
+        τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, τII_I, λ_I, ΔPψ_I, ηvep_I, ε_vol_pl_I = if valid_stress(ϕ, Val(:center), I...)
+            τij_o = τ_o[1][I...], τ_o[2][I...], τ_o[3][I...]
+            εij = ε[1][I...], ε[2][I...], av(ε[3])
+            λij = λ[I...]
+            ηij = η[I...]
+            Pij = P[I...]
+            Pfij = sample_Pf(Pf, getindex, Pij, I...)
+            EII = EII_pl[I...]
+            ratio = viscosity_phase_ratio(air_phase, phase_ratios_center[I...])
+            sol = compute_local_stress(εij, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EII, Pfij)
+            update_center_θc_and_viscosity!(viscosity_update, η, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, sol[9], I...)
+            sol
+        else
+            empty_stress_solution(eltype(P), Val(2))
+        end
+        # update arrays
+        τ[1][I...], τ[2][I...], τ[3][I...] = τxx_I, τyy_I, τxy_I
+        if stores_diagnostics(diagnostics)
+            ε_pl[1][I...], ε_pl[2][I...] = εxx_pl, εyy_pl
+            ε_vol_pl[I...] = ε_vol_pl_I
+            τII[I...] = τII_I
+            η_vep[I...] = ηvep_I
+        end
+        λ[I...] = λ_I
+        ΔPψ[I...] = ΔPψ_I
+    end
     return nothing
 end
 

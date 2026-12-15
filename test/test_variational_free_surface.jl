@@ -113,6 +113,7 @@ function solve!(m, igg)
             m.rheology, m.args, 1.0, igg;
             air_phase = 1,
             iterMax = 100.0e3,
+            allow_unconverged = false,
             iterMin = 10,
             nout = 2000,
             viscosity_cutoff = (1.0e-8, 1.0e8),

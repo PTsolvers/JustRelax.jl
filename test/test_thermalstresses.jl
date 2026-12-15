@@ -376,6 +376,7 @@ function main2D(igg; nx = 32, ny = 32, do_vtk = false)
             igg;
             kwargs = (;
                 iterMax = 100.0e3,
+                allow_unconverged = false,
                 free_surface = true,
                 nout = 5.0e3,
                 viscosity_cutoff = cutoff_visc,

@@ -236,6 +236,7 @@ function thermal_convection2D(igg; ar = 8, ny = 16, nx = ny * 8, thermal_perturb
             igg;
             kwargs = (;
                 iterMax = 150.0e3,
+                allow_unconverged = false,
                 nout = 1.0e3,
                 viscosity_cutoff = viscosity_cutoff,
             )

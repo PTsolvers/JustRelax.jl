@@ -20,6 +20,17 @@ end
 # `!==`, not `!=`: a prescribed value of 0.0 compares equal to `false`
 @inline do_bc(bc) = any(x -> x !== false, values(bc))
 
+# Splits `bc` into one set of faces per direction, the other faces set to `false`. Faces of
+# different directions share edge and corner ghost cells: one kernel launch per direction, in this
+# order, gives them a value that does not depend on the thread schedule.
+@inline function directional_bcs(bc)
+    off = map(_ -> false, bc)
+    vertical = merge(off, NamedTuple{(:bot, :top)}(bc))
+    x = merge(off, NamedTuple{(:left, :right)}(bc))
+    haskey(bc, :front) || return vertical, x
+    return vertical, merge(off, NamedTuple{(:front, :back)}(bc)), x
+end
+
 """
     thermal_bcs!(thermal, bcs::TemperatureBoundaryConditions)
     thermal_bcs!(T::AbstractArray, bcs::TemperatureBoundaryConditions)
@@ -48,9 +59,15 @@ end
 function thermal_bcs!(T::AbstractArray, bcs::TemperatureBoundaryConditions)
     n = bc_index(T)
 
-    do_bc(bcs.constant_value) && (@parallel (@idx n) dirichlet_boundary!(T, bcs.constant_value))
-    do_bc(bcs.no_flux) && (@parallel (@idx n) free_slip!(T, bcs.no_flux))
-    do_bc(bcs.periodic) && (@parallel (@idx n) periodic_boundary!(T, bcs.periodic))
+    foreach(directional_bcs(bcs.constant_value)) do bc
+        do_bc(bc) && (@parallel (@idx n) dirichlet_boundary!(T, bc))
+    end
+    foreach(directional_bcs(bcs.no_flux)) do bc
+        do_bc(bc) && (@parallel (@idx n) free_slip!(T, bc))
+    end
+    foreach(directional_bcs(bcs.periodic)) do bc
+        do_bc(bc) && (@parallel (@idx n) periodic_boundary!(T, bc))
+    end
 
     return nothing
 end
@@ -95,8 +112,13 @@ function _flow_bcs!(bcs, V, async::Bool = false)
         no_slip!(V..., bcs.no_slip)
     end
     # free slip boundary conditions
-    do_bc(bcs.free_slip) && (@parallel_async (@idx n) free_slip!(V..., bcs.free_slip))
-    do_bc(bcs.periodic) && (@parallel_async (@idx n) periodic_boundary!(V..., bcs.periodic))
+    # in 2D each component has ghost cells in one direction only, so its faces share none
+    foreach(length(V) == 2 ? (bcs.free_slip,) : directional_bcs(bcs.free_slip)) do bc
+        do_bc(bc) && (@parallel_async (@idx n) free_slip!(V..., bc))
+    end
+    foreach(directional_bcs(bcs.periodic)) do bc
+        do_bc(bc) && (@parallel_async (@idx n) periodic_boundary!(V..., bc))
+    end
     async || @synchronize
 
     return nothing

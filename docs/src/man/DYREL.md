@@ -197,8 +197,8 @@ The 3D variational path requires a uniform, nonperiodic grid. Its shear stresses
 live on `yz`, `xz`, and `xy` edges. The Gershgorin diagonal and row bound use
 the Maxwell viscosity `η / (1 + η / (G * dt))` at cell centers and each shear
 edge, with the phase ratios and harmonic creep-viscosity averages used by the
-stress update. On a wall, the average uses viscosities extrapolated to the wall from
-the cells next to it, except across a viscosity jump. Bulk elasticity enters through `ηb = Kb * dt` and `γ_eff`.
+stress update, [extrapolated to the walls](@ref "Viscosity at the shear-stress nodes").
+Bulk elasticity enters through `ηb = Kb * dt` and `γ_eff`.
 
 Standard `solve_DYREL!` remains available for unweighted problems.
 
@@ -212,13 +212,11 @@ independent of the `free_surface` stabilization keyword and requires
 for the mask operator, prescribed-field extension, and update lifecycle.
 
 A velocity row whose preconditioner diagonal comes out zero is decoupled from
-its neighbours and is preconditioned with the identity. A diagonal that comes
-out negative or non-finite is not: it means the free-surface term is large
-enough to invert the row, or that a degenerate phase sample produced a
-non-finite viscosity, and it is propagated as `NaN` so the solve reports a
-failure rather than continuing with an arbitrary substitute. Reaching it with
-`free_surface = true` indicates the timestep is too large for the density
-contrast at the surface.
+its neighbors and is preconditioned with the identity. A diagonal that comes
+out negative or non-finite is not: it means that a degenerate phase sample produced an
+invalid viscosity, and it is propagated as `NaN` so the solve reports a
+failure rather than continuing with an arbitrary substitute. The free-surface
+stabilization cannot cause it, because its diagonal contribution is never negative.
 
 See [variational Stokes](./variational_stokes.md) for marker-chain ordering,
 mask construction, and the mathematical reference.

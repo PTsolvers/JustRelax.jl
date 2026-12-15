@@ -76,14 +76,15 @@ halo-exchanged once before the loop and after each viscosity update.
 Convergence is checked every `nout` iterations on
 
 ```
-errs = (‖Rx‖ / √((nx_g()-2)*(ny_g()-1)), ‖Ry‖ / √((nx_g()-1)*(ny_g()-2)), ‖RP‖ / √(nx_g()*ny_g()))
-err  = maximum(errs)
+err = max(maximum(rms.(R_momentum)) * lx / σ, rms(RP) * lx / V)
 ```
 
-with `‖·‖` a global (`norm_mpi`) L2 norm. The loop stops when `err/err_it1 < ϵ_rel` or
-`err < ϵ_abs`, both from `pt_stokes`, after at least `iterMin` iterations. Some methods
-normalize instead by the pressure range and `grid.max_li`; the linear methods use a
-`while iter < 2 || (...)` guard rather than `iterMin`.
+with `rms` a global root mean square over the updated entries (`masked_rms_mpi`), and the
+stress scale `σ` and velocity scale `V` from `residual_scales` (`src/Utils.jl`), which DYREL
+shares. The loop stops when `rel_err < ϵ_rel` or `err < ϵ_abs`, both from `pt_stokes`;
+`rel_err` keeps the scales of the first check, so it measures the drop of the residuals alone.
+The method with phase ratios runs at least `iterMin` iterations; the linear methods use a
+`while iter < 2 || (...)` guard instead.
 
 ## `solve_VariationalStokes!` — free surface via a rock-ratio mask
 

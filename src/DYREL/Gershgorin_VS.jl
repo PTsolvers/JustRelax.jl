@@ -26,9 +26,9 @@ end
 #
 # A diagonal of exactly zero is a legitimate mask-boundary row that `isvalid_*` accepts but whose
 # neighbouring stress weights all vanish; it carries no coupling, so the identity is the right
-# preconditioner for it. A negative or non-finite diagonal is not legitimate — it means either a
-# degenerate viscosity sample or an FSSA term large enough to invert the row — and is propagated as
-# `NaN`, the same signal `free_surface_pseudotime` raises, rather than silently replaced by 1.
+# preconditioner for it. A negative or non-finite diagonal is not legitimate — it means a
+# degenerate viscosity sample, since the FSSA term is ≥ 0 — and is propagated as `NaN`, the same
+# signal `free_surface_pseudotime` raises, rather than silently replaced by 1.
 Base.@propagate_inbounds @inline function set_preconditioner!(D, λmaxV, diagonal, row_sum, i, j)
     if diagonal > zero(diagonal)
         D[i, j] = diagonal

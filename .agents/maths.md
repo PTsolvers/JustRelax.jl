@@ -210,7 +210,9 @@ and boundary closure, not with a uniform-grid claim.
 
 Ghost/physical boundary conditions, periodic seam wrapping, clamped interpolation,
 and MPI halos complete the stencil. A clamped material average is not a field
-boundary condition. Masked differences in
+boundary condition. Viscosity averages at shear nodes on a wall extrapolate the cell values to
+the wall (`wall_sum`, [StressKernels.jl](../src/stokes/StressKernels.jl)); clamping alone is
+first order there. Masked differences in
 [variational MiniKernels.jl](../src/variational_stokes/MiniKernels.jl) difference
 the sampled products `ϕ A`, so in general `D(ϕ A) != ϕ D(A)`. Preserve both the
 weight's location and active-row policy. WENO advection in

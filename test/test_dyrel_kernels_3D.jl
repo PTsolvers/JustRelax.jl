@@ -44,6 +44,19 @@ end
     return nothing
 end
 
+# Coefficients of an affine normal-momentum residual `residual(Vh, Vn, θdt)` (host arrays in,
+# host residual out): the diagonal entry of each normal row and the absolute row sum over the
+# horizontal velocities `Vh`.
+function fssa_coefficients(residual, Vh, Vn, θdt)
+    bump(A, I) = (B = copy(A); B[I] += 1; B)
+    R = residual(Vh, Vn, θdt)
+    a_n = [residual(Vh, bump(Vn, I + oneunit(I)), θdt)[I] - R[I] for I in CartesianIndices(R)]
+    a_h = sum(eachindex(Vh)) do d
+        sum(I -> abs.(residual(Base.setindex(Vh, bump(Vh[d], I), d), Vn, θdt) - R), CartesianIndices(Vh[d]))
+    end
+    return a_n, a_h
+end
+
 @testset "DYREL 3D kernels" begin
     ni = 4, 3, 5
     dt = 1.0
@@ -251,9 +264,10 @@ end
 
         foreach(A -> fill!(A, 0.0), (ρg..., stokes.P, stokes.ΔPψ, θc, @stress(stokes)...))
         stokes.V.Vz .= 2.0
+        # ρg decreasing upward: the stabilizing sign of the free-surface term
         ρg[3] .= PTArray(backend)(
             [
-                k for _ in 1:nx, _ in 1:ny, k in 1:nz
+                -k for _ in 1:nx, _ in 1:ny, k in 1:nz
             ]
         )
         @parallel (@idx local_ni) JR3K.compute_PH_residual_V!(
@@ -268,7 +282,7 @@ end
             stokes.P, stokes.ΔPψ, @stress(stokes)..., ρg...,
             grid._di.center, grid._di.vertex, 0.5, no_dirichlet,
         )
-        expected_correction = 2.0 * grid._di.center[3] * 0.5
+        expected_correction = -2.0 * grid._di.center[3] * 0.5
         @test Array(stokes.R.Rx) ≈ Array(PH_unstabilized[1])
         @test Array(stokes.R.Ry) ≈ Array(PH_unstabilized[2])
         @test Array(stokes.R.Rz) ≈ Array(PH_unstabilized[3]) .+ expected_correction
@@ -301,6 +315,50 @@ end
         @test Array(stokes.R.Rx) ≈ Array(DR_unstabilized[1])
         @test Array(stokes.R.Ry) ≈ Array(DR_unstabilized[2])
         @test Array(stokes.R.Rz) ≈ Array(DR_unstabilized[3]) .+ expected_correction
+    end
+
+    # The normal residual coefficient of the stabilization term is minus the diagonal increment,
+    # vanishes where ρg increases upward, scales with θ, and the horizontal couplings sum to the
+    # Gershgorin row-sum increment.
+    @testset "free-surface stabilization operator" begin
+        xv, yv, zv = [0.0, 0.1, 0.3, 0.6, 1.0], [0.0, 0.4, 0.55, 1.0], [0.0, 0.2, 0.35, 0.6, 1.0]
+        local_ni = nx, ny, nz = length(xv) - 1, length(yv) - 1, length(zv) - 1
+        grid = Geometry(PTArray(backend), xv, yv, zv)
+        stokes = StokesArrays(backend, local_ni)
+        ρgz_h = [sin(1.3 * i - 0.9 * j + 0.7 * k) + 0.1 * k for i in 1:nx, j in 1:ny, k in 1:nz]
+        ρg = @zeros(local_ni...), @zeros(local_ni...), PTArray(backend)(ρgz_h)
+        faces = (left = true, right = true, front = true, back = true, top = true, bot = true)
+        no_dirichlet = VelocityBoundaryConditions(; free_slip = faces, no_slip = map(!, faces)).dirichlet
+
+        function residual((Vx, Vy), Vz, θdt)
+            foreach((A, B) -> A .= PTArray(backend)(B), @velocity(stokes), (Vx, Vy, Vz))
+            @parallel (@idx local_ni) JR3K.compute_PH_residual_V!(
+                @residuals(stokes.R)..., @velocity(stokes)...,
+                stokes.P, stokes.ΔPψ, @stress(stokes)..., ρg...,
+                grid._di.center, grid._di.vertex, θdt, no_dirichlet,
+            )
+            return Array(stokes.R.Rz)
+        end
+
+        θdt = 0.7
+        Vx, Vy, Vz = map(A -> rand(size(A)...), @velocity(stokes))
+        R0, R1 = residual((Vx, Vy), Vz, 0.0), residual((Vx, Vy), Vz, θdt)
+        @test residual((Vx, Vy), Vz, θdt / 2) - R0 ≈ (R1 - R0) / 2
+        a_n, a_h = fssa_coefficients(residual, (Vx, Vy), Vz, θdt)
+
+        Dz0 = ones(nx, ny, nz - 1)
+        row0 = 3 .* Dz0
+        Dz, λz = PTArray(backend)(Dz0), PTArray(backend)(row0 ./ Dz0)
+        JR3K.apply_free_surface_diagonal!(Dz, λz, ρg[3], grid.di.center, θdt)
+        Dz, row = Array(Dz), Array(λz) .* Array(Dz)
+        c_fs = Dz - Dz0
+        @test a_n ≈ -c_fs
+        @test row - row0 ≈ c_fs + a_h
+        @test all(>(0), a_h)
+        unstable = diff(ρgz_h; dims = 3) .> 0
+        @test any(unstable) && !all(unstable)
+        @test all(iszero, a_n[unstable]) && all(iszero, c_fs[unstable])
+        @test all(>(0), c_fs[.!unstable])
     end
 
     elasticity = ConstantElasticity(; G = 1.0, Kb = 5.0)

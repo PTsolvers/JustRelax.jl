@@ -931,13 +931,13 @@ else
         Ly = ni2[2] * dy2
         ρg0 = 2.5
         # hydrostatic pressure balances the uniform part of the body force; the shear stress
-        # is linear in space and the density varies with depth
+        # is linear in space and the density increases with depth (a stabilizing gradient)
         fill_dev!(stokes.P, (i, j) -> ρg0 * (Ly - (j - 0.5) * dy2))
         fill_dev!(stokes.τ.xy, (i, j) -> 0.3 * (j - 1) * dy2 + 0.2 * (i - 1) * dx2)
         fill_dev!(stokes.V.Vx, (i, j) -> 0.1 * sin(i + j))
         fill_dev!(stokes.V.Vy, (i, j) -> 0.1 * cos(i - 2j))
         ρgx = @zeros(ni2...)
-        ρgy = copyto!(@zeros(ni2...), [ρg0 * (1 + 0.04 * j^2) for i in 1:ni2[1], j in 1:ni2[2]])
+        ρgy = copyto!(@zeros(ni2...), [ρg0 * (1 + 0.04 * (ni2[2] + 1 - j)^2) for i in 1:ni2[1], j in 1:ni2[2]])
         ητ = copyto!(@zeros(ni2...), [1.0 + 0.5 * mod(i + 2j, 3) for i in 1:ni2[1], j in 1:ni2[2]])
         return stokes, ρgx, ρgy, ητ
     end
@@ -1017,7 +1017,7 @@ else
             # The Vy row is advanced implicitly in the surface-loading term Vy ∂(ρg)/∂y Δt:
             #   (Vy' - Vy) η/ηdτ = R + Vy' ∂(ρg)/∂y Δt, and the stored residual uses Vy.
             for i in 1:nx2, j in 1:(ny2 - 1)
-                g = (ρ[i, j + 1] - ρ[i, j]) / dy2
+                g = min((ρ[i, j + 1] - ρ[i, j]) / dy2, 0)
                 ηf = (η[i, j] + η[i, j + 1]) / 2
                 Vy, Vy′ = V0[2][i + 1, j + 1], V[2][i + 1, j + 1]
                 @test (Vy′ - Vy) * ηf / ηdτ ≈ R0[2][i, j] + Vy′ * g * dt
@@ -1101,9 +1101,10 @@ else
 
         @testset "free-surface stabilization and face mass" begin
             # No stress or pressure: the Vz row is R = -ϕ.Vz ⟨fz⟩ plus the implicit buoyancy term
-            # Vz ∂(ϕ fz)/∂z dt, and the update divides by max(ϕ.Vz, 0.1) ⟨ητ⟩ - ηdτ ∂(ϕ fz)/∂z dt.
+            # Vz min(∂(ϕ fz)/∂z, 0) dt, and the update divides by
+            # max(ϕ.Vz, 0.1) ⟨ητ⟩ - ηdτ min(∂(ϕ fz)/∂z, 0) dt.
             ηdτ, ητ0, ϕVz = 0.3, 2.0, 0.05
-            fz_h = [1 + 0.1i + 0.3k^2 for i in 1:nx, j in 1:ny, k in 1:nz]
+            fz_h = [1 + 0.1i + 0.3(nz - k)^2 for i in 1:nx, j in 1:ny, k in 1:nz]
             ϕ = full_rock_ratio()
             ϕ.Vz .= ϕVz
             ρg = (@zeros(ni...), @zeros(ni...), copyto!(@zeros(ni...), fz_h))
@@ -1120,7 +1121,7 @@ else
                 expected_V = copy(Vz0)
                 for I in CartesianIndices(Rz)
                     i, j, k = Tuple(I)
-                    ∂ρg∂z = (fz_h[i, j, k + 1] - fz_h[i, j, k]) / dz
+                    ∂ρg∂z = min((fz_h[i, j, k + 1] - fz_h[i, j, k]) / dz, 0)
                     expected_R[I] = -ϕVz * (fz_h[i, j, k] + fz_h[i, j, k + 1]) / 2 +
                         Vz0[i + 1, j + 1, k + 1] * ∂ρg∂z * dt
                     expected_V[i + 1, j + 1, k + 1] +=

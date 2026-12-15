@@ -3,6 +3,8 @@
 #
 #   julia --project=miniapps --startup-file=no miniapps/Adjoint2D/benchmark/AdjointEfficiency2D.jl
 #
+# An optional argument sets `adjoint_kwargs` for every case, e.g. "(; diagonal = :probed)".
+#
 # The backend is the `isCUDA` switch of helpers.jl. The non-associated case selects its own
 # backend from `JULIA_JUSTRELAX_BACKEND`, so set both to the same backend.
 #
@@ -10,7 +12,9 @@
 # Efficiency  = (forward + adjoint wall time) / forward wall time (Ghelichkhan et al., 2024).
 # The first adjoint step of each case compiles and is not measured.
 
-using JustRelax, ImplicitGlobalGrid, Printf, Statistics
+using JustRelax, Printf, Statistics # JustRelax re-exports ImplicitGlobalGrid
+
+const ADJOINT_KWARGS = isempty(ARGS) ? (;) : eval(Meta.parse(only(ARGS)))::NamedTuple
 
 # Each case file sets up its own backend and kernels, so it gets a module of its own.
 function load_case(file)
@@ -31,18 +35,21 @@ const CASES = (
         name = "linear sinking block", n = 64, file = "SinkingBlock2D_adjoint.jl",
         run = (case, igg, n) -> case.sinking_block2D(
             igg; ar = 1, nx = n, ny = n, nt = 4, plot_results = false, verbose = false,
+            adjoint_kwargs = ADJOINT_KWARGS,
         ),
     ),
     (
         name = "Drucker–Prager shear band", n = 64, file = "ShearBand2D_adjoint_materials.jl",
         run = (case, igg, n) -> case.shear_band2D_adjoint_materials(
             igg; nx = n, adjoint_steps = 4, plot_results = false, verbose = false,
+            adjoint_kwargs = ADJOINT_KWARGS,
         ),
     ),
     (
         name = "associated Drucker–Prager", n = 64, file = "ShearBand2D_adjoint_materials.jl",
         run = (case, igg, n) -> case.shear_band2D_adjoint_materials(
             igg; nx = n, adjoint_steps = 4, plot_results = false, verbose = false,
+            adjoint_kwargs = ADJOINT_KWARGS,
             rheology = case.material_shear_band_rheology(;
                 parameters = map(p -> merge(p, (; Ψ = p.ϕ)), case.material_shear_band_parameters()),
             ),
@@ -53,7 +60,9 @@ const CASES = (
         # 32² do not converge in the forward.
         name = "non-associated plasticity", n = 16, file = "../NonAssociatedPlasticity2D_adjoint.jl",
         run = (case, igg, n) -> map(1:4) do _
-            out = case.non_associated_plasticity_adjoint(igg; nx = n, ny = n, verbose = false)
+            out = case.non_associated_plasticity_adjoint(
+                igg; nx = n, ny = n, verbose = false, adjoint_kwargs = ADJOINT_KWARGS,
+            )
             out.converged || error(out.message)
             out.result
         end,

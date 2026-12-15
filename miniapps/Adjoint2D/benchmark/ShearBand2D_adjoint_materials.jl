@@ -178,6 +178,7 @@ function shear_band2D_adjoint_materials(
         rheology = material_shear_band_rheology(),
         final_rheology = nothing,
         η_multiplier = nothing,
+        adjoint_kwargs = (;),
     )
     η_multiplier = adjoint_device_multiplier(η_multiplier)
     ni = nx, ny
@@ -273,6 +274,7 @@ function shear_band2D_adjoint_materials(
             adjoint = run_adjoint,
             observation,
             gradients = run_adjoint ? gradients : (;),
+            adjoint_kwargs,
         )
         result = solve_VariationalDYREL!(
             stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, step_rheology, args,

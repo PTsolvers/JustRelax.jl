@@ -59,6 +59,7 @@ function sinking_block2D(
         solver_ϵ = 1.0e-6,
         verbose = true,
         nt = 1,
+        adjoint_kwargs = (;),
     )
 
     # Nondimensional domain ------------------------------
@@ -178,6 +179,7 @@ function sinking_block2D(
             η_multiplier = η_multiplier,
             adjoint = adjoint,
             observation = observation,
+            adjoint_kwargs,
         )
         result = solve_VariationalDYREL!(
             stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid,

@@ -14,10 +14,10 @@
 # deviatoric term once, in the stress divergence taken by the momentum kernels below.
 function compute_∇V_strain_rate_RP!(
         stokes, dyrel, rheology, phase_ratios, ϕ::JustRelax.RockRatio, _di, ni, dt, do_strain_rate = true;
-        ΔT = nothing, melt_fraction = nothing, kwargs...,
+        ΔT = nothing, melt_fraction = nothing, air_phase::Integer = 0, kwargs...,
     )
     if ndims(stokes.P) == 3
-        return compute_variational_kinematics3D!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, do_strain_rate, ΔT, melt_fraction)
+        return compute_variational_kinematics3D!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, do_strain_rate, ΔT, melt_fraction, air_phase)
     end
     @parallel_async (@idx ni .+ 1) compute_∇V_strain_rate_RP!(
         @strain(stokes)...,
@@ -32,6 +32,7 @@ function compute_∇V_strain_rate_RP!(
         _di.velocity...,
         rheology,
         phase_ratios.center,
+        air_phase,
         ΔT,
         melt_fraction,
         dt,
@@ -57,6 +58,7 @@ end
         _di_vy,
         rheology,
         phase_ratio,
+        air_phase,
         ΔT,
         melt_fraction,
         dt,
@@ -107,7 +109,7 @@ end
                 # do_strain_rate = false before the pressure update so it reflects the final
                 # velocity.
                 RP[i, j] = variational_continuity_residual(
-                    _RP_cell(P[i, j], P0[i, j], div_ij, Q[i, j], ηb[i, j], dt, rheology, phase_ratio, ΔT, melt_fraction, i, j),
+                    _RP_cell(P[i, j], P0[i, j], div_ij, Q[i, j], ηb[i, j], dt, rheology, phase_ratio, air_phase, ΔT, melt_fraction, i, j),
                     ϕ.center[i, j],
                 )
             else

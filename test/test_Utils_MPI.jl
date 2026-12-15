@@ -2,7 +2,7 @@ push!(LOAD_PATH, "..")
 
 using Test
 using JustRelax, JustRelax.JustRelax2D
-import JustRelax.JustRelax2D: norm_mpi, masked_norm_mpi, sum_mpi, owned_cells, masked_count_mpi, masked_rms_mpi
+import JustRelax.JustRelax2D: norm_mpi, masked_norm_mpi, sum_mpi, mean_mpi, owned_cells, masked_count_mpi, masked_rms_mpi
 using MPI
 
 igg = IGG(init_global_grid(4, 4, 1; init_MPI = true, select_device = false)...)
@@ -58,6 +58,7 @@ end
         nsel = masked_count_mpi(mask, "A")
         @test nsel == length(Gs)
         @test masked_rms_mpi(mask, A, nsel) ≈ sqrt(sum(abs2, Gs) / length(Gs))
+        trim == (0, 0) && @test mean_mpi(A) ≈ sum(G) / length(G)
     end
 end
 

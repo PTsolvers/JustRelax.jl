@@ -259,17 +259,17 @@ Base.@propagate_inbounds @inline _ηve_center(η, phase_center, rheology, dt, i,
 # kernel does; the Gershgorin bound only holds for the operator it is actually built from.
 Base.@propagate_inbounds @inline function _ηve_yz(η, phase_yz, rheology, dt, ni, periodic, i, j, k)
     Ic = clamped_indices(ni, periodic, i, j, k)
-    return _ηve(harm_inv_clamped_yz(Reciprocal(η), Ic...), rheology, phase_yz[i, j, k], dt)
+    return _ηve(harm_clamped_yz(η, Ic...), rheology, phase_yz[i, j, k], dt)
 end
 
 Base.@propagate_inbounds @inline function _ηve_xz(η, phase_xz, rheology, dt, ni, periodic, i, j, k)
     Ic = clamped_indices(ni, periodic, i, j, k)
-    return _ηve(harm_inv_clamped_xz(Reciprocal(η), Ic...), rheology, phase_xz[i, j, k], dt)
+    return _ηve(harm_clamped_xz(η, Ic...), rheology, phase_xz[i, j, k], dt)
 end
 
 Base.@propagate_inbounds @inline function _ηve_xy(η, phase_xy, rheology, dt, ni, periodic, i, j, k)
     Ic = clamped_indices(ni, periodic, i, j, k)
-    return _ηve(harm_inv_clamped_xy(Reciprocal(η), Ic...), rheology, phase_xy[i, j, k], dt)
+    return _ηve(harm_clamped_xy(η, Ic...), rheology, phase_xy[i, j, k], dt)
 end
 
 @parallel_indices (i, j, k) function _Gershgorin_Stokes3D_SchurComplement!(

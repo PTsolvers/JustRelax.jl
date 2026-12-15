@@ -32,6 +32,8 @@ end
 import JustRelax.JustRelax3D as JR3
 import JustRelax.JustRelax2D as JR2
 
+include("helpers_wall_viscosity.jl")
+
 # The kernels are called from the CPU modules directly, and the 3D variational solver has
 # no GPU implementation.
 @static if ENV["JULIA_JUSTRELAX_BACKEND"] !== "CPU"
@@ -152,8 +154,6 @@ else
 
     # √(½(τxx² + τyy² + τzz²) + τyz² + τxz² + τxy²)
     invariant(t) = sqrt(0.5 * (t[1]^2 + t[2]^2 + t[3]^2) + t[4]^2 + t[5]^2 + t[6]^2)
-    harmonic(xs...) = length(xs) / sum(inv, xs)
-    cl(i, n) = clamp(i, 1, n)
 
     ## 1. Divergence and strain rate ---------------------------------------------------------
 
@@ -607,11 +607,11 @@ else
             @test Pc[I] == Array(Pin)[I]
         end
 
-        # Edge viscosity is the harmonic mean of the four cells sharing the edge, clamped
-        # onto the domain at the boundary.
-        ηyz(i, j, k) = harmonic((η[i, cl(j + dj, ny), cl(k + dk, nz)] for dj in -1:0, dk in -1:0)...)
-        ηxz(i, j, k) = harmonic((η[cl(i + di, nx), j, cl(k + dk, nz)] for di in -1:0, dk in -1:0)...)
-        ηxy(i, j, k) = harmonic((η[cl(i + di, nx), cl(j + dj, ny), k] for di in -1:0, dj in -1:0)...)
+        # Edge viscosity is the harmonic mean of the four cells sharing the edge, extrapolated
+        # to the walls.
+        ηyz(i, j, k) = wall_harm(η, [(0, dj, dk) for dj in -1:0, dk in -1:0], (i, j, k))
+        ηxz(i, j, k) = wall_harm(η, [(di, 0, dk) for di in -1:0, dk in -1:0], (i, j, k))
+        ηxy(i, j, k) = wall_harm(η, [(di, dj, 0) for di in -1:0, dj in -1:0], (i, j, k))
         # `vs_stress!` is launched over `ni .+ 1`, so this covers every edge entry,
         # including those on the far boundary planes.
         for (n, ηe, active) in ((1, ηyz, active_yz), (2, ηxz, active_xz), (3, ηxy, active_xy))
@@ -856,7 +856,7 @@ else
                     @test all(A -> iszero(A[I]), τ)
                 end
             end
-            ηv(i, j) = harmonic((η[cl(i + di, nx2), cl(j + dj, ny2)] for di in -1:0, dj in -1:0)...)
+            ηv(i, j) = wall_harm(η, [(di, dj) for di in -1:0, dj in -1:0], (i, j))
             @test all(
                 active2_v(I.I...) ?
                     isapprox(τxy[I], maxwell(ηv(I.I...), εxy[I], τo_xy[I]); rtol = 1.0e-10) :

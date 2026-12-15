@@ -62,7 +62,11 @@ pt_step(τ, τo, ε, η, G, dt, θ) = (θ * τ + 2η * ε + η * τo / (G * dt))
 vertex_cells(ni, i, j) =
     [(ic, jc) for ic in (i - 1, i), jc in (j - 1, j) if 1 ≤ ic ≤ ni[1] && 1 ≤ jc ≤ ni[2]]
 vmean(A, i, j) = mean(A[c...] for c in vertex_cells(size(A), i, j))
-vharm(A, i, j) = (cs = vertex_cells(size(A), i, j); length(cs) / sum(inv(A[c...]) for c in cs))
+# means of the viscosity, extrapolated to the walls
+include("helpers_wall_viscosity.jl")
+const VERTEX_OFFSETS = [(di, dj) for di in (-1, 0), dj in (-1, 0)]
+ηmean(η, i, j) = wall_mean(η, VERTEX_OFFSETS, (i, j))
+ηharm(η, i, j) = wall_harm(η, VERTEX_OFFSETS, (i, j))
 # mean of the four vertices of cell (i, j)
 cmean(A, i, j) = mean(@view A[i:(i + 1), j:(j + 1)])
 
@@ -326,7 +330,7 @@ end
         @test Array(τyy) ≈ pt_step.(τyy_c, τyy_o, εyy_c, η_c, G_c, dt, θ)
         # shear stress on vertices uses the arithmetic mean of the adjacent cells' η and G
         τxy_ref = [
-            pt_step(τxy_v[i, j], τxy_ov[i, j], εxy_v[i, j], vmean(η_c, i, j), vmean(G_c, i, j), dt, θ)
+            pt_step(τxy_v[i, j], τxy_ov[i, j], εxy_v[i, j], ηmean(η_c, i, j), vmean(G_c, i, j), dt, θ)
                 for i in 1:(nx + 1), j in 1:(ny + 1)
         ]
         @test Array(τxy) ≈ τxy_ref
@@ -545,7 +549,7 @@ end
             for j in 1:(ny + 1), i in 1:(nx + 1)
                 phase1 = w_v[i, j] == 1
                 G, K, C, ϕ, ψ, ηvp = phase1 ? (G1, K1, C1, ϕ1, ψ1, ηvp1) : (G2, K2, C2, ϕ2, ψ2, ηvp2)
-                ηe = ηve(vharm(η_c, i, j), G, dt)
+                ηe = ηve(ηharm(η_c, i, j), G, dt)
                 ε_ve = (vmean(εxx_c, i, j), vmean(εyy_c, i, j), εxy_v[i, j]) .+
                     (vmean(τxx_o, i, j), vmean(τyy_o, i, j), τxy_ov[i, j]) ./ (2G * dt)
                 τM = 2ηe .* ε_ve
@@ -802,7 +806,7 @@ end
         @parallel (@idx ni .+ 1) JR2K.compute_τ!(τxx, τyy, τxy, dev(εxx_c), dev(εyy_c), dev(εxy_v), dev(η_c), θ)
         @test Array(τxx) ≈ @. (θ * τxx_c + 2η_c * εxx_c) / (θ + 1)
         @test Array(τyy) ≈ @. (θ * τyy_c + 2η_c * εyy_c) / (θ + 1)
-        τxy_ref = [(θ * τxy_v[i, j] + 2vmean(η_c, i, j) * εxy_v[i, j]) / (θ + 1) for i in 1:(nx + 1), j in 1:(ny + 1)]
+        τxy_ref = [(θ * τxy_v[i, j] + 2ηmean(η_c, i, j) * εxy_v[i, j]) / (θ + 1) for i in 1:(nx + 1), j in 1:(ny + 1)]
         @test Array(τxy) ≈ τxy_ref
     end
 end

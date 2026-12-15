@@ -25,16 +25,18 @@ difference between the largest and smallest value over the same interval:
 
 | Grid | ``Nu`` | Error | ``Nu`` range | ``V_{\mathrm{rms}}`` | Error | ``V_{\mathrm{rms}}`` range | Wall time |
 |---|---|---|---|---|---|---|---|
-| 32 × 32 | 4.834 | −1.04 % | 0.086 | 43.01 | +0.33 % | 0.066 | 4.4 min |
-| 48 × 48 | 4.853 | −0.65 % | 0.066 | 43.05 | +0.44 % | 0.028 | 9.7 min |
-| 64 × 64 | 4.856 | −0.57 % | 0.053 | 43.06 | +0.46 % | 0.023 | 20 min |
+| 32 × 32 | 4.850 | −0.70 % | 0.089 | 42.83 | −0.08 % | 0.069 | 5.9 min |
+| 48 × 48 | 4.873 | −0.24 % | 0.057 | 42.88 | +0.04 % | 0.029 | 11 min |
+| 64 × 64 | 4.881 | −0.06 % | 0.060 | 42.89 | +0.06 % | 0.020 | 21 min |
 
 The flow is steady over the last 500 Myr: ``V_{\mathrm{rms}}`` varies by less
-than 0.1 %, and the ``Nu`` range is step-to-step noise from the transfer of
+than 0.2 %, and the ``Nu`` range is step-to-step noise from the transfer of
 particle temperatures to the grid, without a trend. The ``Nu`` error decreases
-with resolution. ``V_{\mathrm{rms}}`` converges to a value about 0.5 % above
-the published one: the difference between successive grids falls from 0.05
-to 0.007 while the error does not decrease. Wall times are for 3 CPU threads.
+with resolution. ``V_{\mathrm{rms}}`` is within 0.1 % of the published value
+on all three grids. At this level the particle runs also drift slowly: means
+over 250 Myr windows vary by about ±0.05 % with a period of about 1000 Myr, so
+the ``V_{\mathrm{rms}}`` differences between the grids are not resolved. Wall
+times are for 3 CPU threads and include compilation.
 The diffusive time-step limit makes the number of steps grow as ``n^2``
 (1293 steps on the 32 × 32 grid, 5171 on the 64 × 64 grid).
 
@@ -93,6 +95,11 @@ The material parameters are defined in
 ``k = 5`` W/m/K, ``c_p = 1250`` J/kg/K and ``\eta = 10^{23}`` Pa s. With
 ``\Delta T = 1000`` K across a ``1000`` km box, the thermal diffusivity is
 ``\kappa = 10^{-6}`` m²/s and ``Ra = \rho_0 g \alpha \Delta T H^3 / (\kappa \eta) = 10^4``.
+The benchmark uses the Boussinesq approximation: only the buoyancy uses the
+temperature-dependent density ``\rho_0 (1 - \alpha (T - T_0))``. The heat
+equation and the subgrid diffusion use the constant reference density
+``\rho_0`` of `init_thermal_rheologies`, so that ``\kappa`` and ``Ra`` keep
+the values above everywhere in the box.
 
 ````julia
 include(joinpath(@__DIR__, "..", "..", "benchmarks", "stokes2D", "Blankenbach2D", "Blankenbach_Rheology.jl"))
@@ -160,6 +167,7 @@ The thermal diffusivity sets the diffusive time-step limit.
 
 ````julia
     rheology = init_rheologies()
+    rheology_thermal = init_thermal_rheologies(rheology)
     κ = (rheology[1].Conductivity[1].k / (rheology[1].HeatCapacity[1].Cp * rheology[1].Density[1].ρ0))
     dt = dt_diff = 0.9 * min(di...)^2 / κ / 4.0 # diffusive CFL timestep limiter
 ````
@@ -251,7 +259,7 @@ Allocate pseudo-transient coefficients for thermal diffusion.
 
 ````julia
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.5 / √2.1
+        backend, rheology_thermal, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.5 / √2.1
     )
 ````
 
@@ -391,7 +399,7 @@ solve. A solve that does not reach `ϵ` stops the run.
             thermal,
             pt_thermal,
             thermal_bc,
-            rheology,
+            rheology_thermal,
             args,
             dt,
             grid;
@@ -404,7 +412,7 @@ solve. A solve that does not reach `ϵ` stops the run.
             )
         )
         subgrid_characteristic_time!(
-            subgrid_arrays, particles, dt₀, phase_ratios, rheology, thermal, stokes
+            subgrid_arrays, particles, dt₀, phase_ratios, rheology_thermal, thermal, stokes
         )
         @views dt₀[1, :] .= dt₀[2, :]
         @views dt₀[end, :] .= dt₀[end - 1, :]

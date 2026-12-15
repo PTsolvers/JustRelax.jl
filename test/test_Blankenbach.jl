@@ -78,6 +78,7 @@ function main2D(igg; nx = 16, ny = 16, tmax = 9000.0)
 
     # Physical properties using GeoParams ----------------
     rheology = init_rheologies()
+    rheology_thermal = init_thermal_rheologies(rheology)
     κ = (rheology[1].Conductivity[1].k / (rheology[1].HeatCapacity[1].Cp * rheology[1].Density[1].ρ0))
     dt = dt_diff = 0.9 * min(di...)^2 / κ / 4.0 # diffusive CFL timestep limiter
     # ----------------------------------------------------
@@ -129,7 +130,7 @@ function main2D(igg; nx = 16, ny = 16, tmax = 9000.0)
 
     # PT coefficients for thermal diffusion -------------
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.5 / √2.1
+        backend, rheology_thermal, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.5 / √2.1
     )
 
     # Boundary conditions -------------------------------
@@ -197,7 +198,7 @@ function main2D(igg; nx = 16, ny = 16, tmax = 9000.0)
             thermal,
             pt_thermal,
             thermal_bc,
-            rheology,
+            rheology_thermal,
             args,
             dt,
             grid;
@@ -210,7 +211,7 @@ function main2D(igg; nx = 16, ny = 16, tmax = 9000.0)
             )
         )
         subgrid_characteristic_time!(
-            subgrid_arrays, particles, dt₀, phase_ratios, rheology, thermal, stokes
+            subgrid_arrays, particles, dt₀, phase_ratios, rheology_thermal, thermal, stokes
         )
         # Populate the ghost cells before interpolating to particles.
         @views dt₀[1, :] .= dt₀[2, :]
@@ -268,7 +269,7 @@ end
     (; converged, trms, Urms, Nu_top, Nu_bot) = @suppress main2D(igg; nx, ny, tmax = 6000.0)
     @test converged
     # Convection is statistically steady after 5000 Myr on this grid. Averaged over
-    # 5000-6000 Myr, the 16 × 16 grid gives Vrms ≈ 42.65 (-0.5 %) and Nu ≈ 4.75 (-2.8 %)
+    # 5000-6000 Myr, the 16 × 16 grid gives Vrms ≈ 42.76 (-0.2 %) and Nu ≈ 5.02 (+2.8 %)
     # against the steady state of Blankenbach et al. (1989); the average varies by
     # about 0.1 % with the random initial particle positions.
     window = 5000 .≤ trms .≤ 6000

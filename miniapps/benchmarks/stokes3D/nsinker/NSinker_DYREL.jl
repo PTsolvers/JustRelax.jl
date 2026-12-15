@@ -286,7 +286,7 @@ end
 
 # iterations against contrast; a cross marks a solve that stopped at the iteration cap
 function plot_iterations(figdir, Rs, variants, results)
-    fig = Figure(size = (700, 500))
+    fig = Figure(size = (950, 500))
     ax = Axis(
         fig[1, 1]; xscale = log10, yscale = log10, xlabel = "viscosity contrast R", ylabel = "DYREL iterations",
         yticks = [2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000], ytickformat = "{:d}",
@@ -298,7 +298,7 @@ function plot_iterations(figdir, Rs, variants, results)
         scatter!(ax, collect(Rs)[conv], its[conv]; color = Cycled(c))
         scatter!(ax, collect(Rs)[.!conv], its[.!conv]; color = Cycled(c), marker = :xcross, markersize = 15)
     end
-    axislegend(ax; position = :lt)
+    Legend(fig[1, 2], ax)
     save(joinpath(figdir, "NSinker_DYREL_iterations.png"), fig)
     return nothing
 end

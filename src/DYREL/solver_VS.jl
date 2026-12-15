@@ -146,7 +146,7 @@ function _solve_VariationalDYREL!(
         # one too, and the scalar `ρg[end]` path cannot evaluate a vector gravity
         compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
     end
-    @timed_section timer "pseudo-time-step update" DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface)
+    @timed_section timer "pseudo-time-step update" DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
     # reciprocal viscosity for the 3D edge harmonic means of the stress kernel, refreshed with η
     η_inv = N == 3 ? inv.(stokes.viscosity.η) : nothing
 
@@ -163,12 +163,12 @@ function _solve_VariationalDYREL!(
             @timed_section timer "material update" update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 
             # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
-            @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
+            @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args..., air_phase)
 
             @timed_section timer "stress" begin
                 # deviatoric stress, then a separate τII-viscosity refresh of η and, in 2D, of the vertex
                 # viscosity ηv that the 2D vertex stress uses, as in the non-variational solver
-                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_PH, dt; Pf = fluid_pressure(args, stokes.P), stress_buffers, η_inv)
+                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_PH, dt; Pf = fluid_pressure(args, stokes.P), stress_buffers, η_inv, air_phase)
                 errη = zero(ϵ)
                 if !linear_viscosity
                     copyto!(η_previous, stokes.viscosity.η)
@@ -248,7 +248,7 @@ function _solve_VariationalDYREL!(
                     # velocity updates would drive the free-surface-stabilization residual term against
                     # a dτ tuned for the plain viscous operator and diverge.
                     if !iszero(free_surface)
-                        Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end], dt * free_surface)
+                        Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end], dt * free_surface; air_phase)
                         update_dτV_α_β!(dyrel)
                         linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
                     end
@@ -262,7 +262,7 @@ function _solve_VariationalDYREL!(
                         iszero(iter % nout) && foreach(copyto!, residuals0, residuals)
 
                         # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
-                        @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
+                        @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args..., air_phase)
 
                         @timed_section timer "stress" begin
                             # deviatoric stress (2D vertex viscosity ηv, 3D edges via harm_clamped(η)) + separate τII-viscosity
@@ -272,9 +272,9 @@ function _solve_VariationalDYREL!(
                             # the keyword call statically dispatched.
                             Pf = fluid_pressure(args, stokes.P)
                             if iszero(iter % nout) || itPT > iterMax_DR
-                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(true))
+                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(true), air_phase)
                             else
-                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(false))
+                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(false), air_phase)
                             end
                             if !linear_viscosity
                                 update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
@@ -288,7 +288,7 @@ function _solve_VariationalDYREL!(
                         N == 3 && !linear_viscosity && (@. η_inv = inv(stokes.viscosity.η))
                         @timed_section timer "pseudo-time-step update" begin
                             if !linear_viscosity && viscosity_outgrew_bound(bound_viscosities(stokes, dim), η_bound)
-                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface)
+                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
                                 update_dτV_α_β!(dyrel)
                                 foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
                             end
@@ -351,7 +351,7 @@ function _solve_VariationalDYREL!(
                                 @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
 
                                 # Optimal pseudo-time steps - can be replaced by AD
-                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface)
+                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
                                 linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
 
                                 # Select dτ
@@ -367,7 +367,7 @@ function _solve_VariationalDYREL!(
                 @timed_section timer "pressure update" begin
                     # update pressure — refresh RP from the final velocity first (do_strain_rate = false leaves
                     # the strain-rate arrays untouched), otherwise the pressure correction lags one velocity update
-                    compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args...)
+                    compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args..., air_phase)
                     isnothing(anderson) || copyto!(anderson.f, stokes.P)
                     @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
                     # The uniform volumetric mode is fitted to what the local update above left behind, so RP
@@ -375,7 +375,7 @@ function _solve_VariationalDYREL!(
                     # Both the refresh and the relaxation are skipped where the mode carries no correction.
                     compliance = volumetric_mode ? volumetric_compliance_total(dyrel.ηb, ϕ, maskPi) : zero(eltype(dyrel.ηb))
                     if !iszero(compliance)
-                        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args...)
+                        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args..., air_phase)
                         relax_volumetric_mode!(stokes.P, stokes.R.RP, dyrel.ηb, maskP, pressure_relaxation, compliance; weight = maskPi)
                     end
                     # Anderson mixes the whole update of the pass, volumetric mode included

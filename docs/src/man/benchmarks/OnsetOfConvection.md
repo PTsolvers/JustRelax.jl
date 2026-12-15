@@ -39,7 +39,9 @@ wavelength for the sign of the velocity change over one time step.
 | Boundary conditions | Free slip on all four walls |
 | Time | 40 steps of ``2.5 \times 10^{-4}\,h^2/\kappa`` |
 
-Each step solves Stokes, then diffuses heat and advects the temperature (WENO5). The growth
+Each step solves Stokes, then diffuses heat and advects the temperature (WENO5). Only the
+buoyancy uses the temperature-dependent density; the heat equation uses ``\rho_0``
+(Boussinesq approximation). The growth
 rate is the slope of ``\log V_{\mathrm{rms}}`` over the second half of the run; the
 critical Rayleigh number is the zero crossing of the growth rate, interpolated linearly
 between the two bracketing runs.
@@ -62,22 +64,27 @@ Growth rate ``\sigma`` in units of ``\kappa/h^2``:
 
 | ``\mathrm{Ra}/\mathrm{Ra}_c`` | ``a = 1`` | analytical | ``a = \sqrt{2}`` | analytical |
 |---|---|---|---|---|
-| 0.8 | -3.976 | -3.948 | -3.004 | -2.961 |
-| 0.9 | -2.003 | -1.974 | -1.525 | -1.480 |
-| 1.1 | 1.940 | 1.974 | 1.433 | 1.480 |
-| 1.2 | 3.910 | 3.948 | 2.911 | 2.961 |
+| 0.8 | -3.856 | -3.948 | -2.910 | -2.961 |
+| 0.9 | -1.884 | -1.974 | -1.431 | -1.480 |
+| 1.1 | 2.059 | 1.974 | 1.527 | 1.480 |
+| 1.2 | 4.029 | 3.948 | 3.005 | 2.961 |
 
 Critical Rayleigh number:
 
 | Box | Numerical | Analytical | Difference |
 |---|---|---|---|
-| ``a = 1`` | 780.51 | ``8\pi^4`` = 779.27 | +0.16 % |
-| ``a = \sqrt{2}`` | 659.54 | ``27\pi^4/4`` = 657.51 | +0.31 % |
+| ``a = 1`` | 775.80 | ``8\pi^4`` = 779.27 | −0.45 % |
+| ``a = \sqrt{2}`` | 655.37 | ``27\pi^4/4`` = 657.51 | −0.32 % |
 
-The growth rates are shifted down by about ``0.03`` to ``0.05\,\kappa/h^2``, which
-moves the zero crossing to slightly larger Rayleigh numbers.
+The growth rates are shifted up by about ``0.04`` to ``0.09\,\kappa/h^2``, which
+moves the zero crossing to slightly smaller Rayleigh numbers. This is the first-order error
+of the time step: for ``a = 1``, halving the step reduces the difference in
+``\mathrm{Ra}_c`` from −0.45 % to −0.20 %, whereas it stays between −0.45 % and −0.50 %
+on grids of 16², 32² and 64² cells.
 
 ## Notes
 
-DYREL solver for Stokes, pseudo-transient heat diffusion, tolerance ``10^{-8}`` for both,
+DYREL solver for Stokes with tolerance ``10^{-8}``. Pseudo-transient heat diffusion, whose
+tolerance is an absolute residual in W/m³: it is set to ``10^{-8}\,k\,\Delta T / h^2``,
+because the residual of an unconverged step is only about ``10^{-9}`` W/m³ in these units.
 CPU backend, single process. Each run takes under a minute on a laptop CPU.

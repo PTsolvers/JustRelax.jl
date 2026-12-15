@@ -80,6 +80,15 @@ function convection_onset_DYREL(;
             Gravity = ConstantGravity(; g = g),
         ),
     )
+    # Boussinesq: the temperature dependence of the density enters only the buoyancy
+    rheology_thermal = (
+        SetMaterialParams(;
+            Phase = 1,
+            Density = ConstantDensity(; ρ = ρ0),
+            HeatCapacity = ConstantHeatCapacity(; Cp = Cp),
+            Conductivity = ConstantConductivity(; k = k),
+        ),
+    )
     # a single phase everywhere
     phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
     foreach(f -> fill!(getfield(phase_ratios, f).data, 1.0), fieldnames(typeof(phase_ratios)))
@@ -103,8 +112,9 @@ function convection_onset_DYREL(;
     update_halo!(@velocity(stokes)...)
 
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, Inf; ϵ = ϵ)
+    # the thermal tolerance is an absolute residual in W/m³: scale it with the conductive heat flow
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = ϵ, CFL = 0.5 / √2.1
+        backend, rheology_thermal, phase_ratios, args, dt, ni, di, li; ϵ = ϵ * k * ΔT / ly^2, CFL = 0.5 / √2.1
     )
     weno = WENO5(backend, Val(2), ni .+ 1)
     T_WENO, Vx_c, Vy_c = @zeros(ni...), @zeros(ni...), @zeros(ni...)
@@ -129,7 +139,7 @@ function convection_onset_DYREL(;
         it == nt && break
 
         heatdiffusion_PT!(
-            thermal, pt_thermal, thermal_bc, rheology, args, dt, grid;
+            thermal, pt_thermal, thermal_bc, rheology_thermal, args, dt, grid;
             kwargs = (; igg, phase = phase_ratios, iterMax = 50.0e3, nout = 10, verbose = false),
         )
         T_WENO .= @view(thermal.T[2:(end - 1), 2:(end - 1)])

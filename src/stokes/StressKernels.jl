@@ -574,19 +574,44 @@ Base.@propagate_inbounds @inline function harm_clamped_xy(A, i0, j0, k0, ic, jc,
     return 4 / (1 / A[i0, j0, kc] + 1 / A[ic, j0, kc] + 1 / A[i0, jc, kc] + 1 / A[ic, jc, kc])
 end
 
-# The same harmonic means from stored reciprocals `A_inv = 1 ./ A`: one division instead of five,
-# and bitwise equal to the above because the reciprocals and the summation order are the same.
-Base.@propagate_inbounds @inline function harm_inv_clamped_yz(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (A_inv[ic, j0, k0] + A_inv[ic, jc, k0] + A_inv[ic, j0, kc] + A_inv[ic, jc, kc])
+# Harmonic means of the reciprocals `A_inv = 1 ./ A`, with `A` extrapolated log-linearly by half a
+# cell onto the edges that lie on a wall, where the clamped indices of the two sides coincide.
+# Clamping alone samples the viscosity half a cell inside the wall; where it varies along the wall
+# normal, the pressure in the cells along the edges of the box then does not converge.
+Base.@propagate_inbounds @inline harm_inv_clamped_yz(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    harm_inv_wall((j, k) -> A_inv[ic, j, k], j0, jc, k0, kc, size(A_inv, 2), size(A_inv, 3))
+
+Base.@propagate_inbounds @inline harm_inv_clamped_xz(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    harm_inv_wall((i, k) -> A_inv[i, jc, k], i0, ic, k0, kc, size(A_inv, 1), size(A_inv, 3))
+
+Base.@propagate_inbounds @inline harm_inv_clamped_xy(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    harm_inv_wall((i, j) -> A_inv[i, j, kc], i0, ic, j0, jc, size(A_inv, 1), size(A_inv, 2))
+
+@inline function harm_inv_wall(a::F, p0, pc, q0, qc, np, nq) where {F}
+    Σ = a(p0, q0) + a(pc, q0) + a(p0, qc) + a(pc, qc)
+    (p0 == pc || q0 == qc) || return 4 / Σ
+    at(p, q) = a(p, q) * wall_factor(p -> a(p, q), p0, pc, np) * wall_factor(q -> a(p, q), q0, qc, nq)
+    return 4 / (at(p0, q0) + at(pc, q0) + at(p0, qc) + at(pc, qc))
 end
 
-Base.@propagate_inbounds @inline function harm_inv_clamped_xz(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (A_inv[i0, jc, k0] + A_inv[ic, jc, k0] + A_inv[i0, jc, kc] + A_inv[ic, jc, kc])
+# Factor that takes `a` from the center of the wall cell `c` to the wall. The slope is the smaller
+# one of the two nearest cell pairs, and zero if their signs differ, so that a material jump next
+# to the wall is not extrapolated.
+@inline function wall_factor(a::F, c0, c, n) where {F}
+    T = typeof(a(c))
+    (c0 == c && n > 2) || return one(T)
+    s = ifelse(c == 1, 1, -1)
+    r1, r2 = a(c) / a(c + s), a(c + s) / a(c + 2s)
+    (r1 - 1) * (r2 - 1) > 0 || return one(T)
+    return sqrt(r1 > 1 ? min(r1, r2) : max(r1, r2))
 end
 
-Base.@propagate_inbounds @inline function harm_inv_clamped_xy(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (A_inv[i0, j0, kc] + A_inv[ic, j0, kc] + A_inv[i0, jc, kc] + A_inv[ic, jc, kc])
+# `1 ./ A` evaluated on access
+struct Reciprocal{T}
+    A::T
 end
+Base.@propagate_inbounds Base.getindex(R::Reciprocal, I::Vararg{Integer, N}) where {N} = 1 / R.A[I...]
+Base.size(R::Reciprocal, d) = size(R.A, d)
 
 # Averages of one shear component onto the edge of another. Along the directions in which
 # both edges sit on vertices, or the averaged component sits on vertices, the raw indices

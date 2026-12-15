@@ -39,7 +39,7 @@ julia --project=miniapps --startup-file=no miniapps/DYREL3D/benchmarks/RunStokes
 
 ## Results
 
-![Burstedde benchmark at 32³ cells on the plane x = 0.484: numerical and analytical vertical velocity and pressure, and their absolute difference; the pressure error is concentrated at two upper edges of the box](../../assets/benchmark_burstedde_fields.png)
+![Burstedde benchmark at 32³ cells on the plane x = 0.484: numerical and analytical vertical velocity and pressure, and their absolute difference; the largest pressure errors are in the cells along two upper edges of the box](../../assets/benchmark_burstedde_fields.png)
 
 ![Burstedde L2 error against grid spacing for pressure and the three velocity components at 8³, 16³ and 32³ cells](../../assets/benchmark_burstedde_convergence.png)
 
@@ -47,14 +47,16 @@ Discrete L2 errors ``\sqrt{\sum e^2\,\Delta V}``:
 
 | Cells | ``P`` | ``v_x`` | ``v_y`` | ``v_z`` | DYREL iterations |
 |---|---|---|---|---|---|
-| 8³ | 2.18e-1 | 5.05e-2 | 4.67e-2 | 6.26e-2 | 1494 |
-| 16³ | 1.51e-1 | 1.92e-2 | 1.71e-2 | 2.17e-2 | 4210 |
-| 32³ | 7.76e-2 | 6.03e-3 | 5.30e-3 | 6.52e-3 | 9831 |
+| 8³ | 1.35e-1 | 2.90e-2 | 2.80e-2 | 3.66e-2 | 1573 |
+| 16³ | 5.11e-2 | 5.76e-3 | 5.51e-3 | 7.04e-3 | 3963 |
+| 32³ | 1.42e-2 | 1.20e-3 | 1.15e-3 | 1.44e-3 | 9449 |
 
-Measured order between 16³ and 32³: 1.67–1.73 for the velocity and 0.96 for the pressure.
-Both orders are still increasing with resolution. The pressure error is concentrated at
-the edges of the box, where the viscosity is high and its value on the boundary is
-taken from the adjacent cells only.
+Measured order between 16³ and 32³: 2.26–2.29 for the velocity and 1.85 for the pressure.
+The pressure error is largest in the cells along the edges of the box, where the viscosity
+is highest. The shear stresses on the walls use the viscosity extrapolated from the two
+nearest pairs of cells.
+
+The figures are made by `docs/figures/makie/burstedde.jl`.
 
 ## Notes
 

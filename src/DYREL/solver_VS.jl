@@ -266,7 +266,7 @@ function _solve_VariationalDYREL!(
                         @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args...)
 
                         @timed_section timer "stress" begin
-                            # deviatoric stress (2D vertex viscosity ηv, 3D edges via harm_clamped(η)) + separate τII-viscosity
+                            # deviatoric stress (2D vertex viscosity ηv, 3D edges via harm_inv_clamped(η_inv)) + separate τII-viscosity
                             # refresh, then assemble the small pressure correction θc = γ_eff·RP + ΔPψ. `err_vel`
                             # changes only on residual checks, so the loop can only end on one of those or on its
                             # last iteration; the diagnostics are stored there. Two calls with a literal `Val` keep

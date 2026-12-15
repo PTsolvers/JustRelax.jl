@@ -197,7 +197,8 @@ The 3D variational path requires a uniform, nonperiodic grid. Its shear stresses
 live on `yz`, `xz`, and `xy` edges. The Gershgorin diagonal and row bound use
 the Maxwell viscosity `η / (1 + η / (G * dt))` at cell centers and each shear
 edge, with the phase ratios and harmonic creep-viscosity averages used by the
-stress update. Bulk elasticity enters through `ηb = Kb * dt` and `γ_eff`.
+stress update. On a wall, the average uses viscosities extrapolated to the wall from
+the cells next to it, except across a viscosity jump. Bulk elasticity enters through `ηb = Kb * dt` and `γ_eff`.
 
 Standard `solve_DYREL!` remains available for unweighted problems.
 

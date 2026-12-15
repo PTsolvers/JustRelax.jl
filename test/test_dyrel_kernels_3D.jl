@@ -75,6 +75,33 @@ end
         @test ΔV ≈ dVdτ_new * b * dτ
     end
 
+    @testset "edge viscosity at the walls" begin
+        n = 6
+        xc, xv = ((1:n) .- 0.5) ./ n, (0:n) ./ n
+        mean_xy(A, i, j, k) = JR3K.harm_inv_clamped_xy(inv.(A), JR3K.clamped_indices((n, n, n), i, j, k)...)
+        mean_xz(A, i, j, k) = JR3K.harm_inv_clamped_xz(inv.(A), JR3K.clamped_indices((n, n, n), i, j, k)...)
+        mean_yz(A, i, j, k) = JR3K.harm_inv_clamped_yz(inv.(A), JR3K.clamped_indices((n, n, n), i, j, k)...)
+
+        # exact on the box edges for a viscosity that is exponential in the coordinates
+        f(x, y, z) = exp(3x - 2y + z)
+        η = [f(x, y, z) for x in xc, y in xc, z in xc]
+        for a in (1, n + 1), b in (1, n + 1)
+            @test mean_xy(η, a, b, 2) ≈ f(xv[a], xv[b], xc[2])
+            @test mean_xz(η, a, 2, b) ≈ f(xv[a], xc[2], xv[b])
+            @test mean_yz(η, 2, a, b) ≈ f(xc[2], xv[a], xv[b])
+        end
+        # away from the walls, the harmonic mean of the four surrounding cells
+        @test mean_xy(η, 3, 4, 2) ≈ 4 / sum(inv, η[2:3, 3:4, 2])
+        # a jump behind the wall cell is not extrapolated
+        η .= 1.0
+        η[1, :, :] .= 1.0e4
+        @test mean_xy(η, 1, 3, 2) ≈ 1.0e4
+        # the stored reciprocals and the on-the-fly ones give the same mean
+        I = JR3K.clamped_indices((n, n, n), 1, 1, 3)
+        @test JR3K.harm_inv_clamped_xy(JR3K.Reciprocal(η), I...) == JR3K.harm_inv_clamped_xy(inv.(η), I...)
+        @test @inferred(JR3K.harm_inv_clamped_xy(Float32.(η), I...)) isa Float32
+    end
+
     @testset "compute_∇V_strain_rate! 3D" begin
         local_ni = 6, 5, 4
         grid = Geometry(local_ni, (1.0, 1.0, 1.0))

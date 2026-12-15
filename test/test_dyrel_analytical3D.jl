@@ -90,6 +90,8 @@ function stokes_law(igg, nx, L, λ)
     return (; iters.converged, V = -sum(f .* Vzc) / sum(f))
 end
 
+include("../miniapps/DYREL3D/benchmarks/burstedde/Burstedde_DYREL.jl")
+
 @testset "DYREL analytical benchmarks 3D" begin
     nx = 24
     igg = IGG(init_global_grid(nx, nx, nx; init_MPI = !JustRelax.MPI.Initialized())...)
@@ -102,5 +104,19 @@ end
         # the tolerance covers the (r/L)³ wall terms and the 4-cells-per-radius discretization
         V_HR = 2 / 9 * 3 * (1 + λ) / (2 + 3λ)
         @test r.V ≈ V_HR * (1 - 3.0125 / L * (2 + 3λ) / (3 * (1 + λ))) rtol = 0.03
+    end
+    finalize_global_grid(; finalize_MPI = false)
+
+    @testset "Burstedde" begin
+        errors = map((8, 16)) do n
+            geometry, stokes, iters = @suppress burstedde(; nx = n, ny = n, nz = n, init_MPI = false)
+            @test iters.converged
+            error_norms(stokes, geometry)
+        end
+        order = log2.(first(errors) ./ last(errors))
+        # the pressure order is about 0.5 if the edge viscosity on a wall is taken from the cells next to it
+        @test order[1] > 1.2
+        @test all(>(1.9), order[2:end])
+        @test last(errors)[1] < 7.0e-2
     end
 end

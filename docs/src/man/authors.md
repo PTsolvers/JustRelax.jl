@@ -20,3 +20,4 @@ are listed in alphabetical order:
 * Lukas Fuchs
 * Boris Kaus
 * Ludovic Räss
+* Christian Schuler

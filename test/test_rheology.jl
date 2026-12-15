@@ -170,6 +170,27 @@ end
         @test JustRelax2D.compute_radioactive_heating(radioactive_rheology, ratios) ≈ 2.0
     end
 
+    @testset "a phase index selects the material by its Phase field" begin
+        mat(id, H, α) = GeoParams.SetMaterialParams(;
+            Phase = id,
+            Density = GeoParams.PT_Density(; ρ0 = 3000.0, α),
+            HeatCapacity = GeoParams.ConstantHeatCapacity(; Cp = 1000.0),
+            Conductivity = GeoParams.ConstantConductivity(; k = 3.0),
+            RadioactiveHeat = GeoParams.ConstantRadioactiveHeat(H),
+        )
+        args = (; T = 300.0, P = 0.0)
+        # ids in reverse order and ids with a gap; the radioactive heat equals the id and α = id × 1e-5
+        @testset "ids $ids" for ids in ((2, 1), (1, 3))
+            rheology = map(id -> mat(id, Float64(id), id * 1.0e-5), ids)
+            for (m, i) in zip(rheology, ids)
+                @test JustRelax2D.compute_radioactive_heating(rheology, i) == i
+                @test JustRelax2D.compute_α(rheology, i) == i * 1.0e-5
+                @test JustRelax2D.compute_ρCp(rheology, i, args) ≈ JustRelax2D.compute_ρCp(m, args)
+            end
+            @test_throws "phase not found" JustRelax2D.compute_α(rheology, 4)
+        end
+    end
+
     @testset "BuoyancyForces helpers" begin
         # src/rheology/BuoyancyForces.jl: pure compute_buoyancy / compute_buoyancies
         # overloads + the trait-dispatched update_ρg! no-op for constant density.

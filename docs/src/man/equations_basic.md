@@ -29,7 +29,15 @@ where $\eta$ is the shear viscosity and  $\boldsymbol{\dot\varepsilon}$ is the d
 The pseudo-transient heat-diffusion equation is:
 
 $\begin{align}
-\rho C_p \frac{\partial T}{\partial t} = \nabla \cdot (\kappa\nabla T) + \boldsymbol{\tau}:\boldsymbol{\dot\varepsilon} + \alpha T(\boldsymbol{v} \cdot \nabla P) + H
+\rho C_p \frac{\partial T}{\partial t} = \nabla \cdot (\kappa\nabla T) + \boldsymbol{\tau}:\boldsymbol{\dot\varepsilon} + \alpha T \frac{DP}{Dt} + H
 \end{align}$
 
-where $\rho$ is density, $C_p$ is specific heat capacity, $\kappa$ is thermal conductivity, $T$ is temperature $\boldsymbol{\tau}:\boldsymbol{\dot\varepsilon}$ is the energy dissipated by viscous deformation (shear heating), $\alpha T(\boldsymbol{v} \cdot \nabla P)$ is adiabatic heating, and $H$ is the sum any other source term, such as radiogenic heat production.
+where $\rho$ is density, $C_p$ is specific heat capacity, $\kappa$ is thermal conductivity, $T$ is temperature, $\boldsymbol{\tau}:\boldsymbol{\dot\varepsilon}$ is the energy dissipated by viscous deformation (shear heating), $\alpha T \, DP/Dt$ is adiabatic heating with thermal expansivity $\alpha$, and $H$ is the sum of any other source terms, such as radiogenic heat production.
+
+The adiabatic term is included when the Stokes arrays are passed to `heatdiffusion_PT!` (`stokes` in `kwargs`). The material derivative is evaluated at the cell centers as
+
+$\begin{align}
+\frac{DP}{Dt} \approx \frac{P - P^{\text{old}}}{\Delta t} + \boldsymbol{v} \cdot \nabla P,
+\end{align}$
+
+where $P^{\text{old}}$ is the pressure of the previous time step in the same cell (`stokes.P0`), the velocity is the mean of the two faces of the cell, and $\nabla P$ uses three-point differences, which are exact for a quadratic pressure on a nonuniform grid, and one-sided differences, exact only for a linear pressure, at the domain boundary. Across a periodic seam the differences wrap to the opposite boundary cell. Periodic thermal boundary conditions in the vertical direction are rejected when `stokes` is passed, because the pressure is not periodic under gravity. The pressure must therefore not also be advected by the script, which would count $\boldsymbol{v} \cdot \nabla P$ twice. The pressure must also be initialized, for example to the lithostatic pressure: a pressure that jumps from zero in the first time step produces strong spurious heating.

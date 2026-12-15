@@ -1,0 +1,57 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+
+\tikzset{
+  obj/.style   = {draw = #1, line width = 1pt, rounded corners = 3pt, align = center,
+    minimum width = 5.0cm, minimum height = 0.8cm, inner sep = 2pt},
+  obj/.default = jrgreen,
+  solver/.style = {draw = jrtext, line width = 1.2pt, rounded corners = 3pt, align = center,
+    minimum width = 3.4cm, inner sep = 4pt},
+  feed/.style  = {-{Stealth}, draw = jrtext},
+}
+\newcommand{\obj}[2]{{\small\ttfamily #1}\\[-1pt]{\scriptsize #2}}
+
+\begin{document}
+\begin{tikzpicture}
+  % containers and inputs, one row each
+  \node[obj]          (stokes) at (5, 3)  {\obj{StokesArrays}{$V$, $P$, $\tau$, $\dot\varepsilon$, $\eta$, residuals}};
+  \node[obj]          (ptst)   at (5, 2)  {\obj{PTStokesCoeffs / DYREL}{Stokes iteration parameters}};
+  \node[obj]          (fbc)    at (5, 1)  {\obj{VelocityBoundaryConditions}{flow boundary conditions}};
+  \node[obj = jrpurple] (rheo) at (5, 0)  {\obj{rheology}{tuple of SetMaterialParams}};
+  \node[obj = jrblue] (phase)  at (5, -1) {\obj{PhaseRatios}{phase fractions per grid location}};
+  \node[obj]          (therm)  at (5, -2) {\obj{ThermalArrays}{$T$, $q_T$, sources, residual}};
+  \node[obj]          (ptth)   at (5, -3) {\obj{PTThermalCoeffs}{heat iteration parameters}};
+  \node[obj]          (tbc)    at (5, -4) {\obj{TemperatureBoundaryConditions}{thermal boundary conditions}};
+
+  % grid
+  \node[obj, minimum width = 3.2cm] (grid) at (0, -0.5)
+    {\obj{Geometry(ni, li)}{$n_i$, $\Delta_i$, $x_c$, $x_v$}};
+  \foreach \n in {stokes, ptst, phase, therm, ptth}
+    \draw[feed] (grid.east) -- (\n.west);
+
+  % solvers
+  \node[solver, minimum height = 2.8cm] (stsolve) at (10.6, 2)
+    {{\small\ttfamily solve!}\\{\small\ttfamily solve\_DYREL!}\\{\scriptsize Stokes}};
+  \node[solver, minimum height = 2.8cm] (thsolve) at (10.6, -3)
+    {{\small\ttfamily heatdiffusion\_PT!}\\{\scriptsize heat equation}};
+  \foreach \n in {stokes, ptst, fbc}
+    \draw[feed] (\n.east) -- (\n.east -| stsolve.west);
+  \foreach \n in {therm, ptth, tbc}
+    \draw[feed] (\n.east) -- (\n.east -| thsolve.west);
+  % rheology and phase ratios feed both solvers
+  \draw (rheo.east) -- (rheo.east -| stsolve) (phase.east) -- (phase.east -| stsolve)
+    (rheo.east -| stsolve) -- (phase.east -| stsolve);
+  \draw[feed] (rheo.east -| stsolve) -- (stsolve.south);
+  \draw[feed] (phase.east -| stsolve) -- (thsolve.north);
+
+  % legend
+  \begin{scope}[shift = {(-1.6, -3.0)}, every node/.style = {right, font = \scriptsize, text = jrtext}]
+    \draw[jrgreen, line width = 1pt, rounded corners = 1pt] (0, 0) rectangle ++(0.3, 0.2);
+    \node at (0.35, 0.1) {JustRelax};
+    \draw[jrpurple, line width = 1pt, rounded corners = 1pt] (0, -0.5) rectangle ++(0.3, 0.2);
+    \node at (0.35, -0.4) {GeoParams.jl};
+    \draw[jrblue, line width = 1pt, rounded corners = 1pt] (0, -1.0) rectangle ++(0.3, 0.2);
+    \node at (0.35, -0.9) {JustPIC.jl};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

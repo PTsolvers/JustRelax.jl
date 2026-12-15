@@ -524,12 +524,15 @@ stencil. Omitting `periodic` clamps every direction.
 In 3D the raw `I` is appended: arrays with `n + 1` entries along a vertex direction must be
 indexed with it, since clamping to the `n` cells would drop their last plane.
 """
-# Wraps an index at most one period off the grid without integer division: `mod1` can throw
-# DivideError, and that throw path breaks GPU compilation of Enzyme-differentiated kernels.
+# A branch, not `ifelse`: the condition is uniform across a launch, so the branch does not
+# diverge. On an RTX 3080 the 2D DYREL stress kernel at 2048² cells takes 4.6 ms with the
+# branch and 5.9 ms with `ifelse`. The wrap avoids `mod1`: a 64-bit integer division, costly on
+# GPUs, whose DivideError throw path also breaks GPU compilation of Enzyme-differentiated
+# kernels. It is valid for indices at most one period off the grid.
 @inline _wrap_index(i, n) = i < 1 ? i + n : (i > n ? i - n : i)
 
 Base.@propagate_inbounds @inline _clamped_index(i, n, periodic::Bool) =
-    ifelse(periodic, _wrap_index(i, n), clamp(i, 1, n))
+    periodic ? _wrap_index(i, n) : clamp(i, 1, n)
 
 Base.@propagate_inbounds @inline function clamped_indices(
         ni::NTuple{3, Integer}, periodic::NTuple{3, Bool}, i, j, k
@@ -1219,9 +1222,4 @@ end
 
 Base.@propagate_inbounds @inline function harm_clamped(A, i0, j0, ic, jc)
     return 4 / (1 / A[i0, j0] + 1 / A[ic, jc] + 1 / A[i0, jc] + 1 / A[ic, j0])
-end
-
-# `harm_clamped` from stored reciprocals `A_inv = 1 ./ A` (see `harm_inv_clamped_yz`)
-Base.@propagate_inbounds @inline function harm_inv_clamped(A_inv, i0, j0, ic, jc)
-    return 4 / (A_inv[i0, j0] + A_inv[ic, jc] + A_inv[i0, jc] + A_inv[ic, j0])
 end

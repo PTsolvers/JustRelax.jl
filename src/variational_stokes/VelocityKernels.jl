@@ -312,13 +312,13 @@ Compute the x-component of the velocity field `Vx` from the pressure `P`, stress
 end
 
 """
-    compute_Vy!(Vy, Vx_on_Vy, Ry, P, τyy, τxy, ηdτ, ρgy, ητ, ϕ, _di_center, _di_vertex, dt)
+    compute_Vy!(Vy, Vx, Ry, P, τyy, τxy, ηdτ, ρgy, ητ, ϕ, _di_center, _di_vertex, dt)
 
 Compute the y-component of the velocity field `Vy` from the pressure `P`, stress components `τ`, and other parameters, taking into account the rock ratio `ϕ`, the inverse grid spacings at cell centers and vertices (`_di_center`, `_di_vertex`, as in `grid._di`), and time step `dt`.
 """
 @parallel_indices (i, j) function compute_Vy!(
         Vy::AbstractArray{T, 2},
-        Vx_on_Vy,
+        Vx,
         Ry,
         P,
         τyy,
@@ -341,30 +341,17 @@ Compute the y-component of the velocity field `Vy` from the pressure `P`, stress
             Base.@propagate_inbounds @inline d_ya(A, ϕ) = _d_ya(A, ϕ, _dy_c, i, j)
             Base.@propagate_inbounds @inline d_xi(A, ϕ) = _d_xi(A, ϕ, _dx_v, i, j)
             if isvalid_vy(ϕ, i, j + 1)
-                θ = 1.0
-                # Interpolated Vx into Vy node (includes density gradient)
-                Vxᵢⱼ = Vx_on_Vy[i + 1, j + 1]
-                # Vertical velocity
-                Vyᵢⱼ = Vy[i + 1, j + 1]
-                # Get necessary buoyancy forces
-                j_N = min(j + 1, size(ρgy, 2))
-                ρg_S = ρgy[i, j] * ϕ.center[i, j]
-                ρg_N = ρgy[i, j_N] * ϕ.center[i, j_N]
-                # Spatial derivatives
-                ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
-                # Treat the density-gradient correction implicitly.  Adding
-                # `Vy * ∂ρg∂y * dt` explicitly is unstable for geodynamic
-                # timesteps because the correction is evaluated at the old
-                # face velocity but is scaled by the physical dt.
+                # Treat the normal free-surface stabilization term implicitly in Vy. Adding it
+                # explicitly is unstable for geodynamic timesteps because the correction is
+                # evaluated at the old face velocity but is scaled by the physical dt.
+                c_fs = -dt * fssa_normal_gradient(ρgy, ϕ, _dy_c, (i, j))
                 R_Vy =
                     -variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) + d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) -
-                    _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j)
+                    _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j) +
+                    fssa_residual(dt, Vy, (Vx,), ρgy, ϕ, _di_center, (false, false), (i, j))
                 face_mass = variational_face_mass(ϕ.Vy[i, j + 1])
-                face_viscosity = av_ya(ητ)
-                denominator = face_mass * face_viscosity - ηdτ * ∂ρg∂y * dt
-                Ry[i, j] = R_Vy + Vyᵢⱼ * ∂ρg∂y * θ * dt
-                Vy[i + 1, j + 1] +=
-                    ηdτ * (R_Vy + Vyᵢⱼ * ∂ρg∂y * θ * dt) / denominator
+                Ry[i, j] = R_Vy
+                Vy[i + 1, j + 1] += ηdτ * R_Vy / (face_mass * av_ya(ητ) + ηdτ * c_fs)
 
             else
                 Ry[i, j] = zero(T)
@@ -427,26 +414,15 @@ Compute the velocity field `V` from the pressure `P`, stress components `τ`, an
         Base.@propagate_inbounds @inline d_ya(A, ϕ) = _d_ya(A, ϕ, _dy_c, i, j)
         Base.@propagate_inbounds @inline d_xi(A, ϕ) = _d_xi(A, ϕ, _dx_v, i, j)
         @inbounds if isvalid_vy(ϕ, i, j + 1)
-            θ = 1.0
-            # Vertical velocity
-            Vyᵢⱼ = Vy[i + 1, j + 1]
-            # Get necessary buoyancy forces
-            j_N = min(j + 1, size(ρgy, 2))
-            ρg_S = ρgy[i, j] * ϕ.center[i, j]
-            ρg_N = ρgy[i, j_N] * ϕ.center[i, j_N]
-            # Spatial derivatives
-            ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
-            # Treat the density-gradient correction implicitly; see the
-            # corresponding explanation in the first 2D overload above.
+            # Free-surface stabilization taken implicitly; see `compute_Vy!`.
+            c_fs = -dt * fssa_normal_gradient(ρgy, ϕ, _dy_c, (i, j))
             R_Vy =
                 @inbounds -variational_pressure_gradient(P, ϕ, Val(2), _dy_c, i, j) + d_ya(τyy, ϕ.center) + d_xi(τxy, ϕ.vertex) -
-                _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j)
+                _face_body_force(ρgy, ϕ.center, ϕ.Vy[i, j + 1], Val(2), i, j) +
+                fssa_residual(dt, Vy, (Vx,), ρgy, ϕ, _di_center, (false, false), (i, j))
             face_mass = variational_face_mass(ϕ.Vy[i, j + 1])
-            face_viscosity = av_ya(ητ)
-            denominator = face_mass * face_viscosity - ηdτ * ∂ρg∂y * dt
-            Ry[i, j] = R_Vy + Vyᵢⱼ * ∂ρg∂y * θ * dt
-            Vy[i + 1, j + 1] +=
-                ηdτ * (R_Vy + Vyᵢⱼ * ∂ρg∂y * θ * dt) / denominator
+            Ry[i, j] = R_Vy
+            Vy[i + 1, j + 1] += ηdτ * R_Vy / (face_mass * av_ya(ητ) + ηdτ * c_fs)
         else
             Ry[i, j] = zero(T)
             Vy[i + 1, j + 1] = zero(T)
@@ -533,14 +509,11 @@ Compute the 3D velocity field `V` from the pressure `P`, stress components `τ`,
                     _dx * (m(τxz, ϕ.xz, i + 1, j, k + 1) - m(τxz, ϕ.xz, i, j, k + 1)) +
                     _dy * (m(τyz, ϕ.yz, i, j + 1, k + 1) - m(τyz, ϕ.yz, i, j, k + 1)) +
                     d_za(τzz, ϕ.center) - variational_pressure_gradient(P, ϕ, Val(3), _dz, i, j, k) - _face_body_force(fz, ϕ.center, ϕ.Vz[i, j, k + 1], Val(3), i, j, k)
-                # Free-surface stabilization: the buoyancy change over one time step of vertical
-                # motion, taken implicitly (see the 2D kernel); `dt = 0` switches it off.
-                Vzᵢⱼₖ = Vz[i + 1, j + 1, k + 1]
-                k_N = min(k + 1, size(fz, 3))
-                ∂ρg∂z = (fz[i, j, k_N] * ϕ.center[i, j, k_N] - fz[i, j, k] * ϕ.center[i, j, k]) * _dz
-                denominator =
-                    variational_face_mass(ϕ.Vz[i, j, k + 1]) * av_z(ητ) - ηdτ * ∂ρg∂z * dt
-                Rz[i, j, k] = R_Vz + Vzᵢⱼₖ * ∂ρg∂z * dt
+                # Free-surface stabilization, taken implicitly (see the 2D kernel); `dt = 0`
+                # switches it off.
+                c_fs = -dt * fssa_normal_gradient(fz, ϕ, _dz, (i, j, k))
+                denominator = variational_face_mass(ϕ.Vz[i, j, k + 1]) * av_z(ητ) + ηdτ * c_fs
+                Rz[i, j, k] = R_Vz + fssa_residual(dt, Vz, (Vx, Vy), fz, ϕ, _di, (false, false, false), (i, j, k))
                 Vz[i + 1, j + 1, k + 1] += ηdτ * Rz[i, j, k] / denominator
             else
                 Rz[i, j, k] = zero(T)

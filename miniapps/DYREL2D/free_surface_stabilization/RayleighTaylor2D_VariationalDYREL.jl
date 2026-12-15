@@ -193,9 +193,7 @@ function main(igg, nx, ny)
     t, it = 0.0, 0
     dt = 10.0e3 * (3600 * 24 * 365.25)
     dt_max = 25.0e3 * (3600 * 24 * 365.25)
-    # γfact = 100: the free surface admits a uniform volumetric pressure mode that the
-    # Powell-Hestenes loop removes only slowly with the default penalty (γfact = 20)
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6, γfact = 100.0)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6, γfact = 50)
 
     while it < 200
 
@@ -217,7 +215,8 @@ function main(igg, nx, ny)
                 iterMax = 150.0e3,
                 total_iterMax = 150.0e3,
                 viscosity_relaxation = 1.0e-2,
-                nout = 2.0e3,
+                nout = 200,
+                anderson_PH = 3,
                 free_surface = true,
                 viscosity_cutoff = viscosity_cutoff,
             ),

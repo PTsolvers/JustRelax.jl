@@ -106,17 +106,9 @@ function vertex2center!(
     return nothing
 end
 
-@parallel_indices (I...) function vertex2center_kernel!(
+@parallel_indices (i, j) function vertex2center_kernel!(
         center::AbstractArray{T, 2}, vertex::AbstractArray{T, 2},
         ghost_x, ghost_y, ::Bool, periodic_x, periodic_y, ::Bool, nx, ny,
-    ) where {T}
-    vertex2center_kernel_point!(center, vertex, ghost_x, ghost_y, periodic_x, periodic_y, nx, ny, I...)
-    return nothing
-end
-
-@inline function vertex2center_kernel_point!(
-        center::AbstractArray{T, 2}, vertex::AbstractArray{T, 2},
-        ghost_x, ghost_y, periodic_x, periodic_y, nx, ny, i::Integer, j::Integer,
     ) where {T}
     i_next = periodic_x && i == nx ? 1 : i + 1
     j_next = periodic_y && j == ny ? 1 : j + 1
@@ -126,11 +118,10 @@ end
     return nothing
 end
 
-@parallel_indices (I...) function vertex2center_kernel!(
+@parallel_indices (i, j, k) function vertex2center_kernel!(
         center::AbstractArray{T, 3}, vertex::AbstractArray{T, 3},
         ghost_x, ghost_y, ghost_z, periodic_x, periodic_y, periodic_z, nx, ny, nz,
     ) where {T}
-    i, j, k = I
     i_next = periodic_x && i == nx ? 1 : i + 1
     j_next = periodic_y && j == ny ? 1 : j + 1
     k_next = periodic_z && k == nz ? 1 : k + 1

@@ -10,7 +10,7 @@ Creates a new `DYREL` struct with fields initialized to zero.
   off the containers instead, so the two cannot disagree.
 
 # Keyword arguments
-- `ϵ`: General convergence tolerance. Momentum residuals are measured against the force density that drives the flow (the buoyancy anomaly, or the deviatoric stress over the domain length), continuity against the velocity scale, and a nonlinear viscosity against the viscosity its stress implies. Default: `1.0e-6`.
+- `ϵ`: Convergence tolerance on dimensionless errors: the root-mean-square momentum residual times the domain length over the maximum deviatoric stress, and the root-mean-square continuity residual times the domain length over the velocity scale. It does not depend on the units of the model. Default: `1.0e-6`.
 - `ϵ_vel`: Velocity convergence tolerance. Default: `1.0e-6`.
 - `CFL`: Courant-Friedrichs-Lewy number. Default: `0.99`.
 - `c_fact`: Damping scaling factor. Default: `0.5`.
@@ -159,7 +159,7 @@ This function:
 - `dt`: Time step.
 
 # Keyword arguments
-- `ϵ`: General convergence tolerance. Momentum residuals are measured against the force density that drives the flow (the buoyancy anomaly, or the deviatoric stress over the domain length), continuity against the velocity scale, and a nonlinear viscosity against the viscosity its stress implies. Default: `1.0e-6`.
+- `ϵ`: Convergence tolerance on dimensionless errors: the root-mean-square momentum residual times the domain length over the maximum deviatoric stress, and the root-mean-square continuity residual times the domain length over the velocity scale. It does not depend on the units of the model. Default: `1.0e-6`.
 - `ϵ_vel`: Velocity convergence tolerance. Default: `1.0e-6`.
 - `CFL`: Courant-Friedrichs-Lewy number. Default: `0.99`.
 - `c_fact`: Damping scaling factor. Default: `0.5`.
@@ -195,7 +195,7 @@ end
 
 """
     DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, di, dt; CFL=dyrel.CFL, γfact=dyrel.γfact)
-    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, di, dt, ρgy = nothing; CFL=dyrel.CFL, γfact=dyrel.γfact)
+    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, di, dt, ρgy = nothing, θdt = dt; CFL=dyrel.CFL, γfact=dyrel.γfact, air_phase=0)
 
 Updates the fields of the `DYREL` struct in-place for the current time step.
 
@@ -211,9 +211,11 @@ This function recomputes:
 - `ϕ`: `JustRelax.RockRatio` volume fractions (variational method only).
 - `di`: Grid spacing.
 - `dt`: Current time step.
-- `ρgy`: y body force for the free-surface diagonal; `nothing` omits it (variational method only).
+- `ρgy`: normal body force for the free-surface diagonal; `nothing` omits it (variational method only).
+- `θdt`: free-surface stabilization time `θ·dt` (variational method only).
 - `CFL`: Courant number (default: the value stored in `dyrel`).
 - `γfact`: Penalty factor (default: the value stored in `dyrel`).
+- `air_phase`: Phase index excluded from the bulk modulus average; `0` disables the correction (variational method only).
 
 Returns `nothing`.
 """
@@ -233,15 +235,15 @@ function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology
 end
 
 # variational version
-function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, ϕ, di, dt, ρgy = nothing; CFL = dyrel.CFL, γfact = dyrel.γfact)
+function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, ϕ, di, dt, ρgy = nothing, θdt = dt; CFL = dyrel.CFL, γfact = dyrel.γfact, air_phase::Integer = 0)
     # compute bulk viscosity and penalty parameter
-    compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt)
+    compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt, air_phase)
     if ndims(stokes.P) == 3 && ImplicitGlobalGrid.grid_is_initialized()
         update_halo!(stokes.viscosity.η, dyrel.γ_eff)
     end
 
     # compute Gershgorin estimates for maximum eigenvalues and diagonal preconditioners
-    Gershgorin_variational!(Val(ndims(stokes.P)), dyrel, stokes, phase_ratios, ϕ, rheology, di, dt, ρgy)
+    Gershgorin_variational!(Val(ndims(stokes.P)), dyrel, stokes, phase_ratios, ϕ, rheology, di, dt, ρgy, θdt; air_phase)
 
     # compute damping coefficients
     update_dτV_α_β!(dyrel, CFL)
@@ -306,10 +308,11 @@ end
 
 # variational version
 
-function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt)
+function compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt, air_phase)
     ni = size(stokes.P)
     η = stokes.viscosity.η
-    @parallel (@idx ni) compute_bulk_viscosity_and_penalty!(dyrel.ηb, dyrel.γ_eff, rheology, phase_ratios.center, η, ϕ, rock_mean_viscosity(η, ϕ), γfact, dt, dyrel.global_penalty)
+    η_mean = mean_penalty_viscosity(η)
+    @parallel (@idx ni) compute_bulk_viscosity_and_penalty!(dyrel.ηb, dyrel.γ_eff, rheology, phase_ratios.center, η, ϕ, air_phase, η_mean, γfact, dt, dyrel.global_penalty)
     return nothing
 end
 
@@ -338,15 +341,10 @@ end
 # fraction back in (`γ_eff * RP` and the single center-fraction factor used by the
 # Gershgorin bound), so no second volume-fraction factor is introduced; `isvalid_c`
 # guarantees the divisor is positive.
-#
-# With `global_penalty` (the default), as in the full-volume solver, the penalty is scaled by one
-# viscosity, the mean over the rock cells: a local penalty cannot relax the pressure of a weak
-# body enclosed by strong material, e.g. a plume in the mantle, whose pressure mode is resisted
-# by the strong surroundings.
-@parallel_indices (I...) function compute_bulk_viscosity_and_penalty!(ηb, γ_eff, rheology, phase_ratios_center, η, ϕ::JustRelax.RockRatio, η_mean, γfact, dt, global_penalty)
+@parallel_indices (I...) function compute_bulk_viscosity_and_penalty!(ηb, γ_eff, rheology, phase_ratios_center, η, ϕ::JustRelax.RockRatio, air_phase, η_mean, γfact, dt, global_penalty)
 
     if isvalid_c(ϕ, I...)
-        ratios = @cell phase_ratios_center[I...]
+        ratios = viscosity_phase_ratio(air_phase, @cell(phase_ratios_center[I...]))
         Kbdt = fn_ratio(get_bulk_modulus, rheology, ratios) * dt
         ηb[I...] = Kbdt
 

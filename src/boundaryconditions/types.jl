@@ -133,7 +133,7 @@ controlled independently with a named tuple. Use exactly four faces in 2D
 A face can carry at most one of `no_slip`, `free_slip`, and `periodic`; a face
 where all three are `false` is left for the caller to prescribe explicitly.
 Periodic faces must be enabled in pairs (`left`/`right`, `front`/`back`, or
-`bot`/`top`), and a periodic top face is incompatible with `free_surface=true`.
+`bot`/`top`). `free_surface=true` requires a free-slip top face.
 """
 struct DisplacementBoundaryConditions{T, nD} <: AbstractFlowBoundaryConditions
     no_slip::T
@@ -156,7 +156,7 @@ struct DisplacementBoundaryConditions{T, nD} <: AbstractFlowBoundaryConditions
 end
 
 """
-    VelocityBoundaryConditions(; no_slip, free_slip, periodic, free_surface=false)
+    VelocityBoundaryConditions(; no_slip, free_slip, periodic, free_surface=false, dirichlet=(;))
 
 Define 2D or 3D boundary conditions for the velocity field. Face names are
 `left`, `right`, `top`, and `bot` in 2D, with `front` and `back` added in 3D.
@@ -164,27 +164,128 @@ Define 2D or 3D boundary conditions for the velocity field. Face names are
 `no_slip`, `free_slip`, and `periodic` are mutually exclusive on each face.
 Faces where all three are `false` are not modified by `flow_bcs!`, which is how
 a prescribed velocity field is imposed. Periodic faces must be enabled in pairs
-(`left`/`right`, `front`/`back`, or `bot`/`top`), and a periodic top face is
-incompatible with `free_surface=true`.
+(`left`/`right`, `front`/`back`, or `bot`/`top`). `free_surface=true` requires a
+free-slip top face.
+
+`dirichlet` prescribes the velocity inside the domain, for example a region moving
+at a fixed plate velocity. It takes one entry per velocity component, `Vx` and `Vy`,
+each in any form accepted by `Dirichlet`: `(; constant = v, mask = mask)` for a
+uniform value (zero included), or a `DirichletBoundaryCondition(value, Mask(mask))`
+for a value that varies in space. Masks and values are sized like the velocity
+component they constrain, ghost nodes included (`(nx+1, ny+2)` for `Vx`,
+`(nx+2, ny+1)` for `Vy`). Omitted components are unconstrained. A
+`DirichletBoundaryCondition` built from a single array infers its mask from the
+non-zero entries, so it cannot prescribe a velocity of exactly zero. Interior Dirichlet
+velocities are enforced by the 2D `solve_DYREL!` and
+`solve_VariationalDYREL!` solvers.
+
+# Examples
+
+```julia
+mask = zeros(nx + 1, ny + 2)
+mask[10:20, 5:8] .= 1
+VelocityBoundaryConditions(;
+    free_slip = (left = true, right = true, top = true, bot = true),
+    dirichlet = (; Vx = (; constant = 1.0e-9, mask = mask)),
+)
+```
 """
-struct VelocityBoundaryConditions{T, nD} <: AbstractFlowBoundaryConditions
+struct VelocityBoundaryConditions{T, nD, D} <: AbstractFlowBoundaryConditions
     no_slip::T
     free_slip::T
     periodic::T
     free_surface::Bool
+    dirichlet::D
 
     function VelocityBoundaryConditions(;
             no_slip::T = (left = false, right = false, top = false, bot = false),
             free_slip::T = (left = true, right = true, top = true, bot = true),
             periodic::T = map(_ -> false, no_slip),
             free_surface::Bool = false,
+            dirichlet::NamedTuple = (;),
         ) where {T}
         @assert length(no_slip) === length(free_slip) === length(periodic)
         check_flow_bcs(no_slip, free_slip, periodic, free_surface)
 
         nD = length(no_slip) == 4 ? 2 : 3
-        return new{T, nD}(no_slip, free_slip, periodic, free_surface)
+        D = parse_velocity_dirichlet(dirichlet, Val(nD))
+        return new{T, nD, typeof(D)}(no_slip, free_slip, periodic, free_surface, D)
     end
+end
+
+function parse_velocity_dirichlet(dirichlet::NamedTuple, ::Val{nD}) where {nD}
+    components = nD == 2 ? (:Vx, :Vy) : (:Vx, :Vy, :Vz)
+    for (k, v) in pairs(dirichlet)
+        k in components || throw(
+            ArgumentError("unknown velocity component `$k` in `dirichlet`; valid components are $components")
+        )
+        v isa NamedTuple && isnothing(get(v, :constant, nothing)) && throw(
+            ArgumentError("`dirichlet.$k` needs a `constant`; use `DirichletBoundaryCondition(value, Mask(mask))` for a varying value")
+        )
+    end
+    return NamedTuple{components}(map(k -> Dirichlet(get(dirichlet, k, (;))), components))
+end
+
+@inline has_dirichlet(::AbstractDirichletBoundaryCondition{Nothing, Nothing}) = false
+@inline has_dirichlet(::AbstractDirichletBoundaryCondition) = true
+
+# Impose `bc` on exactly the velocities the momentum kernel solves for: row `(i, j)` of the
+# residual `R` drives `V[i + 1, j + 1]`. That excludes wall-normal velocities, which the
+# solver never updates (a value written there would persist as in- or outflow through the
+# wall), and ghost nodes, but includes the seam velocity of a periodic direction, whose
+# residual array has one more row.
+function apply_interior_dirichlet!(V, R, bc)
+    has_dirichlet(bc) || return nothing
+    I = ntuple(d -> 2:(size(R, d) + 1), ndims(V))
+    value = bc.value isa ConstantArray ? bc.value : view(bc.value, I...)
+    apply_mask!(view(V, I...), value, Mask(view(bc.mask.mask, I...)))
+    return nothing
+end
+
+# `mask`, shaped like the residual `R`, without the rows of the velocities that `bc` prescribes:
+# their residual is zero by construction and would only dilute a root-mean-square norm.
+function exclude_dirichlet(mask, R, bc)
+    has_dirichlet(bc) || return mask
+    I = ntuple(d -> 2:(size(R, d) + 1), ndims(R))
+    out = copy(mask) # keeps the array type of `mask`, which the solvers expect for every component
+    out .&= iszero.(view(bc.mask.mask, I...))
+    return out
+end
+
+"""
+    velocity_dirichlet(bcs)
+
+Return the interior Dirichlet velocity conditions of `bcs` as a NamedTuple with one
+condition per velocity component (`Vx`, `Vy`[, `Vz`]). Flow boundary conditions without
+interior conditions, such as `DisplacementBoundaryConditions`, return empty conditions.
+"""
+@inline velocity_dirichlet(bcs::VelocityBoundaryConditions) = bcs.dirichlet
+@inline velocity_dirichlet(::DisplacementBoundaryConditions{T, nD}) where {T, nD} =
+    parse_velocity_dirichlet((;), Val(nD))
+
+"""
+    check_velocity_dirichlet(bcs, V)
+
+Check that the interior Dirichlet velocity conditions of `bcs` can be imposed on the
+velocity components `V`: each mask must be sized like its component, and interior
+conditions are only supported by the 2D DYREL solvers.
+"""
+function check_velocity_dirichlet(bcs::AbstractFlowBoundaryConditions, V::NTuple{N, AbstractArray}) where {N}
+    D = velocity_dirichlet(bcs)
+    N == 3 && any(has_dirichlet, D) &&
+        throw(ArgumentError("interior Dirichlet velocities are only supported by the 2D DYREL solvers"))
+    foreach(check_dirichlet_size, D, V, keys(D))
+    return nothing
+end
+
+function check_dirichlet_size(bc, V, name)
+    has_dirichlet(bc) || return nothing
+    size(bc.mask.mask) == size(V) || throw(
+        DimensionMismatch(
+            "the `dirichlet` mask for $name has size $(size(bc.mask.mask)), but $name has size $(size(V))"
+        )
+    )
+    return nothing
 end
 
 """
@@ -208,6 +309,9 @@ function check_flow_bcs(no_slip::T, free_slip::T, periodic::T, free_surface) whe
     end
     free_surface && periodic.top &&
         error("Incompatible boundary conditions: the top can't be both periodic and free_surface")
+    # the closure replaces only the interior surface ghosts, so the wall corners need free slip
+    free_surface && !free_slip.top &&
+        error("Incompatible boundary conditions: free_surface requires free_slip on the top")
     return
 end
 

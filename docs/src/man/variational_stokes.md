@@ -59,6 +59,10 @@ The subscripts identify the discrete locations:
 | $W_L^\tau$ | `ϕ.vertex` | vertex shear stress |
 | $W_L^u$ | `ϕ.Vx`, `ϕ.Vy` | staggered face velocities |
 
+![RockRatio fields on a 2D staggered grid: ϕ.center at cell centers, ϕ.vertex at vertices, ϕ.Vx and ϕ.Vy on the faces, each face fraction measured over a cell-sized control volume centered on the face](../assets/rock_ratio_locations.svg)
+
+*Staggered locations and array sizes of the 2D `RockRatio` fields; the face arrays have no ghost nodes.*
+
 With $G$ the discrete gradient and $D$ the discrete divergence, the
 mathematical target weighted saddle-point system has the schematic form
 
@@ -189,15 +193,9 @@ by the shear stencil are active. Consequently, the surface system is a reduced
 staggered system, not a full-grid system with air material properties assigned
 to the missing rows.
 
-```text
-                 liquid surface
-             ~~~~~~~~~~~~~~~~~~~~~
-             x   x   o   o   x   x
-                 ^       ^
-          eliminated   retained
-          pressure/    pressure/
-          face rows    face rows
-```
+![Cells below a marker-chain surface: pressure is retained in cells whose four faces carry rock and eliminated in cut cells where a face control volume is empty](../assets/variational_surface_elimination.svg)
+
+*Retained and eliminated pressure and face unknowns below a marker-chain surface.*
 
 The marker chain supplies the geometry used to compute these fractions. The
 solver applies the reduced-space rule locally through `isvalid_c`, `isvalid_v`,
@@ -354,9 +352,10 @@ The prescribed array is copied and its halos synchronized at the start of each
 solve; changing it during the solve does not change the applied load. Update
 the load and `RockRatio` before each subsequent solve as the surface moves.
 
-Set `flow_bcs.free_surface = false` for this embedded-interface treatment.
-Combining `surface_pressure` with the zero-traction box-top condition
-`flow_bcs.free_surface = true` raises an `ArgumentError`. The solver keyword
+The variational solvers represent free surfaces through the `RockRatio`
+interface, so the top boundary lies in the removed void: `solve_VariationalStokes!`
+and `solve_VariationalDYREL!` raise an `ArgumentError` for
+`flow_bcs.free_surface = true`. The solver keyword
 `free_surface = true` independently enables density-gradient stabilization and
 can be used with surface loading.
 

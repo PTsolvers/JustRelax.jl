@@ -110,6 +110,12 @@ function PTThermalCoeffs(
     return JustRelax.PTThermalCoeffs(CFL, ϵ, max_lxyz, max_lxyz^2, Vpdτ, θr_dτ, dτ_ρ)
 end
 
+# Pseudo-time steps `θr_dτ` and `dτ_ρ` of a cell from its capacity and inverse conductivity.
+@inline function pt_thermal_steps(capacity, _K, max_lxyz, Vpdτ, _dt)
+    _Re = inv(π + √(π * π + capacity * max_lxyz^2 * _K * _dt)) # Numerical Reynolds number
+    return max_lxyz / Vpdτ * _Re, Vpdτ * max_lxyz * _K * _Re
+end
+
 @parallel_indices (I...) function compute_pt_thermal_arrays!(
         θr_dτ::AbstractArray, dτ_ρ, rheology, phase, args, max_lxyz, Vpdτ, _dt
     )
@@ -136,9 +142,7 @@ end
     ρCp = compute_ρCp(rheology, phase_ij, args_ij)
     _K = inv(fn_ratio(compute_conductivity, rheology, phase_ij, args_ij))
 
-    _Re = inv(π + √(π * π + ρCp * max_lxyz^2 * _K * _dt)) # Numerical Reynolds number
-    θr_dτ[Idx...] = max_lxyz / Vpdτ * _Re
-    dτ_ρ[Idx...] = Vpdτ * max_lxyz * _K * _Re
+    θr_dτ[Idx...], dτ_ρ[Idx...] = pt_thermal_steps(ρCp, _K, max_lxyz, Vpdτ, _dt)
 
     return nothing
 end
@@ -151,9 +155,7 @@ end
     ρCp = compute_ρCp(rheology, args_ij)
     _K = inv(compute_conductivity(rheology, args_ij))
 
-    _Re = inv(π + √(π * π + ρCp * max_lxyz^2 * _K * _dt)) # Numerical Reynolds number
-    θr_dτ[Idx...] = max_lxyz / Vpdτ * _Re
-    dτ_ρ[Idx...] = Vpdτ * max_lxyz * _K * _Re
+    θr_dτ[Idx...], dτ_ρ[Idx...] = pt_thermal_steps(ρCp, _K, max_lxyz, Vpdτ, _dt)
 
     return nothing
 end
@@ -212,5 +214,27 @@ function update_thermal_coeffs!(
         pt_thermal.Vpdτ,
         inv(dt),
     )
+    return nothing
+end
+
+# Enthalpy formulation: stores ΔE and the capacity c at the current iterate for the update
+# kernel, and builds the pseudo-time step from the same c. c never decreases within a solve.
+@parallel_indices (I...) function compute_pt_thermal_arrays!(
+        θr_dτ::AbstractArray, dτ_ρ, ΔE, c, T, Told, rheology, phase, args, max_lxyz, Vpdτ, _dt
+    )
+    I1 = I .+ 1
+    args_I = (; getindex_NamedTuple(args, size(dτ_ρ), I...)..., T = T[I1...], Told = Told[I1...])
+    phase_I = getindex_phase(phase, I...)
+    ΔE_I, c_I = enthalpy_change_and_capacity(rheology, phase_I, args_I)
+    # Within one solve the capacity of a cell never decreases: once c bounds the slope of E over
+    # the iterates visited, the update cannot step back across a kink of E(T) at the solidus or
+    # the liquidus.
+    c_I = max(c_I, c[I...])
+    ΔE[I...] = ΔE_I
+    c[I...] = c_I
+    _K = inv(compute_phase(compute_conductivity, rheology, phase_I, args_I))
+
+    θr_dτ[I...], dτ_ρ[I...] = pt_thermal_steps(c_I, _K, max_lxyz, Vpdτ, _dt)
+
     return nothing
 end

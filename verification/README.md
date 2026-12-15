@@ -149,6 +149,23 @@ solved (`cell_weights_active`) and short by `ρ g h f / 2` once it is pinned
 (`mixture_density_active`). `test_variational_free_surface` (section B) and
 `test_variational_dyrel` (hydrostatic cut cells) check the production column.
 
+## Air exclusion from material averages
+
+`JustRelax/AirPhase.lean` models `viscosity_phase_ratio` (`src/rheology/Viscosity.jl`), which
+the variational solvers apply to every phase average: `renorm` sets the air fraction to zero
+and divides the rest by the rock fraction. The corrected fractions sum to one (`renorm_sum`),
+the corrected average is the rock-only weighted mean (`mix_renorm`), the rock's own value in a
+cell of one rock phase and air (`mix_renorm_pair`), and lies between the rock values
+(`mix_renorm_bounds`), so no air property reaches a cut cell. Mixing the air in instead leaves
+the returned stress outside the yield surface by `(1 - f) (τ - τy)`
+(`mixed_stress_overshoot`, `mixed_stress_outside_yield`), scales `ΔPψ` and `α` by the rock
+fraction (`mixed_dilution`), and, once the operator weights the cell by `ϕ` again, counts that
+fraction twice (`double_count`). For the Gershgorin bound, `ηve_ratio` gives the factor
+`1 + η / (G dt)` by which a diagonal built from `η` (the air's `G = ∞`) exceeds one built from
+the rock's `ηve`. `test_variational_dyrel` (mixed rock–air grids) and `test_cap_tensile_grid2D`
+(DYREL return mapping with air) check the production kernels; the air-mixed branches of the
+Lean statements are the `air_phase = 0` cases of those tests.
+
 ## Conduction
 
 `JustRelax/Conduction.lean`: the width-weighted flux divergence telescopes to the net boundary
@@ -275,6 +292,145 @@ when each array keys its entries by one coordinate equal to the point index (`ke
 free slip, no slip and periodic boundaries in one direction. Periodic boundaries in both x and
 y key `Vx` both ways, and two corner assignments of one launch do not commute
 (`doubly_periodic_races`). The model covers index sets, not the Enzyme code itself.
+## Adiabatic heating
+
+`Adiabatic.lean` models `adiabatic_heating!` (`src/thermal_diffusion/DiffusionPT_kernels.jl`)
+along one axis: `α ((P - P0) / Δt + u ∂P/∂x)`, with `u` the mean of the cell's two face
+velocities and `∂P/∂x` from `advected_pressure`, whose spacings are `pdist`. The three-point
+difference is exact for a quadratic at the middle point for any two positive spacings
+(`d3_quadratic`). On the grid this makes the gradient exact for a pressure quadratic in the cell
+centers in every interior cell (`grad_interior`) and, on a periodic axis, in both seam cells when
+the wrapped neighbor is translated by the domain length (`grad_seam_first`, `grad_seam_last`).
+At a non-periodic boundary the one-sided difference is exact for an affine pressure
+(`grad_wall`). The face mean is exact for an affine velocity (`faceMean_affine`). Where the
+gradient is exact, the heating term equals `α DP/Dt` at the new time for a pressure affine in
+time (`heating_exact`). In 2D and 3D each axis is this model with the transverse indices fixed.
+`test_thermal_kernels2D` checks the production kernel on uniform and nonuniform grids, including
+the periodic seam.
+
+## Free-surface velocity boundary condition
+
+`FreeSurface.lean` first models a closure that the solvers do not use, and shows that it is
+unstable: `τzz := P` in the top cell, then `Vz_top = Vz_below + (divh/2 + 3τzz/(4η)) dz`, with the
+Powell–Hestenes update `P ← P + γ RP`, `RP = -∇·V` for `ηb = ∞` (`src/DYREL/solver.jl`). The
+top-cell divergence becomes
+`3/2 divh + 3P/(4η)` (`topDiv_vzTop`). One update multiplies the top-cell pressure by
+`1 - 3γ/(4η)` (`phStep_eq`), whose modulus exceeds 1 exactly for `γ > 8η/3`
+(`one_lt_abs_gain_iff`). Between closed side walls the weighted top-row pressure is multiplied by
+that factor on every pass and grows without bound, whatever the velocity solves return
+(`weighted_sum_iterate`, `weighted_sum_unbounded`); for
+`miniapps/DYREL3D/free_surface_stabilization/RayleighTaylor3D_DYREL.jl` at 16³ the factor is
+`-802499` (`rt3d_gain`). The `rt3d_*_mode_*` theorems show a top-row velocity instability at
+`CFL = 0.99` that is conditional on two inputs taken as given: the mode's Rayleigh quotient and
+the row bound `2 + 2dx/dy + 2dx/dz`.
+
+The closure of `src/boundaryconditions/free_surface.jl` takes `Vz_top = Vz_below - divh dz` from continuity and
+`P_top = τzz + ρg (dz/2 + dt Vz_top)` from the momentum balance of the half cell above the cell
+center, with `dt = 0` without stabilization; this is LaMEM's `open_top_bound` with the top unknowns
+eliminated. The top cell is then divergence-free for every velocity field (`topDiv_vzTopC`), the
+surface traction is zero (`halfCellRes_pTopC`), and the converged pressure differs from that of the
+`τzz := P` closure by exactly the load (`phStep_fixed_iff`, `pTopC_sub_fixed_point`).
+
+With the top closed (`free_surface = false`), each pass keeps the `A/γ`-weighted pressure sum,
+`A` the cell volume, at its initial value, because the volume-weighted divergence of a closed box
+sums to zero (`phPass_level`, `ph_level_fixed`, `closed_box_divergence_2D`,
+`closed_box_divergence_3D`). The initial guess therefore sets the pressure level
+(`ph_level_offset`); in the 3D Rayleigh–Taylor miniapp `init_P!` measures depth from the top of the
+air, which leaves the 2.59 GPa offset of the closed-box runs. The closure pins the level: a column
+whose pressure differences have zero vertical gradient and zero top value vanishes
+(`column_pinned`).
+
+Under the closure the top row's horizontal momentum equations see the free-slip deviatoric stress
+plus `2η divh` (`sigmah_closure`), and the face below the top cell sees only the load
+(`sigmaz_closure`). The closure's cell form is the BC-off cell form with `Vz_top` eliminated
+(`cellForm_top`, `cellForm_top_2D`), symmetric and nonnegative (`topForm_symm`,
+`topForm_nonneg`). Symmetry also needs zero shear stress on the surface vertices: with the
+free-slip ghost `∂Vx/∂z = 0` they carry `ηs ∂Vz_top/∂x`, and the coefficients coupling a top-row
+`Vx` and the `Vz` below differ unless `ηs = 0` (`rowX_mirror_vzb`, `rowZ_vx`,
+`mirror_symmetric_iff`), while zero surface shear makes them equal (`rowX_zero_vzb`).
+
+`Stokes3D.lean` sums the staggered 3D momentum operator by parts on a nonuniform tensor grid, and
+`FreeSurface3D.lean` applies it to the closure (`pairing_eq`). With free-slip side walls, zero
+shear on the surface, bottom wall stress `κ V` and the stabilization load `ρg dt Vz_top`, the
+operator paired with any admissible test field is `-energy` (`closure_pairing`, with
+`edge_family` for the three shear families). The energy is symmetric (`energy_symm`), nonnegative
+(`energy_nonneg`) and, for `η, γ > 0`, zero only for the zero field (`energy_eq_zero`), so the
+closure operator is symmetric positive definite, including with `dt ≠ 0` when `ρg dt ≥ 0`.
+DYREL with per-node damping and the per-node steps `dτ_k = 2 CFL / √λ_k` contracts every mode of
+such an operator when each `λ_k` bounds `Σ_j |A_kj| / D_k` (`dyrel_nodes_stable`, via
+`quad_le_rowsum` and `Dyrel.jury`). For `γ ≥ 8η/3` in the top cells each closure entry is bounded
+by the entry `src/DYREL/Gershgorin.jl` computes for that position (`normal_entry_le`,
+`cross_entry_le`, `shear_entry_le`); `γ ≥ 2η` is not enough (`two_eta_insufficient`). Taken as
+given: that the kernels compute the stresses `closure_pairing` assumes from the velocities, and
+the identification of the grid energy with the matrix `A` of `dyrel_nodes_stable`.
+
+`FSSA.lean` covers the free-surface stabilization term `θ dt (Vn min(∂n(ρg), 0) + Vh·∇h(ρg))` of
+the normal momentum rows. For an interface inside the control volume of a face the normal part is
+the exact change of `-av(ρg)` when the interface moves by `Vn dt` (`cvLoad_shift`). It adds
+`θ fsDiag` to the diagonal (`res_eq`), the pseudo-time step with `free_surface_pseudotime` takes
+it at the new velocity without moving the fixed point (`ptStep_implicit`, `ptStep_fixed_iff`), and
+`apply_free_surface_diagonal!` stores the row bound of the stabilized row (`rowsum_update`,
+`lam_le`). An unclipped gradient loses the diagonal once `dt ≥ a / G` where density increases
+upward (`diag_nonpos_iff`); the clipped one keeps it (`diag_clip_pos`). The horizontal part raises
+the absolute row sum by `θ dt Σ w |g|` (`horizontal_rowsum`). In a cut cell the face below the
+surface cell carries the share `1 - f` of the density jump, and taking over the share of a face
+above that is not a degree of freedom restores the whole jump (`face_below_share`, `handdown`).
+One time step of a surface mode with relaxation rate `k` multiplies its amplitude by
+`amp θ (k dt)` (`step_eq`): stable for every `dt` exactly when `θ ≥ 1/2` (`abs_amp_lt_one`,
+`amp_le_neg_one`), sign-preserving for every `dt` only at `θ = 1` (`amp_neg_iff`, `amp_one_pos`),
+second-order accurate only at `θ = 1/2` (`amp_expansion`), and slower than the exact decay at
+`θ = 1` (`exp_lt_amp_one`).
+
+## Enthalpy formulation
+
+`Enthalpy.lean` models one cell of the enthalpy formulation of `heatdiffusion_PT!`
+(`src/thermal_diffusion/`): the stored energy `ΔE` of `enthalpy_change`, the capacity
+`max(secant, tangent, previous)` of `compute_pt_thermal_arrays!`, and the step
+`T + dτ R / (1 + dτ c / Δt)` of the enthalpy `update_T!`.
+
+| Theorem | Guarantee |
+| --- | --- |
+| `update_fixed_iff` | The update leaves `T` unchanged exactly when the residual vanishes. |
+| `update_error`, `gain_mem` | In a cell with fixed fluxes and sources, the update multiplies the error by a gain in `[0, 1]` when the capacity bounds the secant slope `m` of `ΔE` toward the solution. |
+| `no_overshoot` | Under that bound the update moves toward the solution without crossing it, for every pseudo-time step. |
+| `contracts_iff` | The linearized update contracts for every pseudo-time step if and only if `m ≤ 2c`. |
+| `capacity_contracts` | The `max` capacity always meets that condition with `m = ∂E/∂T`. |
+| `secant_const`, `capacity_const`, `updates_agree` | With constant `ρ`, `Cp` and no latent heat, the capacity is `ρCp` and the enthalpy update equals the temperature-formulation `update_T!`. |
+| `converged_budget` | When every residual vanishes, `Σ width · ΔE / Δt = Σ width · S` minus the net boundary flux. |
+| `enthalpy_telescopes` | With constant `ρ`, the enthalpy changes of successive steps sum to the change over all of them, for any `h` and `ϕ`. |
+| `tempStorage_path_dependent` | The temperature-formulation storage with `ρCp(T)` is not a function of state. |
+
+The fluxes of a cell depend on its neighbors, so the cell-local theorems describe the update
+with the neighbors held fixed, not the coupled iteration. `test_enthalpy_formulation2D` and
+`test_enthalpy_formulation3D` check the production solver for energy conservation and for
+agreement with the temperature formulation.
+
+## Residual norms and stopping tests
+
+`Residuals.lean` and `DyrelStop.lean` model the residual norms and stopping tests of the Stokes
+solvers (`src/Utils.jl`, `src/DYREL/solver.jl`, `src/DYREL/solver_VS.jl`,
+`src/stokes/Stokes2D.jl`). Residuals are vectors over a finite index set, masks are finite sets,
+and the stencils are abstract. Two theorems are counterexamples: one shows why the viscosity
+residual must count owned cells only, and one shows what APT's relative test accepts.
+
+| Theorem | Guarantee or counterexample |
+| --- | --- |
+| `rms_eq_zero_iff`, `dyrelConverged_mono`, `dyrelConverged_eq_zero_iff` | A masked RMS norm is zero exactly when its residual vanishes on the counted entries; the combined DYREL test is monotone and zero exactly when every norm is. |
+| `rms_congr`, `sumSq_union_zero`, `rms_empty_clamped`, `rms_const`, `rms_global_count` | Masked-out entries are ignored, and a uniform residual reads the same at any count or rock fraction. |
+| `errV_invariant`, `errPt_invariant`, `viscRes_invariant` | The momentum, continuity and viscosity measures are invariant under a consistent change of units. |
+| `owned_sum`, `rms_partition`, `owned_ranges_abut` | Owned-cell sums equal the single-rank value for any partition into ranks. |
+| `preconditioned_raw`, `rms_preconditioned`, `inner_outer_gap`, `inner_contract` | `D·R` is the unpreconditioned residual; at fixed stress and `RP`, the inner residual equals the next outer one only for `pressure_relaxation = 1`. |
+| `dyrel_eq_stokesError` | APT and DYREL measure the same normalized quantities. |
+| `dyrelConverged_continuity`, `pressure_error`, `errPt_bound` | An accepted DYREL state has a continuity error below `ϵ` for every time step and resolution, which bounds its pressure error by `η κ ϵ V / (β² lx)`. |
+| `stressScale_homogeneous_of_ref`, `nextRef_ge`, `nextRef_homogeneous`, `stressScale_floor` | The floor reference is the largest stress of the solve: it moves with the stress unit, never decreases, and keeps a positive floor for an iterate that decays to a zero solution. |
+| `valueScale_uniform`, `valueScale_ge` | A rigid translation has the velocity scale of its speed; any field's scale bounds its largest magnitude. |
+| `held_sum_double`, `viscosity_residual_decomposition` | Counterexample: a viscosity residual summed over every held cell counts the overlap on each rank holding it, so its mask must select owned cells. |
+| `norm_trim_tiles_iff` | `norm_trim` tiles the domain across ranks only for an overlap of 2, which `solve_VariationalDYREL!` requires. |
+| `apt_relative_accepts_any` | Counterexample: APT's relative branch accepts any absolute error once the first check is large. |
+
+The "residual norms and stopping tests" testset in `test/test_Utils.jl` evaluates the RMS-norm,
+scale, `stokes_error` and viscosity-residual guarantees on the production functions; the
+partition, combined-test and inner-contract theorems have no Julia counterpart test.
 
 ## Trust boundary
 

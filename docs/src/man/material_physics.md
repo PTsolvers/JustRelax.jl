@@ -175,6 +175,18 @@ After such a solve, `thermal.ΔE` holds the enthalpy change per unit volume betw
 Without latent heat and with constant `ρ` and `Cp` the two formulations give
 the same temperature.
 
+## Steady Stokes solves
+
+Pass `dt = Inf` to `solve!` for a Stokes solve without elastic stresses and
+without elastic volume change: the terms with ``1/(G\,\Delta t)`` and
+``1/(K\,\Delta t)`` vanish. Compressible elasticity can stay in the material
+parameters. As ``K\,\Delta t`` is infinite, the pressure correction of plastic
+dilation is skipped, as for an incompressible material.
+
+The accumulated plastic strains `stokes.EII_pl` and `stokes.EVol_pl` are rates times
+`dt` and are not finite after such a solve. Use a finite `dt` with strain softening
+and with `DruckerPragerCap`.
+
 ## Tensile cap plasticity
 
 `DruckerPragerCap` uses a local damped Newton return map in the PT and DYREL

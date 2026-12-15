@@ -44,6 +44,9 @@ Apply thermal ghost-cell boundary conditions to a temperature field.
 - `periodic` faces are applied last by copying the opposite interior temperature
   into the ghost layer.
 
+Each condition is applied one direction at a time, `bot`/`top`, then `front`/`back` in
+3D, then `left`/`right`, which defines the ghost cells on edges and corners.
+
 Faces set to `false` are ignored. Periodic faces must be paired by direction and
 cannot also carry another thermal condition. Prescribed `constant_flux` values are
 not applied here; they are consumed by the pseudo-transient heat-diffusion

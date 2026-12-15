@@ -92,7 +92,9 @@ thermal expansion, the physical continuity residual has the form
 RP = -(P - P0)/(K dt) - div(v) + Q/dt [+ α ΔT/dt].
 ```
 
-The incompressible overload omits the pressure-storage term. `Q` is a per-step
+The incompressible overload omits the pressure-storage term. With
+`dt = Inf`, plastic pressure corrections are skipped: test `isinf(K * dt)`, not
+`isinf(K)`, or `Inf * 0` gives NaN. `Q` is a per-step
 volumetric fraction source here, not already a rate. See
 [PressureKernels.jl](../src/stokes/PressureKernels.jl) for actual overloads, the
 ghosted `ΔT` contract, material lookup, and pseudo-transient update. Do not reuse

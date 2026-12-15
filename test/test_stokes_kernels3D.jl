@@ -751,6 +751,17 @@ end
         args = (; T = @zeros(ni_s .+ 2...), P = stokes.P, dt)
         quiet(() -> solve!(stokes, pt_stokes, grid, flow_bcs, ρg, rheo_ve, args, dt, igg; kwargs = kw))
         @test all(isapprox.(Array(stokes.τ.xx), 2 * ηve(η0, G0, dt) * εbg; rtol = 1.0e-6))
+
+        # dilatant yielding: the returned P carries the plastic overpressure K dt λ sinψ (#620)
+        pl = DruckerPrager_regularised(; C = 0.4, ϕ = 30.0, Ψ = 10.0, η_vp = 0.2)
+        rheo_pl = SetMaterialParams(;
+            Phase = 1, Density = ConstantDensity(; ρ = 0.0), Gravity = ConstantGravity(; g = 0.0),
+            CompositeRheology = CompositeRheology((visc, el, pl)), Elasticity = el,
+        )
+        stokes, flow_bcs = pure_shear_state(grid)
+        args = (; T = @zeros(ni_s .+ 2...), P = stokes.P, dt)
+        quiet(() -> solve!(stokes, pt_stokes, grid, flow_bcs, ρg, rheo_pl, args, dt, igg; kwargs = kw))
+        @test minimum(Array(stokes.P)) > 1.0e-3
     end
 
     finalize_global_grid(; finalize_MPI = true)

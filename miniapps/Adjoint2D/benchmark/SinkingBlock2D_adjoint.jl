@@ -60,6 +60,7 @@ function sinking_block2D(
         verbose = true,
         nt = 1,
         adjoint_kwargs = (;),
+        timer = nothing,
     )
 
     # Nondimensional domain ------------------------------
@@ -165,6 +166,7 @@ function sinking_block2D(
         args = (; T = @ones(ni .+ 2...), P = stokes.P, dt = dt, ΔT = @zeros(ni .+ 2...))
         solver_kwargs = (;
             verbose_PH = verbose,
+            timer,
             verbose_DR = false,
             iterMax = 50.0e3,
             nout = 10,

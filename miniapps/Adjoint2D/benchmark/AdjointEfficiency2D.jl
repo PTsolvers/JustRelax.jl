@@ -33,23 +33,23 @@ end
 const CASES = (
     (
         name = "linear sinking block", n = 64, file = "SinkingBlock2D_adjoint.jl",
-        run = (case, igg, n) -> case.sinking_block2D(
+        run = (case, igg, n, timer) -> case.sinking_block2D(
             igg; ar = 1, nx = n, ny = n, nt = 4, plot_results = false, verbose = false,
-            adjoint_kwargs = ADJOINT_KWARGS,
+            adjoint_kwargs = ADJOINT_KWARGS, timer,
         ),
     ),
     (
         name = "Drucker–Prager shear band", n = 64, file = "ShearBand2D_adjoint_materials.jl",
-        run = (case, igg, n) -> case.shear_band2D_adjoint_materials(
+        run = (case, igg, n, timer) -> case.shear_band2D_adjoint_materials(
             igg; nx = n, adjoint_steps = 4, plot_results = false, verbose = false,
-            adjoint_kwargs = ADJOINT_KWARGS,
+            adjoint_kwargs = ADJOINT_KWARGS, timer,
         ),
     ),
     (
         name = "associated Drucker–Prager", n = 64, file = "ShearBand2D_adjoint_materials.jl",
-        run = (case, igg, n) -> case.shear_band2D_adjoint_materials(
+        run = (case, igg, n, timer) -> case.shear_band2D_adjoint_materials(
             igg; nx = n, adjoint_steps = 4, plot_results = false, verbose = false,
-            adjoint_kwargs = ADJOINT_KWARGS,
+            adjoint_kwargs = ADJOINT_KWARGS, timer,
             rheology = case.material_shear_band_rheology(;
                 parameters = map(p -> merge(p, (; Ψ = p.ϕ)), case.material_shear_band_parameters()),
             ),
@@ -59,9 +59,9 @@ const CASES = (
         # One step from a fixed stress history, repeated on fresh state: a second time step and
         # 32² do not converge in the forward.
         name = "non-associated plasticity", n = 16, file = "../NonAssociatedPlasticity2D_adjoint.jl",
-        run = (case, igg, n) -> map(1:4) do _
+        run = (case, igg, n, timer) -> map(1:4) do _
             out = case.non_associated_plasticity_adjoint(
-                igg; nx = n, ny = n, verbose = false, adjoint_kwargs = ADJOINT_KWARGS,
+                igg; nx = n, ny = n, verbose = false, adjoint_kwargs = ADJOINT_KWARGS, timer,
             )
             out.converged || error(out.message)
             out.result
@@ -71,21 +71,25 @@ const CASES = (
 
 orders(err0, err) = log10(err0 / err)
 
-function step_row(r)
+# `call` is the solver's `SolverTimer` record, which spans the adjoint solve as well.
+function step_row(r, call)
     a = r.adjoint
+    t_fwd = call.time - a.time - a.time_sensitivities
     return (;
         iter = r.iter, sweeps = a.sweeps, ratio = a.sweeps / r.iter,
-        t_fwd = r.time, t_adj = a.time, t_sens = a.time_sensitivities,
+        t_fwd, t_adj = a.time, t_sens = a.time_sensitivities,
         orders_fwd = orders(r.err0, r.err), orders_adj = orders(a.err0, a.err),
-        efficiency = (r.time + a.time) / r.time,
+        efficiency = (t_fwd + a.time) / t_fwd,
     )
 end
 
 function run_case(c)
     igg = case_igg(c.n, c.n)
-    results = Base.invokelatest(c.run, load_case(c.file), igg, c.n)
-    # drop the forward-only steps and the compiling first adjoint step
-    return map(step_row, filter(r -> haskey(r, :adjoint), results)[2:end])
+    timer = SolverTimer()
+    results = Base.invokelatest(c.run, load_case(c.file), igg, c.n, timer)
+    # one timer record per solve; drop the forward-only steps and the compiling first adjoint step
+    steps = filter(((r, _),) -> haskey(r, :adjoint), collect(zip(results, timer.calls)))[2:end]
+    return map(((r, call),) -> step_row(r, call), steps)
 end
 
 function main()

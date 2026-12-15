@@ -250,9 +250,9 @@ The adjoint kernels differentiate pointwise operations with Enzyme on the select
 
 ### Cost of the adjoint solve
 
-`solve_VariationalDYREL!` returns, among its fields, the forward iterations `iter`, the
-forward wall time `time` in seconds, and the forward's starting and final errors `err0` and
-`err`. With `adjoint = true`, its `adjoint` field holds
+`solve_VariationalDYREL!` returns, among its fields, the forward iterations `iter` and the
+forward's starting and final errors `err0` and `err`. With `adjoint = true`, its `adjoint`
+field holds
 
 ```julia
 (; stokes_ad, sweeps, time, time_sensitivities, err0, err, ϵ, converged)
@@ -263,9 +263,10 @@ solve, and `time_sensitivities` that of the sensitivity pass that follows it. Tw
 compare the adjoint with the forward:
 
 - the sweep ratio `adjoint.sweeps / iter`;
-- the efficiency `(time + adjoint.time) / time`, as defined by Ghelichkhan et al. (2024). It
+- the efficiency `(t_fwd + adjoint.time) / t_fwd`, as defined by Ghelichkhan et al. (2024). It
   is 2 when the adjoint costs as much as the forward solve, and the sensitivity pass is not
-  part of it.
+  part of it. The forward time `t_fwd` comes from a `SolverTimer` passed as `timer`: its
+  record of the call, minus `adjoint.time` and `adjoint.time_sensitivities`.
 
 `miniapps/Adjoint2D/benchmark/AdjointEfficiency2D.jl` prints both, per time step, for the
 in-repository adjoint benchmarks.

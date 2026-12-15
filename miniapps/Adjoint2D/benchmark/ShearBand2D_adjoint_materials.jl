@@ -179,6 +179,7 @@ function shear_band2D_adjoint_materials(
         final_rheology = nothing,
         η_multiplier = nothing,
         adjoint_kwargs = (;),
+        timer = nothing,
     )
     η_multiplier = adjoint_device_multiplier(η_multiplier)
     ni = nx, ny
@@ -261,6 +262,7 @@ function shear_band2D_adjoint_materials(
         step_η_multiplier = step == nt ? η_multiplier : nothing
         solver_kwargs = (;
             verbose_PH = verbose,
+            timer,
             verbose_DR = false,
             iterMax = 50.0e3,
             nout = 10,

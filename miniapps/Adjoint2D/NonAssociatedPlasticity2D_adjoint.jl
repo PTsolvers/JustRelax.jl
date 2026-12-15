@@ -65,6 +65,7 @@ result (`nothing` if a solve failed).
 """
 function non_associated_plasticity_adjoint(
         igg; nx = 16, ny = 16, Ψ = 0.0, η_vp = 1.0e-2, verbose = true, adjoint_kwargs = (;),
+        timer = nothing,
     )
     ni = (nx, ny)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
@@ -135,7 +136,7 @@ function non_associated_plasticity_adjoint(
             stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
             free_surface = true, verbose_PH = verbose, verbose_DR = false,
             iterMax = 1.0e5, total_iterMax = 2.0e5, nout = 50, rel_drop = 0.5,
-            linear_viscosity = true, adjoint = true, observation, gradients, adjoint_kwargs,
+            linear_viscosity = true, adjoint = true, observation, gradients, adjoint_kwargs, timer,
         )
         forward_iterations = result.iter
     catch err

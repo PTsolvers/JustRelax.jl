@@ -149,11 +149,9 @@ function thermal_convection2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2
     Tm = Tp + adiabat * 2890
     Tmin, Tmax = 300.0, 3.5e3
     @parallel (@idx ni) init_T!(thermal.T, xci[2], κ, Tm, Tp, Tmin, Tmax)
-    Ttop = thermal.T[1, end]
-    Tbot = thermal.T[1, 1]
     thermal_bc = TemperatureBoundaryConditions(;
         no_flux = (left = true, right = true, top = false, bot = false),
-        constant_value = (left = false, right = false, top = Ttop, bot = Tbot),
+        constant_value = (left = false, right = false, top = Tmin, bot = Tmax),
     )
     thermal_bcs!(thermal, thermal_bc)
     # Temperature anomaly
@@ -191,7 +189,7 @@ function thermal_convection2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2
 
     # PT coefficients for thermal diffusion
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 1.0e-3 / √2.1
+        backend, rheology, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.9 / √2.1
     )
 
     # Boundary conditions

@@ -239,7 +239,13 @@ in-repository adjoint benchmarks.
 
 The adjoint is a linear system, so its velocity solve does not need dynamic relaxation. By
 default each pressure pass of the adjoint solves its velocity system with BiCGStab,
-preconditioned by the DYREL diagonal. Damped dynamic relaxation remains available:
+preconditioned by the diagonal of the adjoint operator. That diagonal is probed once per solve:
+about 50 reverse sweeps apply the operator to unit vectors five rows apart, which do not share a
+stencil. It differs from the forward DYREL diagonal, a Gershgorin bound on the secant viscosity,
+where the adjoint's consistent tangent is softer, as in yielded cells; on an Andes subduction
+state it saved 17 % of the adjoint sweeps. `adjoint_kwargs = (; diagonal = :gershgorin)` uses
+the forward diagonal instead. Damped dynamic relaxation remains available, with the forward
+diagonal:
 
 ```julia
 adjoint_kwargs = (; inner_solver = :dr)
@@ -298,6 +304,6 @@ The penalty stays fixed during each adjoint solve.
 
 Each FGMRES step is preconditioned by one pressure pass of `precond_sweeps` inner sweeps
 (default `300`). On large grids such a pass is too short to carry a correction across the
-domain and the restarted iteration stalls, so a restart cycle (30 steps) that does not halve the
+domain and the restarted iteration stalls, so a restart cycle (`restart = 30` steps) that does not halve the
 error doubles the pass length, up to `16 * precond_sweeps`. Solves that converge at the
 initial length are unaffected.

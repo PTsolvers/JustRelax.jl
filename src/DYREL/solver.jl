@@ -123,7 +123,7 @@ fraction vanishes are eliminated rather than solved with air properties.
   a NamedTuple with any of `ϵ`, `rel_drop`, `iterMax_PH`, `iterMax_DR` (or `iterMax`),
   `total_iterMax`, `nout`, `verbose_PH`, `verbose_DR`, `pressure_relaxation`,
   `penalty_scaling`, `penalty_factor`, `inner_solver`, `deflation`, `outer_solver`,
-  `precond_sweeps` and `restart`, e.g.
+  `precond_sweeps`, `restart` and `diagonal`, e.g.
   `adjoint_kwargs = (; ϵ = 1.0e-6, total_iterMax = 100_000, verbose_PH = false)`. Options not
   given are those of the forward solve, except `rel_drop` (default `0.1`). `ϵ` defaults to
   the `ϵ` of `dyrel`. Default: `(;)`.
@@ -138,7 +138,10 @@ fraction vanishes are eliminated rather than solved with air properties.
   and takes no `penalty_factor`. The default `inner_solver = :bicgstab` solves the adjoint
   velocity system of each pressure pass with BiCGStab, which needs no damping or eigenvalue
   estimates and tolerates a non-symmetric Jacobian; `inner_solver = :dr` uses damped dynamic
-  relaxation. `deflation = k` (`:ph` only) lets BiCGStab deflate the last `k` solution
+  relaxation. BiCGStab is scaled by the diagonal of the adjoint operator itself, probed once per
+  solve by about 50 reverse sweeps (`diagonal = :probed`, the default with `:bicgstab`), or by
+  the forward Gershgorin bound (`diagonal = :gershgorin`, the default with `:dr`, which needs
+  it). `deflation = k` (`:ph` only) lets BiCGStab deflate the last `k` solution
   increments of the pressure passes, which helps when a few modes converge very slowly, e.g.
   a stiff body enclosed by a weak layer. Default: `0`, no deflation.
 - `observation`: Objective `J` of the adjoint solve, required with `adjoint = true`: a box

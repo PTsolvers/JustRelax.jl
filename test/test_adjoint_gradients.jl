@@ -293,6 +293,16 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         # so does the FGMRES restart length
         short = @suppress sinking_block(igg; observation, adjoint = true, adjoint_kwargs = (; restart = 5))
         @test short.gradient ≈ baseline.gradient rtol = 1.0e-6
+        # and the BiCGStab scaling: the forward Gershgorin bound instead of the probed diagonal
+        # (the default), whose 50 probing sweeps count in `sweeps`
+        gershgorin = @suppress sinking_block(
+            igg; observation, adjoint = true, adjoint_kwargs = (; diagonal = :gershgorin),
+        )
+        @test gershgorin.gradient ≈ baseline.gradient rtol = 1.0e-6
+        @test baseline.result.adjoint.sweeps ≥ 50
+        for adjoint_kwargs in ((; diagonal = :unknown), (; diagonal = :probed, inner_solver = :dr))
+            @test_throws ArgumentError @suppress sinking_block(igg; observation, adjoint = true, adjoint_kwargs)
+        end
         @test_throws ArgumentError @suppress sinking_block(
             igg; observation, adjoint = true,
             adjoint_kwargs = (; outer_solver = :ph, deflation = 4, inner_solver = :dr),

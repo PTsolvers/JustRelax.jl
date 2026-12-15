@@ -55,6 +55,7 @@ function solve_VariationalDYREL_adjoint!(
         outer_solver = :fgmres,
         precond_sweeps = 300,
         restart = 30,
+        diagonal = inner_solver === :bicgstab ? :probed : :gershgorin,
         kwargs...,
     ) where {N}
     t0 = time_ns()
@@ -192,8 +193,16 @@ function solve_VariationalDYREL_adjoint!(
         inner_solver, deflation, stokes_ad, dyrel, maskV, maskRi, periodic,
         constitutive_scratch, ϕ, ni,
     )
+    diagonal in (:gershgorin, :probed) || throw(ArgumentError("diagonal must be :gershgorin or :probed"))
+    diagonal === :probed && inner_solver !== :bicgstab &&
+        throw(ArgumentError("diagonal = :probed requires inner_solver = :bicgstab"))
+    # the inner preconditioner: the forward Gershgorin bound, or the diagonal of the adjoint
+    # operator itself, probed by reverse sweeps with the frozen tangent
+    D, probe_sweeps = diagonal === :probed ?
+        probed_diagonal(residual!, λV, rV, stokes_ad.λP, periodic) :
+        ((dyrel.Dx, dyrel.Dy), 0)
     inner_problem = (;
-        residual!, momentum_error, λVi, R = rV, D = (dyrel.Dx, dyrel.Dy),
+        residual!, momentum_error, λVi, R = rV, D,
         iterMax = iterMax_DR, total_iterMax, nout, verbose = verbose_DR && igg.me == 0,
     )
 
@@ -282,7 +291,7 @@ function solve_VariationalDYREL_adjoint!(
     Array(view(stokes_ad.λP, 1:1))
 
     return (;
-        stokes_ad, sweeps = iter, time = (t1 - t0) / 1.0e9,
+        stokes_ad, sweeps = iter + probe_sweeps, time = (t1 - t0) / 1.0e9,
         time_sensitivities = (time_ns() - t1) / 1.0e9, err0 = err0[], err, ϵ, converged,
     )
 end

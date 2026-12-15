@@ -424,6 +424,49 @@ end
             @test a ≈ b rtol = 1.0e-10 atol = 1.0e-12 * maximum(abs, b)
         end
     end
+    # The colored probe of the inner preconditioner recovers the diagonal of the Schur-corrected
+    # adjoint velocity operator exactly: against one unit vector per probe (period ≥ rows), on
+    # a grid that needs wrap-aware colors in the periodic case.
+    @testset "probed diagonal, $(air ? "sticky air" : "rock only"), $rheology_name, $name" for air in (false, true),
+            (rheology_name, rheology) in pairs(merge(rheologies, (; power_law))), (name, bcs) in pairs(flow_bcs_cases)
+        ni = (7, 6)
+        s = setup(ni, bcs, rheology; air)
+        (; stokes, adjoint, phase_ratios, ρg, dyrel, grid, dt, args, ϕ) = s
+        JR2K.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt)
+        saved = map(copy, state_arrays(stokes))
+        maskP = similar(ϕ.center, Bool)
+        @parallel (@idx ni) JR2K.update_valid_c_mask!(maskP, ϕ)
+        stress_law = JR2K.local_tangent(stokes, rheology, phase_ratios, ϕ, 1.0, dt, args)
+        λV = (adjoint.λV.Vx, adjoint.λV.Vy)
+        R = map(
+            (A, S) -> @view(A[2:(size(S, 1) + 1), 2:(size(S, 2) + 1)]),
+            (adjoint.V.Vx, adjoint.V.Vy), (stokes.R.Rx, stokes.R.Ry),
+        )
+        function residual!(λV_at, λP_at; seed)
+            JR2K.reset_adjoint_residuals!(adjoint, ni, λV_at, λP_at)
+            JR2K.variational_adjoint_residual!(
+                stokes, adjoint, ρg, dyrel, bcs, phase_ratios, ϕ, rheology, args, grid._di, ni,
+                dt, 1.0, true, air ? 2 : 0, maskP, nothing, (-Inf, Inf); stress_law,
+            )
+            @parallel (@idx ni) JR2K.adjoint_schur_correction!(
+                adjoint.V.Vx, adjoint.V.Vy, adjoint.P, dyrel.γ_eff, dyrel.Dx, dyrel.Dy, ϕ, grid._di.center,
+            )
+            return nothing
+        end
+        periodic = JR2K.periodic_dims(stokes)
+        colored, sweeps = JR2K.probed_diagonal(residual!, λV, R, adjoint.λP, periodic)
+        single, _ = JR2K.probed_diagonal(residual!, λV, R, adjoint.λP, periodic; period = 100)
+        @test sweeps < sum(length, R)
+        for (a, b, g) in zip(colored, single, (dyrel.Dx, dyrel.Dy))
+            a, b, g = Array(a), Array(b), Array(g)
+            @test any(>(0), a)
+            @test a ≈ b rtol = 1.0e-12
+            # every row the Gershgorin diagonal excludes is excluded here too; it also gives
+            # some eliminated rows (e.g. under sticky air) a placeholder value
+            @test all(iszero, a[g .== 0])
+        end
+        @test all(map((A, B) -> Array(A) == Array(B), state_arrays(stokes), saved))
+    end
     # The per-iteration reset (`reset_adjoint_residuals!`) zeroes only P and V: one reverse sweep
     # must consume every stress, strain-rate and residual seed.
     @testset "sweep consumes its seeds, $(air ? "sticky air" : "rock only"), $rheology_name, $name" for air in (false, true),

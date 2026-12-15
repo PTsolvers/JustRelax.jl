@@ -631,3 +631,59 @@ function adjoint_fgmres!(
     end
     return err, iter, converged
 end
+
+#### Probed diagonal
+
+# Color of row `r` of `n` in one direction: rows `period` apart share a color. In a periodic
+# direction whose `n` is not a multiple of `period`, the trailing rows get colors of their own, so
+# that no two rows of a color are closer than `period` across the wrap.
+@inline function probe_color(r, n, period, periodic)
+    n ≤ period && return r - 1
+    m = periodic && !iszero(n % period) ? period * (n ÷ period) : n
+    return r ≤ m ? (r - 1) % period : period + r - m - 1
+end
+probe_colors(n, period, periodic) =
+    n ≤ period ? n : (periodic && !iszero(n % period) ? period + n % period : period)
+
+# unit vectors of the rows of color (c1, c2); A is a full velocity array, its rows the interior
+@parallel_indices (i, j) function set_probe!(A, n1, n2, c1, c2, period, periodic1, periodic2)
+    @inbounds begin
+        r1, r2 = i - 1, j - 1
+        A[i, j] = 1 ≤ r1 ≤ n1 && 1 ≤ r2 ≤ n2 &&
+            probe_color(r1, n1, period, periodic1) == c1 &&
+            probe_color(r2, n2, period, periodic2) == c2 ? one(eltype(A)) : zero(eltype(A))
+    end
+    return nothing
+end
+
+"""
+    probed_diagonal(residual!, λV, R, λP, periodic; period = 5) -> (diagonal, sweeps)
+
+The magnitude of the diagonal of the Schur-corrected adjoint velocity operator `M`, probed by
+reverse sweeps: each sweep applies `M` to the unit vectors of one velocity component and one
+color, rows `period` apart in each direction (wrap-aware where `periodic`), so that no two of them
+share a row of `M` and each probed row of `R = −M e` holds its diagonal entry. Takes
+`2 period²` sweeps, plus a few colors at a periodic seam. Rows that are not unknowns come out
+zero, so the inner solvers leave them alone. `R` holds the interior rows of the residual, `λV`
+the full velocity arrays.
+"""
+function probed_diagonal(residual!, λV, R, λP, periodic; period = 5)
+    diagonal = map(zero, R)
+    direction = map(zero, λV)
+    direction_i = map((A, R) -> @view(A[2:(size(R, 1) + 1), 2:(size(R, 2) + 1)]), direction, R)
+    zeroP = zero(λP)
+    sweeps = 0
+    for d in eachindex(λV)
+        n1, n2 = size(R[d])
+        for c1 in 0:(probe_colors(n1, period, periodic[1]) - 1), c2 in 0:(probe_colors(n2, period, periodic[2]) - 1)
+            foreach(A -> fill!(A, 0), direction)
+            @parallel (1:size(λV[d], 1), 1:size(λV[d], 2)) set_probe!(
+                direction[d], n1, n2, c1, c2, period, periodic[1], periodic[2],
+            )
+            residual!(direction, zeroP; seed = false)
+            @. diagonal[d] = ifelse(direction_i[d] > 0, abs(R[d]), diagonal[d])
+            sweeps += 1
+        end
+    end
+    return diagonal, sweeps
+end

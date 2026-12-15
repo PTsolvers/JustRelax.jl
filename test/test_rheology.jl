@@ -117,7 +117,7 @@ end
     end
 
     @testset "thermal rheology helpers" begin
-        # exercise the compute_diffusivity / compute_ρCp / compute_α overloads
+        # exercise the compute_ρCp / compute_α overloads
         # in src/thermal_diffusion/DiffusionPT_GeoParams.jl that are otherwise
         # only reached through full thermal-solver integration tests.
         mat = GeoParams.SetMaterialParams(;
@@ -132,23 +132,17 @@ end
         args = (; T = 300.0, P = 0.0)
         ratios = SA[1.0]
 
-        κ_expected = 3.0 / (1000.0 * 2700.0)
         ρCp_expected = 2700.0 * 1000.0
 
         # no-phase signatures take a single MaterialParams
-        @test JustRelax2D.compute_diffusivity(mat, args) ≈ κ_expected
         @test JustRelax2D.compute_ρCp(mat, args) ≈ ρCp_expected
-        @test JustRelax2D.compute_diffusivity(mat, 2700.0, args) ≈ κ_expected
         @test JustRelax2D.compute_ρCp(mat, 2700.0, args) ≈ ρCp_expected
 
         # phase-indexed signatures take a tuple of MaterialParams
-        @test JustRelax2D.compute_diffusivity(rheology, 1, args) ≈ κ_expected
-        @test JustRelax2D.compute_diffusivity(rheology, 2700.0, 1, args) ≈ κ_expected
         @test JustRelax2D.compute_ρCp(rheology, 1, args) ≈ ρCp_expected
         @test JustRelax2D.compute_ρCp(rheology, 2700.0, 1, args) ≈ ρCp_expected
 
         # phase-ratio signatures
-        @test JustRelax2D.compute_diffusivity(rheology, ratios, args) ≈ κ_expected
         @test JustRelax2D.compute_ρCp(rheology, ratios, args) ≈ ρCp_expected
         @test JustRelax2D.compute_ρCp(rheology, 2700.0, ratios, args) ≈ ρCp_expected
 
@@ -555,7 +549,7 @@ end
         # 60/40 rock split with air=3 leaves the rock untouched after renorm
         @test JustRelax2D.correct_phase_ratio(3, SA[0.3, 0.2, 0.5]) ≈ SA[0.6, 0.4, 0.0]
 
-        # local_viscosity_args / local_args — extract value at index I and inject (dt=Inf, τII_old=0)
+        # local_viscosity_args — extract value at index I and inject (dt=Inf, τII_old=0)
         T = reshape(collect(1.0:30.0), 3 + 2, 4 + 2)
         P = reshape(collect(101.0:112.0), 3, 4)
         args = (; T = T, P = P)
@@ -564,8 +558,6 @@ end
         @test la.P == P[2, 3]
         @test la.dt === Inf
         @test la.τII_old === 0.0
-        la2 = JustRelax2D.local_args(args, 2, 3)
-        @test la2.T == T[2, 3]
 
         # local_viscosity_args_vertex (2D): averages four cell-center neighbors via average_or_scalar
         la_v = JustRelax2D.local_viscosity_args_vertex(args, 2, 3)

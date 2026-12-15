@@ -592,7 +592,7 @@ end
             ni = 10, 10
             A = rand(ni...)
             value = 5.0e0
-            mask = JustRelax.Mask(ni..., 4:7, 4:7)
+            mask = JustRelax2D.Mask(ni..., 4:7, 4:7)
 
             bc = JustRelax.ConstantDirichletBoundaryCondition(value, mask)
 

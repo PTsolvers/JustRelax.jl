@@ -234,7 +234,7 @@ end
             end
             # fused pressure residual (reuses `div_ij` in-register); the numerical pressure
             # P_num = γ_eff·RP is folded into θc (with ΔPψ) downstream by the stress kernel.
-            RP[i, j] = _RP_cell(P[i, j], P0[i, j], div_ij, Q[i, j], ηb[i, j], dt, rheology, phase_ratio, ΔT, melt_fraction, i, j)
+            RP[i, j] = _RP_cell(P[i, j], P0[i, j], div_ij, Q[i, j], ηb[i, j], dt, rheology, phase_ratio, 0, ΔT, melt_fraction, i, j)
         end
     end
 
@@ -286,7 +286,7 @@ end
             end
             # fused pressure residual (reuses `div_ijk` in-register); the numerical pressure
             # P_num = γ_eff·RP is folded into θc (with ΔPψ) downstream by the stress kernel.
-            RP[i, j, k] = _RP_cell(P[i, j, k], P0[i, j, k], div_ijk, Q[i, j, k], ηb[i, j, k], dt, rheology, phase_ratio, ΔT, melt_fraction, i, j, k)
+            RP[i, j, k] = _RP_cell(P[i, j, k], P0[i, j, k], div_ijk, Q[i, j, k], ηb[i, j, k], dt, rheology, phase_ratio, 0, ΔT, melt_fraction, i, j, k)
         end
 
         if do_strain_rate && all((i, j, k) .≤ size(εyz))

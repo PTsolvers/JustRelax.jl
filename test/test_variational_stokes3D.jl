@@ -489,6 +489,7 @@ else
                 pr.yz,
                 pr.xz,
                 ϕ,
+                0,
             )
         end
         return nothing
@@ -792,7 +793,7 @@ else
             @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(
                 pass,
                 @strain(stokes), stress_args2(stokes, Pin, λ, λv)...,
-                relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ,
+                relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ, 0,
             )
         end
         return nothing
@@ -803,7 +804,7 @@ else
             @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(
                 pass,
                 @strain(stokes), @strain_increment(stokes), stress_args2(stokes, Pin, λ, λv)...,
-                relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ,
+                relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ, 0,
             )
         end
         return nothing

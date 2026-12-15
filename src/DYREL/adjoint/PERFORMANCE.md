@@ -99,9 +99,32 @@ is split into 4–9 colored launches, and every launch pays the threading overhe
 | 4 | **Skip the buoyancy pullback when density does not depend on pressure.** It ran every iteration even for `ConstantDensity`. It now returns at once for `ConstantDensityTrait`, the check the forward `update_ρg!` uses, so it is exact. Densities with the trait `NonConstantDensityTrait` (e.g. `PT_Density`, also with β = 0) still run it. | **Measured:** 0.57 ms → 0 per iteration at 128², 1 thread (about 10 % of a viscoelastic iteration) | Trivial | ✅ |
 | 5 | **Better scaling with threads and on GPU.** Stencil kernels gather instead of scatter, so they need no coloring. | Mostly a side effect of 2 (and 4, which removes the buoyancy launches for a constant density); the momentum and continuity pullbacks stay colored Enzyme launches | — | ⬜ |
 | 6 | **Start from the previous step's λ.** λ was already kept between solves, but the momentum residual was measured against its first value, so a good start only tightened the criterion. The reference is now the residual at λ = 0 (the objective's velocity seed); a non-finite λ from a failed solve is reset to zero; the variational solver zeroes λ in rows and cells eliminated since the previous solve. | **Measured, steps 2–3 of a time loop at 64²:** linear sinking block 1,900 / 1,600 → 0 / 0 iterations (the previous λ already meets ϵ); Drucker–Prager shear 7,000 / 6,800 → 4,900 / 5,500 | Low | ✅ |
-| 7 | **A separate, looser adjoint tolerance.** Iterations grow with log(1/ϵ), so 1e-8 → 1e-6 saves roughly 25 %. | about 25 %, at the cost of gradient accuracy | Trivial | ✅ `adjoint_kwargs = (; ϵ, rel_drop)` (the adjoint has its own `DYREL` state). Since the forward residual is measured against the driving force, the same ϵ means the same accuracy for both solves. |
+| 7 | **A separate, looser adjoint tolerance.** Iterations grow with log(1/ϵ), so 1e-8 → 1e-6 saves roughly 25 %. | about 25 %, at the cost of gradient accuracy | Trivial | ✅ `adjoint_kwargs = (; ϵ, rel_drop)` (the adjoint has its own `DYREL` state). Both residuals are relative to their right-hand side (forward: driving force; adjoint: its residual at λ = 0), so ϵ is the same kind of measure for both; whether equal ϵ balances the two gradient errors is not yet measured (see *Adjoint tolerance* below). |
 | 8 | **Small items.** One reverse sweep already zeroes every stress, strain-rate and residual seed it consumes (Enzyme zeroes propagated shadows; tested for both solvers), so each iteration now only resets P and V and copies λ into the residual seeds (`reset_adjoint_residuals!`); the full clear runs once per solve. Left as is: the viscosity seeds of the linear loop (skipping them measured no gain), `constitutive_scratch` (allocated once per solve), the norm temporaries (every `nout` iterations), and the ~85 KB per sweep allocated by ParallelStencil's threaded launches (fewer launches: items 2 and 4). | **Measured:** reset 0.25 → 0.05 ms at 128², about 4 % of a viscoelastic iteration | Low | ✅ |
 | 9 | **Compute the implicit-viscosity derivatives once per solve.** Nonlinear viscosity cost one extra stress reverse sweep and two viscosity reverse sweeps per iteration, only for (∂τ/∂η)ᵀ τ̄ and (∂η/∂τ)ᵀ η̄. These derivatives, ∂η/∂P and F are fixed during an adjoint solve: forward-mode sweeps compute them once (`implicit_viscosity_scratch`), and an iteration applies η̄ = (s·τ̄)/(1 − F), τ̄ += v η̄, P̄ += v_P η̄ pointwise. | **Measured,** one nonlinear sweep at 128², 1 thread: power law 12.0 → 5.6 ms, + Drucker–Prager 17.7 → 8.3 ms; variational 13.5 → 6.3 and 16.8 → 9.3 ms. 4 threads: 1.5–2× | Low–medium | ✅ |
+
+## Adjoint tolerance (2026-12-14)
+
+Andes step 6 from the saved state (880×264, CUDA, node20, 1 rank), probed diagonal, forward
+ϵ = 1e-4 (24,020 iterations). Gradient error: relative L2 of ρ ∂J/∂ρ and η ∂J/∂η over rock
+cells against an adjoint solve at ϵ = 1e-6. The default adjoint ϵ is the forward's (1e-4).
+
+| adjoint ϵ | sweeps | ratio | time (s) | error ρ | error η |
+|---|---|---|---|---|---|
+| 1e-6 | 90,991 | 3.79 | 609 | — | — |
+| 1e-5 | 72,900 | 3.04 | 417 | 1.0e-4 | 2.8e-4 |
+| 1e-4 | 53,000 | 2.21 | 303 | 6.4e-4 | 1.3e-3 |
+| 3e-4 | 27,627 | 1.15 | 158 | 5.4e-3 | 1.9e-2 |
+| 1e-3 | 18,536 | 0.77 | 106 | 9.8e-3 | 1.7e-2 |
+| 3e-3 | 17,627 | 0.73 | 101 | 1.2e-2 | 1.6e-2 |
+
+- Above ϵ ≈ 1e-4 the error jumps to a 1–2 % plateau: the slow (near-divergence-free) modes
+  are not converged at all, and the gradient barely changes between 3e-3 and 1e-3. A cheap
+  ratio is reached only with a 2 % gradient; loosening ϵ is not the way to the target ratio.
+- Below 1e-4 each decade costs ~20k sweeps for ~5× accuracy: the cost is the slow modes.
+- CUDA sweep counts vary by about ±10 % between runs (atomics in the reverse sweeps).
+- Not yet measured: the gradient change caused by the forward ϵ, which decides whether
+  ϵ_adjoint = ϵ_forward is balanced (openspec change `adjoint-gradient-tolerance`).
 
 ## Still to measure
 

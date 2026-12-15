@@ -67,7 +67,7 @@ end
     ) where {T}
     compute_∇V_strain_rate_RP_point!(
         εxx, εyy, εxy, Vx, Vy, RP, P, P0, Q, ηb, ϕ, _di_vertex, _di_vx, _di_vy, rheology,
-        phase_ratio, ΔT, melt_fraction, dt, do_strain_rate, i, j,
+        phase_ratio, air_phase, ΔT, melt_fraction, dt, do_strain_rate, i, j,
     )
     return nothing
 end
@@ -91,6 +91,7 @@ end
         _di_vy,
         rheology,
         phase_ratio,
+        air_phase,
         ΔT,
         melt_fraction,
         dt,

@@ -71,7 +71,8 @@ function compute_sensitivities!(
     # 3. Pull the corrected stress seeds back to strain rate, pressure, center viscosity, and
     #    the material parameters used directly by the variational stress kernel.
     compute_stress_sensitivities!(
-        stokes, stokes_ad, phase_ratios, ϕ, rheology, λ_relaxation, dt, periodic, gradients, args
+        stokes, stokes_ad, phase_ratios, ϕ, rheology, λ_relaxation, dt, periodic, gradients, args;
+        air_phase,
     )
 
     # 4. Pull the saved center-viscosity seed back to the material parameters of the
@@ -113,7 +114,7 @@ end
 # `adjoint.viscosity.η` through `harm_clamped`.
 function compute_stress_sensitivities!(
         stokes, adjoint, phases, ϕ::JustRelax.RockRatio, rheology, λ_relaxation, dt, periodic,
-        gradients, args,
+        gradients, args; air_phase::Integer = 0,
     )
     names = keys(gradients)
     parameters = map(material -> _resolve_parameter_paths(material, names, _stress_parameter_paths), rheology)
@@ -122,7 +123,8 @@ function compute_stress_sensitivities!(
         τ = (adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c),
         τ_v = (adjoint.τ.xx_v, adjoint.τ.yy_v, adjoint.τ.xy), τII = adjoint.τ.II,
         ε = (adjoint.ε.xx, adjoint.ε.yy, adjoint.ε.xy), P = adjoint.P,
-        η = adjoint.viscosity.η, ΔPψ = adjoint.θ, rheology_bar = Enzyme.Active,
+        η = adjoint.viscosity.η, ηv = adjoint.viscosity.ηv, ΔPψ = adjoint.θ,
+        rheology_bar = Enzyme.Active, air_phase,
     )
     differentiate_pointwise_material_kernel!(
         compute_stress_DYREL_vertex!, size(phases.vertex),

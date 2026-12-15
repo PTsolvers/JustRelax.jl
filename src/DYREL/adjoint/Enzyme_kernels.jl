@@ -12,7 +12,7 @@ using Enzyme
 """
     enzyme_compute_∇V_strain_rate_RP!(
         stokes, adjoint, dyrel, rheology, phase_ratios, ϕ::RockRatio, _di, ni, dt, args;
-        do_strain_rate=true,
+        do_strain_rate=true, air_phase=0,
     )
 
 `adjoint.ε` and `adjoint.R.RP` seed the strain-rate and pressure-residual outputs of the masked
@@ -32,6 +32,7 @@ function enzyme_compute_∇V_strain_rate_RP!(
         dt,
         args;
         do_strain_rate = true,
+        air_phase::Integer = 0,
     )
     ΔT = haskey(args, :ΔT) ? args.ΔT : nothing
     melt_fraction = haskey(args, :melt_fraction) ? args.melt_fraction : nothing
@@ -56,6 +57,7 @@ function enzyme_compute_∇V_strain_rate_RP!(
             _di.velocity[2] => nothing,
             rheology => nothing,
             phase_ratios.center => nothing,
+            air_phase => nothing,
             ΔT => nothing,
             melt_fraction => nothing,
             dt => nothing,
@@ -151,7 +153,7 @@ stress seeds.
 """
 function enzyme_compute_stress_DYREL!(
         stokes, adjoint, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt,
-        args = (;),
+        args = (;); air_phase::Integer = 0,
     )
     enzyme_reverse_stress_DYREL!(
         stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
@@ -161,7 +163,8 @@ function enzyme_compute_stress_DYREL!(
         ε_bar = (adjoint.ε.xx, adjoint.ε.yy, adjoint.ε.xy),
         P_bar = read_only(rheology, adjoint.P),
         η_bar = read_only(rheology, adjoint.viscosity.η),
-        θ_bar = adjoint.θ,
+        ηv_bar = read_only(rheology, adjoint.viscosity.ηv),
+        θ_bar = adjoint.θ, air_phase,
     )
     return nothing
 end
@@ -174,9 +177,10 @@ function enzyme_compute_stress_DYREL!(
         stress_law = rheology,
     )
     fill!(adjoint.viscosity.η, 0)
+    fill!(adjoint.viscosity.ηv, 0)
     if isnothing(constitutive_scratch)
         enzyme_compute_stress_DYREL!(
-            stokes, adjoint, stress_law, phase_ratios, ϕ, λ_relaxation, dt, args,
+            stokes, adjoint, stress_law, phase_ratios, ϕ, λ_relaxation, dt, args; air_phase,
         )
     else
         enzyme_compute_variational_stress_DYREL!(
@@ -190,7 +194,8 @@ end
 function enzyme_reverse_stress_DYREL!(
         stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt, args;
         τ_bar = nothing, τv_bar = nothing, τII_bar = nothing, ε_bar = nothing,
-        P_bar = nothing, η_bar = nothing, θ_bar = nothing,
+        P_bar = nothing, η_bar = nothing, ηv_bar = nothing, θ_bar = nothing,
+        air_phase::Integer = 0,
     )
     enzyme_reverse_pointwise!(
         compute_stress_DYREL_point!,
@@ -198,7 +203,7 @@ function enzyme_reverse_stress_DYREL!(
         stress_point_args(
             stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
             τ = τ_bar, τ_v = τv_bar, τII = τII_bar, ε = ε_bar, P = P_bar, η = η_bar,
-            ΔPψ = θ_bar,
+            ηv = ηv_bar, ΔPψ = θ_bar, air_phase,
         );
         periodic = periodic_dims(stokes),
     )
@@ -210,7 +215,7 @@ end
 stress_point_args(
     stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
     τ = nothing, τ_v = nothing, τII = nothing, ε = nothing, P = nothing, η = nothing,
-    ΔPψ = nothing, rheology_bar = nothing,
+    ηv = nothing, ΔPψ = nothing, rheology_bar = nothing, air_phase::Integer = 0,
 ) = (
     (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c) => τ,
     (stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy) => τ_v,
@@ -226,10 +231,12 @@ stress_point_args(
     stokes.λ => nothing,
     stokes.λv => nothing,
     stokes.viscosity.η => η,
-    nothing => nothing, # η_inv: the vertex viscosity is formed from η
+    stokes.viscosity.ηv => ηv,
     stokes.viscosity.η_vep => nothing,
     stokes.ΔPψ => ΔPψ,
     ϕ => nothing,
+    air_phase => nothing,
+    nothing => nothing, # viscosity_update: the stress pass updates no viscosity
     rheology => rheology_bar,
     phase_ratios.center => nothing,
     phase_ratios.vertex => nothing,
@@ -312,13 +319,13 @@ end
 EnzymeRules.inactive(::typeof(frozen), args...) = nothing
 
 """
-    local_tangent(stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args)
+    local_tangent(stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args; air_phase = 0)
 
 Record the Jacobian of the local stress update at the frozen forward state, once per adjoint
 solve, and return the `LocalTangent` that the stress pullback of every sweep uses in place of
 `rheology`. The forward fields are left unchanged.
 """
-function local_tangent(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt, args)
+function local_tangent(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt, args; air_phase::Integer = 0)
     out_center = (
         stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c, stokes.ε_pl.xx, stokes.ε_pl.yy, nothing,
         stokes.τ.II, stokes.λ, stokes.ΔPψ, stokes.viscosity.η_vep, stokes.ε_vol_pl,
@@ -334,7 +341,7 @@ function local_tangent(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, 
     outputs = filter(!isnothing, (out_center..., out_vertex...))
     saved = map(copy, outputs)
     recorder = LocalTangent(rheology, map(_ -> nothing, out_center), map(_ -> nothing, out_vertex), J_center, J_vertex)
-    primals = map(first, stress_point_args(stokes, recorder, phase_ratios, ϕ, λ_relaxation, dt, args))
+    primals = map(first, stress_point_args(stokes, recorder, phase_ratios, ϕ, λ_relaxation, dt, args; air_phase))
     compile_pullback_serially!(compute_stress_DYREL_point!, primals, nothing, nothing, (1, 1), call_point!)
     @parallel (@idx size(phase_ratios.vertex)) call_point_kernel!(compute_stress_DYREL_point!, primals)
     foreach(copyto!, outputs, saved)
@@ -412,7 +419,7 @@ function enzyme_compute_variational_stress_DYREL!(
         λ_relaxation, dt, args, cutoff; air_phase,
     )
     enzyme_compute_stress_DYREL!(
-        stokes, adjoint, stress_law, phase_ratios, ϕ, λ_relaxation, dt, args,
+        stokes, adjoint, stress_law, phase_ratios, ϕ, λ_relaxation, dt, args; air_phase,
     )
     return nothing
 end
@@ -430,7 +437,7 @@ function compute_constitutive_tangent!(
         stress_point_args(
             stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
             τ = scratch.s[1:3], τ_v = scratch.s_v, τII = scratch.s[4], η = scratch.η,
-            ΔPψ = scratch.s[5],
+            ΔPψ = scratch.s[5], air_phase,
         ),
     )
     @parallel (@idx size(scratch.H)) vertex_viscosity!(

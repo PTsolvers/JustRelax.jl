@@ -116,10 +116,11 @@ end
 
 # Bulk viscosity `Kb * dt` of a cell. The forward solver reads the field filled by
 # `compute_bulk_viscosity_and_penalty!`; material sensitivities pass `ηb = nothing` so the bulk
-# modulus is recomputed, with the same phase average, from the differentiated rheology.
-@inline bulk_viscosity(ηb, rheology, phase_ratio, dt, I::Vararg{Int}) = @inbounds ηb[I...]
-@inline bulk_viscosity(::Nothing, rheology, phase_ratio, dt, I::Vararg{Int}) =
-    fn_ratio(get_bulk_modulus, rheology, @cell(phase_ratio[I...])) * dt
+# modulus is recomputed, with the same phase average (air excluded), from the differentiated
+# rheology.
+@inline bulk_viscosity(ηb, rheology, phase_ratio, air_phase, dt, I::Vararg{Int}) = @inbounds ηb[I...]
+@inline bulk_viscosity(::Nothing, rheology, phase_ratio, air_phase, dt, I::Vararg{Int}) =
+    fn_ratio(get_bulk_modulus, rheology, viscosity_phase_ratio(air_phase, @cell(phase_ratio[I...]))) * dt
 
 # Per-cell pressure residual, dispatching on the presence of ΔT / melt_fraction exactly as
 # `compute_RP_kernel!` does. Used to fold the RP computation into the strain-rate kernel while

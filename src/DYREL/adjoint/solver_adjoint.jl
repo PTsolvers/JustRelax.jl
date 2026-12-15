@@ -13,6 +13,33 @@ pressures of eliminated rows and cells are held at zero, like their forward coun
 Nonlinear viscosity is differentiated as the converged stress-based constitutive relation
 `η = viscosity_τII(stress(η))`; viscosity relaxation is not differentiated.
 
+Every adjoint solve starts from `stokes_ad.λV = 0`, `stokes_ad.λP = 0`, and keeps its own DYREL
+iteration state in `stokes_ad`; the forward DYREL state is not modified.
+
+`kwargs` are the forward solve's iteration controls merged with `adjoint_kwargs` of
+`solve_VariationalDYREL!` (`adjoint_solver_options`): any of `ϵ`, `rel_drop`, `iterMax_PH`,
+`iterMax_DR` (or `iterMax`), `total_iterMax`, `nout`, `verbose_PH`, `verbose_DR`,
+`pressure_relaxation`, `penalty_scaling`, `penalty_factor`, `inner_solver`, `deflation`,
+`outer_solver`, `precond_sweeps`, `restart` and `diagonal`. Options not given are those of the
+forward solve, except `rel_drop` (default `0.1`); `ϵ` defaults to the `ϵ` of `dyrel`.
+
+- `outer_solver = :fgmres` (default) solves the full adjoint system with restarted flexible GMRES,
+  restarted every `restart` Krylov steps (default `30`; `verbose_PH` logs each cycle) and
+  preconditioned by one pressure pass of `precond_sweeps` inner sweeps (default `300`) with a
+  Schur-scaled pressure step. A cycle that does not halve the error doubles the pass length, up
+  to 16 times `precond_sweeps`. `outer_solver = :ph` uses the Powell–Hestenes loop.
+- `penalty_scaling = :local` (default) rebuilds the adjoint penalty and preconditioner from the
+  local converged viscosity, with `penalty_factor = 20.0` for `:fgmres` and `320.0` for `:ph`;
+  `:global` inherits the forward penalty and takes no `penalty_factor`.
+- `inner_solver = :bicgstab` (default) solves the velocity system of each pressure pass with
+  BiCGStab, scaled by the diagonal of the adjoint operator, probed once per solve by about 50
+  reverse sweeps (`diagonal = :probed`, the default with `:bicgstab`), or by the forward
+  Gershgorin bound (`diagonal = :gershgorin`). `inner_solver = :dr` uses damped dynamic
+  relaxation and requires `:gershgorin`.
+- `deflation = k` (`:ph` only) lets BiCGStab deflate the last `k` solution increments of the
+  pressure passes, for a few very slow modes, e.g. a stiff body enclosed by a weak layer.
+  Default: `0`.
+
 Returns `(; stokes_ad, sweeps, time, time_sensitivities, err0, err, ϵ, converged)`: the
 adjoint operator applications (`sweeps`), the wall time of the solve and of the sensitivity
 pass in seconds, the starting and final error, and the tolerance. A solve that does not
@@ -109,7 +136,7 @@ function solve_VariationalDYREL_adjoint!(
     )
 
     # the local stress update is differentiated once here, not in every sweep
-    stress_law = local_tangent(stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args)
+    stress_law = local_tangent(stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args; air_phase)
 
     observation = observation_mask(stokes_ad, grid, observation)
     check_observation_mask(observation, maskV, maskP)
@@ -320,7 +347,7 @@ function variational_adjoint_residual!(
         stokes, stokes_ad, rheology, phase_ratios, ϕ, λ_relaxation, dt, args,
         viscosity_cutoff, constitutive_scratch; air_phase, stress_law,
     )
-    enzyme_compute_∇V_strain_rate_RP!(stokes, stokes_ad, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, args)
+    enzyme_compute_∇V_strain_rate_RP!(stokes, stokes_ad, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, args; air_phase)
     enzyme_flow_bcs!(stokes, stokes_ad, flow_bcs)
     # Keep the pressure adjoint zero in cells eliminated from the variational system.
     stokes_ad.P .*= maskP

@@ -63,7 +63,7 @@ function finish_density_sensitivities!(
         ρg, stokes_ad, phase_ratios, rheology, args, gradients; air_phase
     )
     compute_continuity_parameter_gradients!(
-        stokes, stokes_ad, phase_ratios, rheology, args, dt, gradients, _di, ϕ
+        stokes, stokes_ad, phase_ratios, rheology, args, dt, gradients, _di, ϕ; air_phase
     )
 
     gravity = compute_gravity(gravity_of(rheology))
@@ -296,7 +296,7 @@ _bulk_modulus_parameter_paths(material, name::Symbol) =
 
 """
     compute_continuity_parameter_gradients!(
-        stokes, adjoint, phases, rheology, args, dt, gradients, _di, ϕ,
+        stokes, adjoint, phases, rheology, args, dt, gradients, _di, ϕ; air_phase = 0,
     )
 
 Accumulate the material-parameter contributions of the continuity residual, the bulk modulus
@@ -306,7 +306,7 @@ is recomputed from `rheology` instead of read from the DYREL state, so that `Kb`
 differentiated. `ϕ` carries the rock-fraction weighting and the masked cells.
 """
 function compute_continuity_parameter_gradients!(
-        stokes, adjoint, phases, rheology, args, dt, gradients, _di, ϕ,
+        stokes, adjoint, phases, rheology, args, dt, gradients, _di, ϕ; air_phase::Integer = 0,
     )
     isempty(gradients) && return nothing
     names = keys(gradients)
@@ -343,6 +343,7 @@ function compute_continuity_parameter_gradients!(
             _di.velocity[2] => nothing,
             rheology => Enzyme.Active,
             phases.center => nothing,
+            air_phase => nothing,
             ΔT => nothing,
             melt_fraction => nothing,
             dt => nothing,

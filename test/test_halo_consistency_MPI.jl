@@ -175,6 +175,87 @@ function linear_stokes_overlap_mismatch(nx, ny)
     return (τxy = overlap_mismatch(stokes.τ.xy), Vy = overlap_mismatch(stokes.V.Vy))
 end
 
+@parallel_indices (i, j) function set_phase!(phases, x, y, f)
+    p = f(x[i], y[j])
+    for q in 1:3
+        @index phases[q, i, j] = q == p ? 1.0 : 0.0
+    end
+    return nothing
+end
+
+function set_phases!(phase_ratios, grid, f)
+    c, v = grid.xci, grid.xvi
+    for (A, x) in ((phase_ratios.center, c), (phase_ratios.vertex, v), (phase_ratios.Vx, (v[1], c[2])), (phase_ratios.Vy, (c[1], v[2])))
+        @parallel (@idx size(A)) set_phase!(A, x..., f)
+    end
+    return nothing
+end
+
+# A dense inclusion sinking below an air layer (phase 3; rock only unless `solver` is variational)
+# with the free-surface stabilization on. The inclusion straddles the seam between ranks, so the
+# horizontal density gradients the stabilization reads at a rank edge are one-sided there.
+function fssa_overlap_mismatch(nx, ny, solver)
+    ni = nx, ny
+    li = 1.0, 1.0
+    grid = Geometry(ni, li; origin = (0.0, 0.0))
+    stokes = StokesArrays(backend, ni)
+    ρg = @zeros(ni...), @zeros(ni...)
+    flow_bcs = VelocityBoundaryConditions(;
+        free_slip = (left = true, right = true, top = true, bot = true),
+        no_slip = (left = false, right = false, top = false, bot = false),
+    )
+    variational = solver in (:vsdyrel, :vsapt)
+    phase(x, y) = (variational && y > 0.83) ? 3 : ((x - 0.5)^2 + (y - 0.45)^2 ≤ 0.12^2 ? 2 : 1)
+    rheology = ntuple(3) do p
+        el = ConstantElasticity(; G = 1.0, Kb = 1.0e6)
+        SetMaterialParams(;
+            Phase = p,
+            Density = ConstantDensity(; ρ = (1.0, 2.0, 0.0)[p]),
+            Gravity = ConstantGravity(; g = 1.0),
+            Elasticity = el,
+            CompositeRheology = CompositeRheology((LinearViscous(; η = (1.0, 10.0, 1.0e-2)[p]), el)),
+        )
+    end
+    phase_ratios = PhaseRatios(backend_JP, 3, ni)
+    set_phases!(phase_ratios, grid, phase)
+    dt = 1.0
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
+    compute_ρg!(ρg[2], phase_ratios, rheology, args)
+    compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
+    dyrel_kwargs = (;
+        verbose_PH = false, verbose_DR = false, iterMax = 400, total_iterMax = 400, nout = 100,
+        linear_viscosity = true, allow_unconverged = true, free_surface = true,
+    )
+    apt_kwargs = (; verbose = false, iterMax = 400, nout = 100, allow_unconverged = true, free_surface = true)
+    if variational
+        ϕ = RockRatio(backend, ni)
+        update_rock_ratio!(ϕ, phase_ratios, 3)
+    end
+    if solver === :dyrel
+        dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8)
+        solve_DYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg; dyrel_kwargs...)
+    elseif solver === :vsdyrel
+        dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-8)
+        solve_VariationalDYREL!(
+            stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
+            dyrel_kwargs..., air_phase = 3,
+        )
+    elseif solver === :apt
+        pt_stokes = PTStokesCoeffs(li, grid.di.center; CFL = 0.95 / √2.1)
+        solve!(stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, dt, igg; kwargs = apt_kwargs)
+    else
+        pt_stokes = PTStokesCoeffs(li, grid.di.center; CFL = 0.95 / √2.1)
+        solve_VariationalStokes!(
+            stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, ϕ, rheology, args, dt, igg;
+            apt_kwargs..., air_phase = 3,
+        )
+    end
+    return (
+        V = max(overlap_mismatch(stokes.V.Vx), overlap_mismatch(stokes.V.Vy)),
+        Vmax = maximum(abs, Array(stokes.V.Vy)),
+    )
+end
+
 const n = 16
 const igg = IGG(
     init_global_grid(
@@ -191,6 +272,11 @@ const igg = IGG(
     linear = @suppress linear_stokes_overlap_mismatch(n, n)
     @test linear.τxy < 1.0e-12
     @test linear.Vy < 1.0e-12
+    for solver in (:dyrel, :vsdyrel, :apt, :vsapt)
+        fssa = @suppress fssa_overlap_mismatch(n, n, solver)
+        @test isfinite(fssa.Vmax) && fssa.Vmax > 0
+        @test fssa.V < 1.0e-12 * fssa.Vmax
+    end
 end
 
 finalize_global_grid(; finalize_MPI = false)

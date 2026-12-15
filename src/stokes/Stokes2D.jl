@@ -349,7 +349,7 @@ function _solve!(
             velocity2displacement!(stokes, dt)
             flow_bcs!(stokes, flow_bcs)
             free_surface_bcs!(stokes, flow_bcs, di, Val(2))
-            update_halo!(@velocity(stokes)...)
+            update_velocity_halo!(stokes, dt * free_surface)
         end
 
         iter += 1
@@ -666,7 +666,7 @@ function _solve!(
                     velocity2displacement!(stokes, dt)
                     flow_bcs!(stokes, flow_bcs)
                     free_surface_bcs!(stokes, flow_bcs, di, Val(2))
-                    update_halo!(@velocity(stokes)...)
+                    update_velocity_halo!(stokes, dt * free_surface)
                 end
             end
 

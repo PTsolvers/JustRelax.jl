@@ -291,7 +291,7 @@ function _solve_VS!(
         )
         velocity2displacement!(stokes, dt)
         flow_bcs!(stokes, flow_bcs)
-        update_halo!(@velocity(stokes)...)
+        update_velocity_halo!(stokes, dt * free_surface)
 
         iter += 1
 

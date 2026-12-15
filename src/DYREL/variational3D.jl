@@ -163,6 +163,7 @@ function Gershgorin_variational!(::Val{3}, dyrel, stokes, phases, ϕ, rheology, 
         stokes.viscosity.η, dyrel.γ_eff, di.center, di.vertex, di.velocity,
         phases.center, phases.yz, phases.xz, phases.xy, rheology, dt, ϕ, ρg, θdt,
     )
+    exchange_seam_bounds!(dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz)
     return nothing
 end
 

@@ -772,6 +772,16 @@ function update_overlap_halo!(A::Vararg{AbstractArray, N}) where {N}
     return nothing
 end
 
+# Velocity halo exchange of a Stokes iteration whose free-surface stabilization factor is `θdt`.
+# `fssa_residual` differences `ρg` across the horizontal faces on both sides of its row, so a rank
+# evaluates it one-sided in the rows at its own edge, which belong to the neighbor; with the
+# stabilization on, every shared velocity is therefore taken from its owner.
+function update_velocity_halo!(stokes, θdt)
+    V = @velocity(stokes)
+    iszero(θdt) ? update_halo!(V...) : update_overlap_halo!(V...)
+    return nothing
+end
+
 """
     owned_cells(A, trim)
 

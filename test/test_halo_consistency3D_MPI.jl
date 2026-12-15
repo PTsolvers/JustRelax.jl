@@ -7,6 +7,7 @@ elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
 end
 
 using Test, Suppressor
+using GeoParams
 using JustRelax, JustRelax.JustRelax3D
 using ParallelStencil
 import JustRelax: ImplicitGlobalGrid, MPI
@@ -20,6 +21,16 @@ elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
 else
     @init_parallel_stencil(Threads, Float64, 3)
     JustRelax.CPUBackend
+end
+
+using JustPIC
+
+const backend_JP = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    AMDGPU.ROCBackend
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    CUDA.CUDABackend
+else
+    JustPIC.CPU
 end
 
 # Largest difference between the entries this rank shares with its lower neighbor along each
@@ -44,6 +55,22 @@ function overlap_mismatch(A_device)
     return MPI.Allreduce(mismatch, max, gg.comm)
 end
 
+# Largest overlap mismatch of the velocities, without the domain edges where the ghost layers of
+# two walls meet: no stencil reads them, and the ranks fill them in different orders.
+function velocity_overlap_mismatch(stokes)
+    ni = size(stokes.P)
+    neighbors = ImplicitGlobalGrid.global_grid().neighbors
+    is_wall(d, i, n) = (i == 1 && neighbors[1, d] == MPI.PROC_NULL) || (i == n && neighbors[2, d] == MPI.PROC_NULL)
+    return maximum((stokes.V.Vx, stokes.V.Vy, stokes.V.Vz)) do V
+        A = Array(V)
+        for I in CartesianIndices(A)
+            nghost = count(d -> size(A, d) == ni[d] + 2 && is_wall(d, I[d], size(A, d)), 1:3)
+            nghost ≥ 2 && (A[I] = 0)
+        end
+        overlap_mismatch(A)
+    end
+end
+
 # Viscous flow from `solve!` with bulk and shear moduli, under a viscosity that varies across the
 # seams between ranks, so a one-sided edge average of it at a rank edge differs.
 function linear_stokes_overlap_mismatch(ni)
@@ -64,7 +91,76 @@ function linear_stokes_overlap_mismatch(ni)
     )
     return (
         τ = maximum(overlap_mismatch, (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy)),
-        V = maximum(overlap_mismatch, (stokes.V.Vx, stokes.V.Vy, stokes.V.Vz)),
+        V = velocity_overlap_mismatch(stokes),
+    )
+end
+
+@parallel_indices (i, j, k) function set_phase!(phases, x, y, z, f)
+    p = f(x[i], y[j], z[k])
+    for q in 1:3
+        @index phases[q, i, j, k] = q == p ? 1.0 : 0.0
+    end
+    return nothing
+end
+
+function set_phases!(phase_ratios, grid, f)
+    c, v = grid.xci, grid.xvi
+    for (A, x) in (
+            (phase_ratios.center, c), (phase_ratios.vertex, v),
+            (phase_ratios.Vx, (v[1], c[2], c[3])), (phase_ratios.Vy, (c[1], v[2], c[3])), (phase_ratios.Vz, (c[1], c[2], v[3])),
+            (phase_ratios.yz, (c[1], v[2], v[3])), (phase_ratios.xz, (v[1], c[2], v[3])), (phase_ratios.xy, (v[1], v[2], c[3])),
+        )
+        @parallel (@idx size(A)) set_phase!(A, x..., f)
+    end
+    return nothing
+end
+
+# A dense sphere sinking in a viscous host, below an air layer (phase 3) when `air`, from 400
+# DYREL iterations. The sphere straddles the seams between ranks, so every bound and every
+# free-surface term that a rank evaluates one-sided at its edge differs from the neighbor's.
+function dyrel_overlap_mismatch(ni; air, free_surface = false)
+    grid = Geometry(ni, (1.0, 1.0, 1.0); origin = (0.0, 0.0, 0.0))
+    stokes = StokesArrays(backend, ni)
+    ρg = @zeros(ni...), @zeros(ni...), @zeros(ni...)
+    free_slip = (left = true, right = true, front = true, back = true, top = true, bot = true)
+    flow_bcs = VelocityBoundaryConditions(; free_slip, no_slip = map(_ -> false, free_slip))
+    phase(x, y, z) = (air && z > 0.83) ? 3 : ((x - 0.5)^2 + (y - 0.45)^2 + (z - 0.45)^2 ≤ 0.15^2 ? 2 : 1)
+    rheology = ntuple(3) do p
+        el = ConstantElasticity(; G = 1.0, Kb = 1.0e6)
+        SetMaterialParams(;
+            Phase = p,
+            Density = ConstantDensity(; ρ = (1.0, 2.0, 0.0)[p]),
+            Gravity = ConstantGravity(; g = 1.0),
+            Elasticity = el,
+            CompositeRheology = CompositeRheology((LinearViscous(; η = (1.0, 10.0, 1.0e-2)[p]), el)),
+        )
+    end
+    phase_ratios = PhaseRatios(backend_JP, 3, ni)
+    set_phases!(phase_ratios, grid, phase)
+    dt = 1.0
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
+    compute_ρg!(ρg[3], phase_ratios, rheology, args)
+    compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
+    kwargs = (;
+        verbose_PH = false, verbose_DR = false, iterMax = 400, total_iterMax = 400,
+        nout = 100, linear_viscosity = true, allow_unconverged = true,
+    )
+    if air
+        ϕ = RockRatio(backend, ni)
+        update_rock_ratio!(ϕ, phase_ratios, 3)
+        dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-8)
+        solve_VariationalDYREL!(
+            stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
+            kwargs..., air_phase = 3, free_surface,
+        )
+    else
+        dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8)
+        solve_DYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg; kwargs..., free_surface)
+    end
+    return (
+        D = maximum(overlap_mismatch, (dyrel.Dx, dyrel.Dy, dyrel.Dz, dyrel.λmaxVx, dyrel.λmaxVy, dyrel.λmaxVz)),
+        V = velocity_overlap_mismatch(stokes),
+        Vmax = maximum(abs, Array(stokes.V.Vz)),
     )
 end
 
@@ -79,6 +175,12 @@ const igg = IGG(
     mismatch = @suppress linear_stokes_overlap_mismatch(ni)
     @test mismatch.τ < 1.0e-12
     @test mismatch.V < 1.0e-12
+    for air in (false, true), free_surface in (false, true)
+        dyrel = @suppress dyrel_overlap_mismatch(ni; air, free_surface)
+        @test isfinite(dyrel.Vmax) && dyrel.Vmax > 0
+        @test dyrel.D < 1.0e-12
+        @test dyrel.V < 1.0e-12 * dyrel.Vmax
+    end
 end
 
 finalize_global_grid(; finalize_MPI = false)

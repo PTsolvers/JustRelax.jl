@@ -378,7 +378,7 @@ function _solve_DYREL!(
                             _flow_bcs!(flow_bcs, @velocity(stokes), true)
                             free_surface_bcs!(stokes, flow_bcs, grid.di, dim)
                         end
-                        @timed_section timer "halo exchange" update_halo_synced!(@velocity(stokes)...)
+                        @timed_section timer "halo exchange" update_velocity_halo_synced!(stokes, dt * free_surface)
 
                         # Residual check
                         if iszero(iter % nout)
@@ -596,6 +596,13 @@ function update_halo_synced!(A...)
     any(!=(MPI.PROC_NULL), ImplicitGlobalGrid.global_grid().neighbors) || return nothing
     @synchronize
     update_halo!(A...)
+    return nothing
+end
+
+function update_velocity_halo_synced!(stokes, θdt)
+    any(!=(MPI.PROC_NULL), ImplicitGlobalGrid.global_grid().neighbors) || return nothing
+    @synchronize
+    update_velocity_halo!(stokes, θdt)
     return nothing
 end
 

@@ -321,7 +321,7 @@ function _solve_VariationalDYREL!(
                             )
                         end
                         @timed_section timer "boundary conditions" _flow_bcs!(flow_bcs, @velocity(stokes), true)
-                        @timed_section timer "halo exchange" update_halo_synced!(@velocity(stokes)...)
+                        @timed_section timer "halo exchange" update_velocity_halo_synced!(stokes, dt * free_surface)
 
                         # Residual check
                         if iszero(iter % nout)

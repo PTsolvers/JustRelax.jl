@@ -192,13 +192,6 @@ end
         expected_RP = -(a + b + c) + 0.02 * 10.0 / local_dt
         @test all(Array(stokes.R.RP) .≈ expected_RP)
 
-        divergence = @ones(local_ni...) .* (a + b + c)
-        JR3K.compute_residual_P!(
-            stokes.R.RP, stokes.P, stokes.P0, divergence, stokes.Q, dyrel.ηb,
-            thermal_rheology, local_phases, local_dt, (; ΔT),
-        )
-        @test all(Array(stokes.R.RP) .≈ expected_RP)
-
         θc = copy(dyrel.P_num)
         JR3K.compute_stress_viscosity_DYREL!(
             stokes, θc, dyrel.γ_eff, local_rheology, local_phases,

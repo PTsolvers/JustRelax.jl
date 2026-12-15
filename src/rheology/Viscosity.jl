@@ -562,12 +562,6 @@ end
 @inline average_or_scalar(A::Number, I::Vararg{Integer, N}) where {N} = A
 
 
-@inline function local_args(args, I::Vararg{Integer, N}) where {N}
-    v = getindex.(values(args), I...)
-    local_args = (; zip(keys(args), v)..., dt = Inf, τII_old = 0.0)
-    return local_args
-end
-
 @generated function compute_phase_viscosity(
         rheology::NTuple{N, AbstractMaterialParamsStruct}, ratio, AII, fn_viscosity::F, args
     ) where {N, F}

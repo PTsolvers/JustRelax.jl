@@ -705,7 +705,6 @@ end
 
         dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
         τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
-        τIIv_ij = second_invariant(τijv .+ dτijv)
 
         # Solve the cap return map; retain the analytical DP correction.
         λv[1][I...], dQdτijv, dQdPv = plastic_correction(
@@ -769,7 +768,6 @@ end
 
         dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
         τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
-        τIIv_ij = second_invariant(τijv .+ dτijv)
 
         # Solve the cap return map; retain the analytical DP correction.
         λv[2][I...], dQdτijv, dQdPv = plastic_correction(
@@ -834,7 +832,6 @@ end
         dτxyv = compute_stress_increment(τxyv_ij, τxyv_old_ij, ηv_ij, εxyv_ij, _Gvdt, dτ_rv)
         dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
         τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
-        τIIv_ij = second_invariant(τijv .+ dτijv)
 
         # Solve the cap return map; retain the analytical DP correction.
         λv[3][I...], dQdτijv, dQdPv = plastic_correction(
@@ -868,9 +865,6 @@ end
         # cache strain rates for center calculations
         τij, τij_o, εij, εij_pl = cache_tensors(τ, τ_o, ε, ε_pl, I...)
 
-        # visco-elastic strain rates @ center
-        εij_ve = @. εij + 0.5 * τij_o * _Gdt
-        εII_ve = second_invariant(εij_ve)
         # stress increments @ center
         dτij = @. (-(τij - τij_o) * ηij * _Gdt - τij + 2.0 * ηij * εij) * dτ_r
         τII_ij = second_invariant(dτij .+ τij)
@@ -973,7 +967,6 @@ end
     )
     τijv = τxxv_ij, τyyv_ij, τxyv[I...]
     dτijv = dτxxv, dτyyv, dτxyv
-    τIIv_ij = second_invariant(dτijv .+ τijv)
 
     # Solve the cap return map; retain the analytical DP correction.
     λv[I...], dQdτijv, dQdPv = plastic_correction(
@@ -1005,9 +998,6 @@ end
         # cache strain rates for center calculations
         τij, τij_o, εij, εij_pl = cache_tensors(τ, τ_o, ε, ε_pl, I...)
 
-        # visco-elastic strain rates @ center
-        εij_ve = @. εij + 0.5 * τij_o * _Gdt
-        εII_ve = second_invariant(εij_ve)
         # stress increments @ center
         dτij = compute_stress_increment(τij, τij_o, ηij, εij, _Gdt, dτ_r)
         τII_ij = second_invariant(dτij .+ τij)
@@ -1116,7 +1106,6 @@ end
 
     τijv = τxxv_ij, τyyv_ij, τxyv[I...]
     dτijv = dτxxv, dτyyv, dτxyv
-    τIIv_ij = second_invariant(dτijv .+ τijv)
 
     # Solve the cap return map; retain the analytical DP correction.
     λv[I...], dQdτijv, dQdPv = plastic_correction(
@@ -1139,19 +1128,14 @@ end
         # Material properties
         phase = @inbounds phase_center[I...]
         _G = inv(fn_ratio(get_shear_modulus, rheology, phase))
-        _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
         EII_ij = @inbounds EII[I...]
         is_pl, _, _, _, _, η_reg = @inbounds plastic_params_phase(rheology, EII_ij, phase)
         K = fn_ratio(get_bulk_modulus, rheology, phase)
         ηij = η[I...]
         dτ_r = 1.0 / (θ_dτ * dt + ηij * _G + dt)
-        dτ_r2 = inv(θ_dτ + ηij * _Gdt + 1.0)
         # cache strain rates for center calculations
         τij, τij_o, εij, εij_pl, Δεij = cache_tensors(τ, τ_o, ε, ε_pl, Δε, I...)
 
-        # visco-elastic strain rates @ center
-        εij_ve = @. εij + 0.5 * τij_o * _Gdt
-        εII_ve = second_invariant(εij_ve)
         # stress increments @ center
         dτij = compute_stress_increment(τij, τij_o, ηij, Δεij, _G, dτ_r, dt)
         τII_ij = second_invariant(dτij .+ τij)

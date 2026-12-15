@@ -211,8 +211,6 @@ end
     # last cell index only when its direction is periodic, and that row is the seam face, whose
     # forward neighbour is cell 1. Vertex reads (`τxy`, `ϕ.vertex`) need no wrap -- index `nx + 1`
     # is the seam plane of those arrays already.
-    Base.@propagate_inbounds @inline av_xa(A, ϕ) = _av_xa_wrap(A, ϕ, i, j)
-    Base.@propagate_inbounds @inline av_ya(A, ϕ) = _av_ya_wrap(A, ϕ, i, j)
 
     @inbounds begin
         if all((i, j) .≤ size(Rx))
@@ -315,8 +313,6 @@ end
     # last cell index only when its direction is periodic, and that row is the seam face, whose
     # forward neighbour is cell 1. Vertex reads (`τxy`, `ϕ.vertex`) need no wrap -- index `nx + 1`
     # is the seam plane of those arrays already.
-    Base.@propagate_inbounds @inline av_xa(A, ϕ) = _av_xa_wrap(A, ϕ, i, j)
-    Base.@propagate_inbounds @inline av_ya(A, ϕ) = _av_ya_wrap(A, ϕ, i, j)
 
     @inbounds begin
         # An eliminated (void) row stays eliminated; a prescribed velocity on a valid row is

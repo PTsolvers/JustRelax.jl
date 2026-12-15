@@ -437,6 +437,9 @@ function _solve_DYREL!(
         end
         (converged || iter > total_iterMax) && break
     end
+    if !converged && igg.me == 0
+        @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax
+    end
 
     # absorb plastic pressure correction into P (mirrors APT: stokes.P .= θ = P + ΔPψ)
     @. stokes.P += stokes.ΔPψ

@@ -69,7 +69,7 @@ end
 # and convergence flag of every step and the last pressure increment per unit base time. With
 # `pseudo_transient`, the steps use the pseudo-transient solver in place of DYREL. With `dirty`,
 # the `DYREL` object carries momentum and damping as if an earlier call had used it.
-function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_transient = false, dirty = false)
+function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_transient = false, dirty = false, iterMax_PH = 1.0e3)
     ni = (nx, nx)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
     (; xci, xvi) = grid
@@ -120,7 +120,7 @@ function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_tra
             solve_DYREL!(
                 stokes, ρg, dyrel, flow_bcs, phase_ratios, rheo, args, grid, dt * f, igg;
                 kwargs = (;
-                    verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, nout = 50, rel_drop = 0.5,
+                    verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, iterMax_PH, nout = 50, rel_drop = 0.5,
                     linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
                 )
             )
@@ -175,6 +175,11 @@ relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
         @test a.iters == b.iters
         @test b.P == a.P
         @test b.Vx == a.Vx
+    end
+
+    @testset "unconverged solve warns" begin
+        r = @test_logs (:warn, r"without meeting ϵ") match_mode = :any run_steps(igg, steps[1:1]; iterMax_PH = 1)
+        @test !r.converged[1]
     end
 
     @testset "field at rest" begin

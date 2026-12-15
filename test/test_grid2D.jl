@@ -101,6 +101,7 @@ using Test, Suppressor, JustRelax, JustRelax.JustRelax2D
         @test grid_nu.xci[1] == (θv[1:(end - 1)] .+ θv[2:end]) ./ 2
         @test grid_nu.xci[2] == (rv[1:(end - 1)] .+ rv[2:end]) ./ 2
         @test grid_tuple.xvi == grid_nu.xvi
+        @test length.(grid_nu.di.center) == length.(grid_nu.xci)
     end
 
     @suppress @testset "periodic x_g / y_g" begin

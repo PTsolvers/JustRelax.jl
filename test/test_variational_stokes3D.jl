@@ -692,6 +692,8 @@ else
             ϕ = layered_rock_ratio()
             λ = @zeros(ni...)
             λv = shear_multipliers()
+            # stale plastic strain rates must be cleared at eliminated points (#619)
+            foreach(A -> fill!(A, 1.0), @plastic_strain(stokes))
             for _ in 1:5
                 vs_stress!(stokes, Pin, λ, λv, rheology, pr, ϕ; kw...)
             end
@@ -703,6 +705,11 @@ else
             dead = [I for I in CartesianIndices(τ_c[1]) if !active_c(I.I...)]
             @test all(A -> all(iszero(A[I]) for I in dead), τ_c)
             @test all(iszero(Array(stokes.viscosity.η_vep)[I]) for I in dead)
+            ε_pl = Array.(@plastic_strain(stokes))
+            @test all(A -> all(iszero(A[I]) for I in dead), ε_pl[1:3])
+            for (A, active) in zip(ε_pl[4:6], (active_yz, active_xz, active_xy))
+                @test all(iszero(A[I]) for I in CartesianIndices(ni) if !active(I.I...))
+            end
 
             # A live, yielding yz edge follows the flow rule, ε_pl ∝ τ, so its plastic strain
             # rate is non-zero with the sign of τyz. The edges on level kc+1 and the edge at
@@ -820,6 +827,8 @@ else
             incr = stress_state2(dt_el)
             λr, λi = @zeros(ni2...), @zeros(ni2...)
             λvr, λvi = @zeros((ni2 .+ 1)...), @zeros((ni2 .+ 1)...)
+            # stale plastic strain rates must be cleared at eliminated points (#619)
+            foreach(A -> fill!(A, 1.0), (@plastic_strain(rate)..., @plastic_strain(incr)...))
             for _ in 1:60
                 rate_stress2!(rate, Pin, λr, λvr, rheology, pr, ϕ; dt = dt_el)
                 increment_stress2!(incr, Pin, λi, λvi, rheology, pr, ϕ; dt = dt_el)
@@ -849,6 +858,12 @@ else
                     iszero(τxy[I])
                     for I in CartesianIndices(τxy)
             )
+
+            for stokes in (rate, incr)
+                εxx_pl, εyy_pl, εxy_pl = Array.(@plastic_strain(stokes))
+                @test all(iszero(εxx_pl[I]) && iszero(εyy_pl[I]) for I in CartesianIndices(η) if !active2_c(I.I...))
+                @test all(iszero(εxy_pl[I]) for I in CartesianIndices(εxy_pl) if !active2_v(I.I...))
+            end
 
             # Δε = ε Δt makes the increment form the same update as the rate form
             for (a, b) in zip(

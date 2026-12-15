@@ -66,10 +66,10 @@ function rheology(f; at_rest)
 end
 
 # Runs the time steps `steps`, each `(dt, εbg, f)` in base units, and returns the iteration count
-# and convergence flag of every step and the last pressure increment per unit base time. With
+# and convergence flag and residual of every step and the last pressure increment per unit base time. With
 # `pseudo_transient`, the steps use the pseudo-transient solver in place of DYREL. With `dirty`,
 # the `DYREL` object carries momentum and damping as if an earlier call had used it.
-function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_transient = false, dirty = false)
+function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_transient = false, dirty = false, iterMax_PH = 1.0e3)
     ni = (nx, nx)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
     (; xci, xvi) = grid
@@ -98,7 +98,7 @@ function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_tra
     pt_stokes = PTStokesCoeffs((1.0, 1.0), (1.0, 1.0) ./ ni; ϵ_rel = ϵ, CFL = 0.75 / √2.1)
     dyrel = DYREL(backend, stokes, rheo, phase_ratios, grid.di, dt1 * f1; ϵ)
     dirty && foreach(A -> fill!(A, 1.0), (dyrel.dVxdτ, dyrel.dVydτ, dyrel.dVx, dyrel.dVy, dyrel.cVx, dyrel.cVy, dyrel.Rx0, dyrel.Ry0))
-    iters, converged, ΔP_dt = Int[], Bool[], nothing
+    iters, converged, errs, ΔP_dt = Int[], Bool[], Float64[], nothing
     for (dt, εbg, f) in steps
         if f != f_now
             # change of units at a step: stresses keep their values, velocities scale below
@@ -120,16 +120,17 @@ function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_tra
             solve_DYREL!(
                 stokes, ρg, dyrel, flow_bcs, phase_ratios, rheo, args, grid, dt * f, igg;
                 kwargs = (;
-                    verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, nout = 50, rel_drop = 0.5,
+                    verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, iterMax_PH, nout = 50, rel_drop = 0.5,
                     linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
                 )
             )
         end
         push!(iters, out.iter)
         push!(converged, pseudo_transient ? out.iter < 50.0e3 : out.converged)
+        push!(errs, pseudo_transient ? NaN : out.err)
         ΔP_dt = (Array(stokes.P) .- P0) ./ dt
     end
-    return (; iters, converged, ΔP_dt, P = Array(stokes.P), Vx = Array(stokes.V.Vx) .* f_now)
+    return (; iters, converged, errs, ΔP_dt, P = Array(stokes.P), Vx = Array(stokes.V.Vx) .* f_now)
 end
 
 relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
@@ -175,6 +176,23 @@ relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
         @test a.iters == b.iters
         @test b.P == a.P
         @test b.Vx == a.Vx
+    end
+
+    @testset "unconverged solve warns" begin
+        r = @test_logs (:warn, r"without meeting ϵ") match_mode = :any run_steps(igg, steps[1:1]; iterMax_PH = 1)
+        @test !r.converged[1]
+    end
+
+    # A solve that stops at a limit reports the residual of the fields it returns. With
+    # iterMax_PH = 0 the solve only measures the residual of the initial fields; one pass then
+    # lowers it, which a residual taken at the start of that pass would not show.
+    @testset "unconverged solve reports the final residual" begin
+        r0 = @suppress run_steps(igg, steps[1:1]; iterMax_PH = 0)
+        r1 = @suppress run_steps(igg, steps[1:1]; iterMax_PH = 1)
+        @test r0.iters[1] == 0
+        @test r1.iters[1] > 0
+        @test !r1.converged[1]
+        @test r1.errs[1] < 0.5 * r0.errs[1]
     end
 
     @testset "field at rest" begin

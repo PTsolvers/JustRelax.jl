@@ -158,7 +158,12 @@ function _solve_VariationalDYREL!(
     σ_ref = zero(ϵ)
 
     # Powell-Hestenes iterations
-    for itPH in 1:Int(iterMax_PH)
+    # One pass more than iterMax_PH: when a limit ends the solve, the extra pass only measures the
+    # residual of the final fields and stops before its velocity solve, so `err` and `converged`
+    # describe the returned fields, as they do for a converged solve.
+    final_check = false
+    for itPH in 1:(Int(iterMax_PH) + 1)
+        final_check = itPH > iterMax_PH || iter > total_iterMax
         @timed_section timer "PH iteration" begin
             @timed_section timer "material update" update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 
@@ -231,7 +236,7 @@ function _solve_VariationalDYREL!(
                 converged = err < ϵ && itPH > 1
             end
 
-            if !converged
+            if !(converged || final_check)
                 # Set tolerance of velocity solve proportional to residual
                 if err > err_min * 1.05
                     rel_drop = max(rel_drop * 0.1, 1.0e-3)
@@ -388,7 +393,7 @@ function _solve_VariationalDYREL!(
                 end
             end
         end
-        (converged || iter > total_iterMax) && break
+        (converged || final_check) && break
     end
     if !converged && igg.me == 0
         @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax

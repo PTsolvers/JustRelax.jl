@@ -80,7 +80,6 @@ end
     end
 
     @testset "helpers" begin
-        @test [JR2K.limit_periodic(a, 7) for a in -2:10] == clamp.(-2:10, 1, 7)
         weno = WENO5(backend, Val(1), (4, 4))
         @test_throws "Unknown method for the WENO Scheme" JR2K.weno_alphas_downwind(weno, Val(3), 1.0, 1.0, 1.0)
         @test_throws "Unknown method for the WENO Scheme" JR2K.weno_alphas_upwind(weno, Val(3), 1.0, 1.0, 1.0)

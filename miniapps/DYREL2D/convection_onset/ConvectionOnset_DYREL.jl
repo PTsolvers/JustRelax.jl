@@ -112,9 +112,8 @@ function convection_onset_DYREL(;
     update_halo!(@velocity(stokes)...)
 
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, Inf; ϵ = ϵ)
-    # the thermal tolerance is an absolute residual in W/m³: scale it with the conductive heat flow
     pt_thermal = PTThermalCoeffs(
-        backend, rheology_thermal, phase_ratios, args, dt, ni, di, li; ϵ = ϵ * k * ΔT / ly^2, CFL = 0.5 / √2.1
+        backend, rheology_thermal, phase_ratios, args, dt, ni, di, li; ϵ = ϵ, CFL = 0.5 / √2.1
     )
     weno = WENO5(backend, Val(2), ni .+ 1)
     T_WENO, Vx_c, Vy_c = @zeros(ni...), @zeros(ni...), @zeros(ni...)

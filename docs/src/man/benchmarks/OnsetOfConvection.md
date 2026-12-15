@@ -84,7 +84,5 @@ on grids of 16², 32² and 64² cells.
 
 ## Notes
 
-DYREL solver for Stokes with tolerance ``10^{-8}``. Pseudo-transient heat diffusion, whose
-tolerance is an absolute residual in W/m³: it is set to ``10^{-8}\,k\,\Delta T / h^2``,
-because the residual of an unconverged step is only about ``10^{-9}`` W/m³ in these units.
+DYREL solver for Stokes, pseudo-transient heat diffusion, tolerance ``10^{-8}`` for both,
 CPU backend, single process. Each run takes under a minute on a laptop CPU.

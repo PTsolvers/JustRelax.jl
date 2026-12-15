@@ -6,7 +6,8 @@ heat-capacity arrays.
 
 `di` and `li` are the grid spacing and domain-length tuples used to estimate the
 local pseudo-time step and relaxation factor stored in the returned
-`JustRelax.PTThermalCoeffs`.
+`JustRelax.PTThermalCoeffs`. `ϵ` is the tolerance of `heatdiffusion_PT!` on the
+residual relative to the heating rate of the time step, so it has no units.
 """
 function PTThermalCoeffs(
         ::Type{CPUBackend}, K, ρCp, dt, di::NTuple, li::NTuple; ϵ = 1.0e-8, CFL = 0.9 / √3

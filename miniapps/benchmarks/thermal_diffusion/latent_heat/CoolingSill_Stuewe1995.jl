@@ -114,7 +114,7 @@ function main(
 
     # dϕdT is read by Latent_HeatCapacity in the temperature formulation only
     args = (; P = @zeros(ni...), T = thermal.T, dϕdT = @zeros(ni...))
-    pt_thermal = PTThermalCoeffs(backend, @fill(k0, ni...), @fill(ρ0 * cp0, ni...), dt, di, li; ϵ = 1.0e-11, CFL = 0.95 / √2)
+    pt_thermal = PTThermalCoeffs(backend, @fill(k0, ni...), @fill(ρ0 * cp0, ni...), dt, di, li; ϵ = 1.0e-8, CFL = 0.95 / √2)
 
     # Time loop
     t, it, iters = 0.0, 0, 0

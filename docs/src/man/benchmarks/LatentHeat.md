@@ -60,5 +60,5 @@ time step.
 
 ## Notes
 
-Pseudo-transient thermal diffusion solver, tolerance ``10^{-11}``, CPU backend, single
+Pseudo-transient thermal diffusion solver, relative tolerance ``10^{-8}``, CPU backend, single
 process.

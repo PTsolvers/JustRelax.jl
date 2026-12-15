@@ -163,8 +163,10 @@ larger entries are offset by one to skip their ghost nodes.
 
 Solves `∂T/∂t = ∇·(K∇T)/ρCp + H`. Each iteration computes the damped fluxes `qT` scaled by
 `θr_dτ`, then advances `T` with the flux divergence and the source term scaled by `dτ_ρ`,
-applies `thermal_bcs!` and `update_halo!(thermal.T)`. Convergence is
-`norm_mpi(thermal.ResT) / √(prod(global grid size)) < pt_thermal.ϵ`.
+applies `thermal_bcs!` and `update_halo!(thermal.T)`. Every `nout` iterations, convergence
+compares `pt_thermal.ϵ` with the norm of `thermal.ResT` relative to the norm of the heating
+rate (flux divergence and sources), or stops when the updates reach the round-off of `T`.
+The returned `norm_ResT` holds this relative error.
 
 Passing `stokes` refreshes `thermal.adiabatic` before the loop; passing `phase` recomputes
 the PT coefficients from the local phase ratios each iteration. Shear heating comes from

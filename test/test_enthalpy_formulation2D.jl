@@ -144,21 +144,21 @@ end
             @test T_single ≈ T_phase atol = 10ϵ
         end
 
-        # Zero-flux walls: the flux divergence sums to zero, so a converged step with
-        # mean(|ResT|) ≤ ϵ changes the mean stored energy by H dt to within dt ϵ.
+        # Zero-flux walls: the flux divergence sums to zero, so a converged step changes the mean
+        # stored energy by H dt to within dt ϵ times the rms heating rate, which is below 10 here.
         @testset "insulated box conserves energy with a radiogenic source" begin
             H, nt = 2.0, 2
             T1, T0, _, conv = solve_heat(material(; H_r = H), true; dt, nt, ϵ)
             @test conv
-            @test abs(mean_energy_change(T1, T0, 0.0) - H * dt * nt) ≤ nt * dt * ϵ
+            @test abs(mean_energy_change(T1, T0, 0.0) - H * dt * nt) ≤ 10 * nt * dt * ϵ
         end
 
         # Cp(T) of Whittington et al. (2009), in J/kg/K with T in K, jumps at its 846 K cutoff.
         # The stored energy is ρ h(T) with h from `compute_enthalpy`, so the budget closes
-        # exactly over several steps that cross the cutoff.
+        # exactly over several steps that cross the cutoff. The source dominates the heating rate.
         @testset "insulated box conserves energy with a temperature-dependent Cp" begin
             Cp_law = T_HeatCapacity_Whittington()
-            H, dt_W, nt, ϵ_W = 5.0e5, 0.1, 3, 1.0e-6
+            H, dt_W, nt, ϵ_W = 5.0e5, 0.1, 3, 1.0e-10
             rheology = (
                 SetMaterialParams(;
                     Phase = 1,
@@ -174,7 +174,7 @@ end
             h(T) = compute_enthalpy(Cp_law, (; T))
             @test conv
             @test any(<(846), interior(T0)) && all(>(846), interior(T1))
-            @test abs(sum(h.(interior(T1)) .- h.(interior(T0))) / length(interior(T0)) - H * dt_W * nt) ≤ nt * dt_W * ϵ_W
+            @test abs(sum(h.(interior(T1)) .- h.(interior(T0))) / length(interior(T0)) - H * dt_W * nt) ≤ 2 * nt * dt_W * H * ϵ_W
         end
 
         @testset "insulated box conserves energy across the melting interval" begin
@@ -183,11 +183,11 @@ end
             latent = Q_L * sum(ϕ.(interior(T1)) .- ϕ.(interior(T0))) / length(interior(T0))
             @test conv
             @test abs(latent) > 1.0e-3
-            @test abs(mean_energy_change(T1, T0, Q_L)) ≤ dt * ϵ
+            @test abs(mean_energy_change(T1, T0, Q_L)) ≤ 10 * dt * ϵ
 
             T1, T0, _, conv, ΔE = solve_heat(material(; Q_L, H_r = 2.0), true; dt, ϵ)
             @test conv
-            @test abs(mean_energy_change(T1, T0, Q_L) - 2.0 * dt) ≤ dt * ϵ
+            @test abs(mean_energy_change(T1, T0, Q_L) - 2.0 * dt) ≤ 10 * dt * ϵ
             # ΔE belongs to the returned temperature, not to the iterate before the last update
             @test ΔE ≈ energy.(interior(T1), Q_L) .- energy.(interior(T0), Q_L) rtol = 1.0e-13
         end

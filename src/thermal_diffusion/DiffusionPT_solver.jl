@@ -33,7 +33,11 @@ each update, and `grid` provides metric terms and halo layout.
 Only `enthalpy = false` is supported here; `enthalpy = true` throws an
 `ArgumentError`, because enthalpy is evaluated from material parameters.
 
-Returns a named tuple containing the iteration numbers and residual norms
+The solve stops when the residual norm, relative to the norm of the heating rate
+(flux divergence and sources), is at most `pt_thermal.ϵ`, or when the updates
+reach the round-off of `T`, as they do at a steady state.
+
+Returns a named tuple containing the iteration numbers and relative residual norms
 sampled every `nout` iterations.
 """
 function _heatdiffusion_PT!(
@@ -115,21 +119,25 @@ function _heatdiffusion_PT!(
 
         if iter % nout == 0
             wtime0 += @elapsed begin
-                @parallel residual_range(ni...) check_res!(
-                    thermal.ResT,
-                    thermal.T,
-                    thermal.Told,
-                    @qT2(thermal)...,
-                    thermal.H,
-                    thermal.shear_heating,
-                    ρCp,
-                    thermal_bc.dirichlet,
-                    _dt,
-                    _di.vertex,
-                )
+                # with `T` as the old temperature, the residual is the heating rate of the step
+                rate, res = map((thermal.T, thermal.Told)) do Told
+                    @parallel residual_range(ni...) check_res!(
+                        thermal.ResT,
+                        thermal.T,
+                        Told,
+                        @qT2(thermal)...,
+                        thermal.H,
+                        thermal.shear_heating,
+                        ρCp,
+                        thermal_bc.dirichlet,
+                        _dt,
+                        _di.vertex,
+                    )
+                    masked_norm_mpi(weightT, thermal.ResT) * _sq_len_RT
+                end
             end
 
-            err = masked_norm_mpi(weightT, thermal.ResT) * _sq_len_RT
+            err = thermal_error(res, rate, thermal, pt_thermal, weightT, _sq_len_RT)
 
             push!(norm_ResT, err)
             push!(iter_count, iter)
@@ -194,8 +202,9 @@ formulation conserves, and when to use it, is described in
   `thermal.ΔE` holds `ΔE` at the returned temperature and `thermal.capacity` the last
   capacity of the update.
 
-Returns a named tuple containing the sampled iteration counts and residual
-history.
+Convergence is checked every `nout` iterations, as in the method with precomputed
+`K` and `ρCp`. Returns a named tuple containing the sampled iteration counts and
+relative residual norms.
 """
 function _heatdiffusion_PT!(
         thermal::JustRelax.ThermalArrays,
@@ -302,24 +311,28 @@ function _heatdiffusion_PT!(
 
             if iter % nout == 0
                 @timed_section timer "convergence check" begin
-                    wtime0 += @elapsed @parallel (@idx ni...) check_res!(
-                        thermal.ResT,
-                        thermal.T,
-                        thermal.Told,
-                        @qT2(thermal)...,
-                        thermal.H,
-                        thermal.shear_heating,
-                        thermal.adiabatic,
-                        rheology,
-                        phases,
-                        thermal_bc.dirichlet,
-                        _dt,
-                        _di.vertex,
-                        args,
-                        formulation,
-                    )
+                    # with `T` as the old temperature, the residual is the heating rate of the step
+                    wtime0 += @elapsed rate, res = map((thermal.T, thermal.Told)) do Told
+                        @parallel (@idx ni...) check_res!(
+                            thermal.ResT,
+                            thermal.T,
+                            Told,
+                            @qT2(thermal)...,
+                            thermal.H,
+                            thermal.shear_heating,
+                            thermal.adiabatic,
+                            rheology,
+                            phases,
+                            thermal_bc.dirichlet,
+                            _dt,
+                            _di.vertex,
+                            args,
+                            formulation,
+                        )
+                        masked_norm_mpi(weightT, thermal.ResT) * _sq_len_RT
+                    end
 
-                    err = masked_norm_mpi(weightT, thermal.ResT) * _sq_len_RT
+                    err = thermal_error(res, rate, thermal, pt_thermal, weightT, _sq_len_RT)
 
                     push!(norm_ResT, err)
                     push!(iter_count, iter)
@@ -358,6 +371,19 @@ function _heatdiffusion_PT!(
     ) where {N}
     grid = JustRelax.legacy_uniform_grid(size(thermal.H), di)
     return _heatdiffusion_PT!(thermal, pt_thermal, thermal_bc, rheology, args, dt, grid; kwargs...)
+end
+
+# Residual norm `res` relative to `rate`, the norm of the heating rate (flux divergence and sources)
+# that the step integrates. Both vanish at a steady state, where round-off bounds `res` from below:
+# the error also drops to `ϵ` once the next update, `dτ_ρ * ResT`, is round-off of `T`. The round-off
+# of the flux divergence makes that update grow with the number of cells per direction.
+function thermal_error(res, rate, thermal, pt_thermal, weightT, _sq_len_RT)
+    iszero(res) && return res
+    (; ϵ, dτ_ρ) = pt_thermal
+    T_max = maximum_mpi(abs, thermal.T)
+    round_off = maximum(global_grid_size(Val(ndims(thermal.ResT)))) * eps(T_max)
+    update = masked_norm_mpi(weightT, thermal.ResT, dτ_ρ) * _sq_len_RT
+    return min(res / rate, ϵ * update / round_off)
 end
 
 # Prescribed fluxes act on physical boundaries only: a face shared with another MPI rank

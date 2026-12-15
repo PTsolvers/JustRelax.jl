@@ -76,6 +76,7 @@
             τxyv[I...] += dτxyv
             ε_pl[3][I...] = 0.0
         end
+        ε_pl[3][I...] = zero(eltype(T))
     else
         τxyv[I...] = zero(eltype(T))
     end
@@ -253,7 +254,10 @@ end
             ε_pl[4][I...] = 0.0
         end
     else
-        all(I .≤ size(τyzv)) && (τyzv[I...] = zero(eltype(T)))
+        if all(I .≤ size(τyzv))
+            τyzv[I...] = zero(eltype(T))
+            ε_pl[4][I...] = zero(eltype(T))
+        end
     end
 
     ## xz
@@ -317,7 +321,10 @@ end
             ε_pl[5][I...] = 0.0
         end
     else
-        all(I .≤ size(τxzv)) && (τxzv[I...] = zero(eltype(T)))
+        if all(I .≤ size(τxzv))
+            τxzv[I...] = zero(eltype(T))
+            ε_pl[5][I...] = zero(eltype(T))
+        end
     end
 
     ## xy
@@ -382,7 +389,10 @@ end
             ε_pl[6][I...] = 0.0
         end
     else
-        all(I .≤ size(τxyv)) && (τxyv[I...] = zero(eltype(T)))
+        if all(I .≤ size(τxyv))
+            τxyv[I...] = zero(eltype(T))
+            ε_pl[6][I...] = zero(eltype(T))
+        end
     end
 
     ## center
@@ -531,6 +541,7 @@ end
         λv[I...], dQdτijv, dQdPv = plastic_correction(
             rheology, phase, τijv .+ dτijv, Pv_ij, EIIv_ij,
             ηv_ij * dτ_rv * dt, Kv * dt, η_regv, λv[I...], relλ, is_pl; Pf = Pfv_ij,
+        ε_pl[3][I...] = zero(eltype(T))
         )
 
         if !iszero(λv[I...])
@@ -599,6 +610,10 @@ end
                 ε_vol_pl[I...] = 0.0
                 Base.@nexprs 3 i -> begin
                     @inbounds τ[i][I...] = dτij[i] .+ τij[i]
+            # ε_pl[3] (xy) is vertex-located and zeroed by the vertex block above
+            Base.@nexprs 2 i -> begin
+                ε_pl[i][I...] = zero(eltype(T))
+            end
                 end
                 Base.@nexprs 2 i -> begin
                     @inbounds ε_pl[i][I...] = 0.0

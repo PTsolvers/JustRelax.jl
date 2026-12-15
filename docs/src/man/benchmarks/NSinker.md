@@ -60,50 +60,52 @@ models below, records non-converged solves instead, and plots the iteration coun
 
 The arrows are the in-plane velocity ``(V_x, V_z)``.
 
-![DYREL iterations against R at 32³ for four penalty variants: all grow with R; the global penalty with Anderson acceleration needs the fewest iterations; the local penalty without Anderson acceleration does not converge at R = 10⁸](../../assets/benchmark_nsinker_iterations.png)
+![DYREL iterations against R at 32³ for four penalty variants: all grow with R; the global penalty with Anderson acceleration needs the fewest iterations and the local penalty without Anderson acceleration the most](../../assets/benchmark_nsinker_iterations.png)
 
 DYREL iterations at 32³ and 8 sinkers, tolerance ``10^{-6}``, cap 128 000 iterations:
 
 | ``R`` | Global penalty | Global, `anderson_PH = 3` | Local penalty | Local, `anderson_PH = 3` |
 |---|---|---|---|---|
-| ``10^2`` | 10 600 | 4 700 | 10 300 | 4 600 |
-| ``10^4`` | 17 300 | 8 400 | 60 000 | 15 800 |
-| ``10^6`` | 32 000 | 20 400 | 107 800 | 35 200 |
-| ``10^8`` | 59 300 | 45 400 | not converged (``3.0 \times 10^{-6}`` at the cap) | 83 000 |
+| ``10^2`` | 10 200 | 4 700 | 10 200 | 4 600 |
+| ``10^4`` | 16 700 | 8 200 | 60 600 | 17 400 |
+| ``10^6`` | 30 300 | 19 800 | 104 400 | 36 600 |
+| ``10^8`` | 55 900 | 43 400 | 124 200 | 66 600 |
 
-All other solves reach the tolerance. With the global penalty the iteration count grows
+All solves reach the tolerance. With the global penalty the iteration count grows
 roughly as ``R^{0.12}``. For ``R \ge 10^4`` the local penalty
 (`DYREL(...; global_penalty = false)`), which scales the penalty with the local instead of
 the mean viscosity, converges much more slowly unless the pressure update uses Anderson
-acceleration, and even then it needs more iterations than the default global penalty for
-``R \ge 10^6``. Anderson acceleration halves the iteration count of the global penalty at
+acceleration, and even then it needs more iterations than the default global penalty at 32³.
+Without Anderson acceleration, the local penalty at ``R = 10^8`` converges just below the
+cap. Anderson acceleration halves the iteration count of the global penalty at
 ``R \le 10^4``.
 
 At ``R = 10^4``, against resolution and number of sinkers:
 
 | Model | Global penalty | Local, `anderson_PH = 3` |
 |---|---|---|
-| 16³ | 10 000 | 9 700 |
-| 24³ | 13 800 | 14 200 |
-| 32³ | 17 300 | 15 800 |
-| 48³ | 23 200 | 20 800 |
-| 4 sinkers | 36 200 | 2 400 |
-| 16 sinkers | 16 000 | 20 300 |
-| 32 sinkers | 12 600 | 40 700 |
-| Free slip | 13 500 | 27 400 |
+| 16³ | 10 200 | 9 200 |
+| 24³ | 13 500 | 14 300 |
+| 32³ | 16 700 | 17 400 |
+| 48³ | 22 200 | 21 500 |
+| 4 sinkers | 35 900 | 2 400 |
+| 16 sinkers | 15 500 | 19 700 |
+| 32 sinkers | 12 300 | 45 700 |
+| Free slip | 13 400 | 27 700 |
 
-The iteration count grows slightly less than linearly with the number of cells per
-direction. Its dependence on the number of sinkers differs between the penalty variants:
-with the global penalty, which scales with the mean viscosity, 4 sinkers (all four touch or
-nearly touch a wall) take the most iterations.
+The iteration count grows less than linearly with the number of cells per direction,
+roughly as its 0.7 (global penalty) to 0.8 (local penalty) power. Its dependence on the
+number of sinkers differs between the penalty variants: with the global penalty, which
+scales with the mean viscosity, 4 sinkers (all four touch or nearly touch a wall) take the
+most iterations.
 
 ## Notes
 
 DYREL solver, tolerance ``10^{-6}``, CPU backend with 3 threads, single process. A 32³
-iteration took 2.8–12 ms on a shared, heavily loaded machine, so wall times are not
-comparable between runs: the 32³ solves took 17 s (``R = 10^2``, local penalty with Anderson
-acceleration) to 8 minutes (32 sinkers, local penalty with Anderson acceleration), the 48³
-solves about 4 minutes.
+iteration took 2.5–5 ms on a shared machine, so wall times are not comparable between
+runs: the 32³ solves took 10 s (4 sinkers, local penalty with Anderson acceleration) to
+7 minutes (``R = 10^6``, local penalty without Anderson acceleration), the 48³ solves about
+4 minutes.
 
 Differences from the ASPECT setup: ASPECT solves the 8-sinker model with ``R = 10^4`` on
 a 16³ mesh of ``Q_2 \times Q_1`` elements with GMRES and a block AMG preconditioner, to a

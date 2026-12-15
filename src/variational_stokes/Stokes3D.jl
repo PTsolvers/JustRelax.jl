@@ -32,7 +32,7 @@ connectivity rule the weights encode.
 - `nout`: Output frequency for residuals. Default: `500`.
 - `verbose`: Print iteration info. Default: `true`.
 - `b_width`: Halo width used to overlap communication with computation. Default: `(4, 4, 4)`.
-- `free_surface`: Include the density-gradient free-surface stabilization term. Default: `false`.
+- `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
@@ -85,6 +85,7 @@ function _solve_VS!(
     _di = grid._di.center
     ni = size(stokes.P)
     reject_free_surface_bcs(flow_bcs, "solve_VariationalStokes!")
+    check_free_surface(free_surface)
     prune_orphan_faces!(ϕ)
     momentum_pressure = prepare_surface_pressure(stokes.P, surface_pressure, ϕ)
     (; η, η_vep) = stokes.viscosity
@@ -100,7 +101,7 @@ function _solve_VS!(
     lx, lx_dx = residual_lengths(grid)
     err_it1 = 1.0
     rel_err = 1.0
-    scales1 = (1.0, 1.0)
+    scales1 = (1.0, 1.0, 0.0)
     err = Inf
     iter = 0
     err_evo1 = Float64[]
@@ -225,7 +226,7 @@ function _solve_VS!(
                 push!(norm_Ri, masked_rms_mpi(weightRi, Ri, nRi))
             end
             push!(norm_∇V, masked_rms_mpi(weightRP, stokes.R.RP, nRP))
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel)
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel, last(scales1))
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales)
             push!(err_evo1, err)

@@ -37,6 +37,7 @@ function _solve_VariationalDYREL!(
         kwargs...,
     ) where {N}
 
+    check_free_surface(free_surface)
     solve_section = solve_begin!(timer, "solve_VariationalDYREL!", () -> @synchronize, stokes)
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
@@ -78,7 +79,9 @@ function _solve_VariationalDYREL!(
     # boundary row to exclude -- every row of it, the seam included, is a genuine unknown -- so it
     # is left whole. At a rank seam a transverse edge row is a cell whose other copy the neighbor
     # keeps, but an edge row along direction `d` is a face both ranks hold: only the rank below
-    # keeps it, or no rank would count it.
+    # keeps it, or no rank would count it. These ranges tile the global axis only for an overlap of 2.
+    overlaps = ImplicitGlobalGrid.global_grid().overlaps
+    all(==(2), overlaps[1:N]) || throw(ArgumentError("`solve_VariationalDYREL!` requires an ImplicitGlobalGrid overlap of 2 in every dimension; got $(overlaps[1:N])"))
     on_last_rank = ntuple(k -> igg.coords[k] == igg.dims[k] - 1, dim)
     norm_trim(A, d) = @views A[ntuple(k -> periodic[k] ? (1:size(A, k)) : (2:(size(A, k) - (k != d || on_last_rank[k]))), dim)...]
     maskRi = ntuple(d -> norm_trim(JustRelax.exclude_dirichlet(maskV[d], residuals[d], dirichlet[d]), d), dim)
@@ -144,7 +147,7 @@ function _solve_VariationalDYREL!(
         # one too, and the scalar `ρg[end]` path cannot evaluate a vector gravity
         compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
     end
-    @timed_section timer "pseudo-time-step update" DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end]; air_phase)
+    @timed_section timer "pseudo-time-step update" DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
     # reciprocal viscosity for the 3D edge harmonic means of the stress kernel, refreshed with η
     η_inv = N == 3 ? inv.(stokes.viscosity.η) : nothing
 
@@ -152,6 +155,8 @@ function _solve_VariationalDYREL!(
     η_previous = linear_viscosity ? nothing : similar(stokes.viscosity.η)
     # viscosities the current Gershgorin bound was computed from
     η_bound = linear_viscosity ? nothing : copy.(bound_viscosities(stokes, dim))
+    # floor reference of the residual scales: the largest stress of this solve
+    σ_ref = zero(ϵ)
 
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
@@ -170,7 +175,7 @@ function _solve_VariationalDYREL!(
                     copyto!(η_previous, stokes.viscosity.η)
                     update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
                     # only the rock viscosity is part of the solution
-                    errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskP)
+                    errη = viscosity_residual(stokes.viscosity.η, η_previous, viscosity_relaxation, maskPi)
                 end
             end
             if N == 3
@@ -203,16 +208,12 @@ function _solve_VariationalDYREL!(
                 # over the masked (rock) cells only: void cells carry no meaningful V or P and would
                 # otherwise set the scale. maskV[d] is shaped like the residuals, i.e. the interior of
                 # the velocity arrays.
-                σ_scale, Vspan = residual_scales(stokes, Vi, maskP, maskV, lx, lx_dx, ϵ)
+                σ_scale, Vspan, σ_ref = residual_scales(stokes, Vi, maskP, maskV, lx, lx_dx, ϵ, σ_ref)
                 errV = ntuple(d -> masked_rms_mpi(maskRi[d], Ri[d], nV[d]) * lx / σ_scale, dim)
                 RP_rms = masked_rms_mpi(maskPi, stokes.R.RP, nP)
                 errPt = RP_rms * lx / Vspan
                 err = maximum((errV..., errPt, errη))
                 itAA, err_PH_prev = anderson_restart(itAA, err, err_PH_prev)
-                # Convergence also accepts a continuity residual whose volumetric strain over the step, `RP·dt`,
-                # is below ϵ; a step without a finite `dt` has no such strain. Only the convergence test uses it;
-                # `err` drives the tolerance schedule below.
-                err_converged = max(maximum(errV), min(errPt, isfinite(dt) ? RP_rms * dt : errPt), errη)
 
                 if itPH ≤ 2
                     errV0 = map(x -> x + eps(), errV)
@@ -228,7 +229,7 @@ function _solve_VariationalDYREL!(
                 end
                 isnan(err) && error("NaN detected in outer loop")
                 err > 1.0e10 && itPH > 1 && error("Kaboom! Error > 1e10 in outer loop")
-                converged = err_converged < ϵ && itPH > 1
+                converged = err < ϵ && itPH > 1
             end
 
             if !converged
@@ -248,7 +249,7 @@ function _solve_VariationalDYREL!(
                     # velocity updates would drive the free-surface-stabilization residual term against
                     # a dτ tuned for the plain viscous operator and diverge.
                     if !iszero(free_surface)
-                        Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end]; air_phase)
+                        Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end], dt * free_surface; air_phase)
                         update_dτV_α_β!(dyrel)
                         linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
                     end
@@ -288,7 +289,7 @@ function _solve_VariationalDYREL!(
                         N == 3 && !linear_viscosity && (@. η_inv = inv(stokes.viscosity.η))
                         @timed_section timer "pseudo-time-step update" begin
                             if !linear_viscosity && viscosity_outgrew_bound(bound_viscosities(stokes, dim), η_bound)
-                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end]; air_phase)
+                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
                                 update_dτV_α_β!(dyrel)
                                 foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
                             end
@@ -351,7 +352,7 @@ function _solve_VariationalDYREL!(
                                 @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
 
                                 # Optimal pseudo-time steps - can be replaced by AD
-                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end]; air_phase)
+                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
                                 linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
 
                                 # Select dτ

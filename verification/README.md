@@ -334,6 +334,23 @@ by the entry `src/DYREL/Gershgorin.jl` computes for that position (`normal_entry
 given: that the kernels compute the stresses `closure_pairing` assumes from the velocities, and
 the identification of the grid energy with the matrix `A` of `dyrel_nodes_stable`.
 
+`FSSA.lean` covers the free-surface stabilization term `θ dt (Vn min(∂n(ρg), 0) + Vh·∇h(ρg))` of
+the normal momentum rows. For an interface inside the control volume of a face the normal part is
+the exact change of `-av(ρg)` when the interface moves by `Vn dt` (`cvLoad_shift`). It adds
+`θ fsDiag` to the diagonal (`res_eq`), the pseudo-time step with `free_surface_pseudotime` takes
+it at the new velocity without moving the fixed point (`ptStep_implicit`, `ptStep_fixed_iff`), and
+`apply_free_surface_diagonal!` stores the row bound of the stabilized row (`rowsum_update`,
+`lam_le`). An unclipped gradient loses the diagonal once `dt ≥ a / G` where density increases
+upward (`diag_nonpos_iff`); the clipped one keeps it (`diag_clip_pos`). The horizontal part raises
+the absolute row sum by `θ dt Σ w |g|` (`horizontal_rowsum`). In a cut cell the face below the
+surface cell carries the share `1 - f` of the density jump, and taking over the share of a face
+above that is not a degree of freedom restores the whole jump (`face_below_share`, `handdown`).
+One time step of a surface mode with relaxation rate `k` multiplies its amplitude by
+`amp θ (k dt)` (`step_eq`): stable for every `dt` exactly when `θ ≥ 1/2` (`abs_amp_lt_one`,
+`amp_le_neg_one`), sign-preserving for every `dt` only at `θ = 1` (`amp_neg_iff`, `amp_one_pos`),
+second-order accurate only at `θ = 1/2` (`amp_expansion`), and slower than the exact decay at
+`θ = 1` (`exp_lt_amp_one`).
+
 ## Enthalpy formulation
 
 `Enthalpy.lean` models one cell of the enthalpy formulation of `heatdiffusion_PT!`
@@ -357,6 +374,33 @@ The fluxes of a cell depend on its neighbors, so the cell-local theorems describ
 with the neighbors held fixed, not the coupled iteration. `test_enthalpy_formulation2D` and
 `test_enthalpy_formulation3D` check the production solver for energy conservation and for
 agreement with the temperature formulation.
+
+## Residual norms and stopping tests
+
+`Residuals.lean` and `DyrelStop.lean` model the residual norms and stopping tests of the Stokes
+solvers (`src/Utils.jl`, `src/DYREL/solver.jl`, `src/DYREL/solver_VS.jl`,
+`src/stokes/Stokes2D.jl`). Residuals are vectors over a finite index set, masks are finite sets,
+and the stencils are abstract. Two theorems are counterexamples: one shows why the viscosity
+residual must count owned cells only, and one shows what APT's relative test accepts.
+
+| Theorem | Guarantee or counterexample |
+| --- | --- |
+| `rms_eq_zero_iff`, `dyrelConverged_mono`, `dyrelConverged_eq_zero_iff` | A masked RMS norm is zero exactly when its residual vanishes on the counted entries; the combined DYREL test is monotone and zero exactly when every norm is. |
+| `rms_congr`, `sumSq_union_zero`, `rms_empty_clamped`, `rms_const`, `rms_global_count` | Masked-out entries are ignored, and a uniform residual reads the same at any count or rock fraction. |
+| `errV_invariant`, `errPt_invariant`, `viscRes_invariant` | The momentum, continuity and viscosity measures are invariant under a consistent change of units. |
+| `owned_sum`, `rms_partition`, `owned_ranges_abut` | Owned-cell sums equal the single-rank value for any partition into ranks. |
+| `preconditioned_raw`, `rms_preconditioned`, `inner_outer_gap`, `inner_contract` | `D·R` is the unpreconditioned residual; at fixed stress and `RP`, the inner residual equals the next outer one only for `pressure_relaxation = 1`. |
+| `dyrel_eq_stokesError` | APT and DYREL measure the same normalized quantities. |
+| `dyrelConverged_continuity`, `pressure_error`, `errPt_bound` | An accepted DYREL state has a continuity error below `ϵ` for every time step and resolution, which bounds its pressure error by `η κ ϵ V / (β² lx)`. |
+| `stressScale_homogeneous_of_ref`, `nextRef_ge`, `nextRef_homogeneous`, `stressScale_floor` | The floor reference is the largest stress of the solve: it moves with the stress unit, never decreases, and keeps a positive floor for an iterate that decays to a zero solution. |
+| `valueScale_uniform`, `valueScale_ge` | A rigid translation has the velocity scale of its speed; any field's scale bounds its largest magnitude. |
+| `held_sum_double`, `viscosity_residual_decomposition` | Counterexample: a viscosity residual summed over every held cell counts the overlap on each rank holding it, so its mask must select owned cells. |
+| `norm_trim_tiles_iff` | `norm_trim` tiles the domain across ranks only for an overlap of 2, which `solve_VariationalDYREL!` requires. |
+| `apt_relative_accepts_any` | Counterexample: APT's relative branch accepts any absolute error once the first check is large. |
+
+The "residual norms and stopping tests" testset in `test/test_Utils.jl` evaluates the RMS-norm,
+scale, `stokes_error` and viscosity-residual guarantees on the production functions; the
+partition, combined-test and inner-contract theorems have no Julia counterpart test.
 
 ## Trust boundary
 

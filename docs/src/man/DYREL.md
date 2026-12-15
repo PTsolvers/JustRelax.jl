@@ -5,9 +5,13 @@
 > The 3D variational path requires a uniform, nonperiodic grid. See also
 > [variational Stokes](./variational_stokes.md).
 
-Instead of using the Accelerated Pseudo-Transient method, where the damping coefficients are constant throughout the PT iterations (as in [Räss et al., 2022](https://gmd.copernicus.org/articles/15/5757/2022/)), we can use a self-tuning version of the APT method based on the approach described in [Duretz et al., 2025](https://egusphere.copernicus.org/preprints/2025/egusphere-2025-5641/).
+Instead of using the Accelerated Pseudo-Transient method, where the damping
+coefficients are constant throughout the PT iterations (as in [Räss et al.,
+2022](https://doi.org/10.5194/gmd-15-5757-2022)), we can use a self-tuning
+version of APT based on [Duretz et al. (2026)](https://doi.org/10.5194/gmd-19-5343-2026),
+published in *Geoscientific Model Development*.
 
-# Usage
+## Usage
 
 To use this solver, only two changes are needed with respect to the scripts using the APT solver described in previous examples:
 
@@ -20,7 +24,37 @@ by this one
 dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; ϵ=1e-6)
 ```
 
-The tolerance `ϵ` applies to dimensionless errors, so it means the same in every model and set of units. The momentum error is the root-mean-square momentum residual times the domain length over the maximum deviatoric stress; the continuity error is the root-mean-square continuity residual times the domain length over the velocity scale. Both scales have a small floor proportional to the pressure span, so a field at rest has finite errors. A solve converges after at least one pressure update, once the momentum and viscosity errors are below `ϵ` and either the continuity error or the volumetric strain `RP·dt` that the continuity residual accumulates over the time step is below `ϵ`.
+The tolerance `ϵ` applies to dimensionless errors, so it means the same in every model and set of units. The momentum and continuity residuals are
+
+```math
+R_i = \frac{\partial \tau_{ij}}{\partial x_j} - \frac{\partial (P + \Delta P_\psi)}{\partial x_i} - \rho g_i,
+\qquad
+R_P = -\nabla \cdot \boldsymbol{v} - \frac{P - P^{0}}{K\,\Delta t} + \frac{Q}{\Delta t},
+```
+
+where $\Delta P_\psi$ is the pressure correction of plastic dilation, $K$ the bulk modulus, $P^{0}$ the pressure of the previous time step and $Q$ a volumetric source. Let $\lVert \cdot \rVert$ denote the root-mean-square value over the entries that the solve updates: each MPI overlap entry counts on one rank only, the momentum norm leaves out prescribed velocities, and the continuity norm leaves out the top row of cells when the free-surface closure is active. With $L$ the largest domain length, the momentum, continuity and viscosity errors are
+
+```math
+e_{v_i} = \frac{L\,\lVert R_i \rVert}{\sigma},
+\qquad
+e_P = \frac{L\,\lVert R_P \rVert}{V},
+\qquad
+e_\eta = \frac{1}{\nu}\,\Bigl\lVert \log\frac{\eta^{k}}{\eta^{k-1}} \Bigr\rVert,
+```
+
+where $\nu$ is `viscosity_relaxation` and $\eta^{k}$ the viscosity after the update of Powell--Hestenes pass $k$. The viscosity error is the larger of the values at cell centers and at vertices, and it is zero for a linear rheology. The stress and velocity scales are
+
+```math
+\sigma = \max\!\Bigl(\max \tau_{II},\ \min\!\Bigl(1, \frac{10\,\varepsilon_m}{\epsilon}\frac{L}{\Delta x_{\min}}\Bigr)\sigma_{\mathrm{ref}}\Bigr),
+\qquad
+V = \max\!\Bigl(\max_i \hat v_i,\ \min\!\Bigl(1, \frac{10\,\varepsilon_m}{\epsilon}\Bigr)\frac{\sigma_{\mathrm{ref}} L}{\eta_{\max}}\Bigr),
+```
+
+where $\varepsilon_m$ is the machine epsilon, $\Delta x_{\min}$ the smallest grid spacing, $\eta_{\max}$ the largest cell viscosity, and $\hat v_i = \max(v_i^{\max} - v_i^{\min}, |v_i^{\max}|, |v_i^{\min}|)$ the magnitude of velocity component $i$, so a uniform translation has a nonzero scale. The deviatoric stress, rather than the pressure, sets $\sigma$, because the pressure span under gravity is lithostatic and would loosen `ϵ` by the ratio of the two. The floor reference $\sigma_{\mathrm{ref}}$ is the largest $\tau_{II}$ or pressure span $P^{\max} - P^{\min}$ that the solve has met so far, so a field at rest, or one that decays to rest, has finite errors. A scale that is still zero is replaced by 1. A solve converges after at least one pressure update, once
+
+```math
+\max\bigl(e_{v_1}, \dots, e_{v_d},\ e_P,\ e_\eta\bigr) < \epsilon .
+```
 
 The `global_penalty` constructor keyword selects how DYREL scales its numerical
 pressure penalty. It defaults to `true`, using mean finite viscosity across the
@@ -76,14 +110,9 @@ where the solver keyword arguments are:
 - `verbose_DR` $\rightarrow$ print solver metrics during the inner Dynamic Relaxation loop.
 - `viscosity_relaxation` $\rightarrow$ relaxation coefficient $\nu$ for the viscosity, applied in log space: $\eta \leftarrow \eta_{old}^{1-\nu}\,\eta_{new}^{\nu}$, so stiffening and weakening by the same factor relax equally fast. `viscosity_relaxation=1` means no relaxation.
 - `linear_viscosity` $\rightarrow$ if the rheology is linear (viscosity will not be updated during the solver iterations).
-- `viscosity_cutoff` $\rightarrow$ viscosity is clamped so that $\text{viscosity_cutoff}_1 \leq \eta \leq \text{viscosity_cutoff}_2$.
-- `free_surface` $\rightarrow$ include the density-gradient free-surface stabilization in both the momentum residual and the self-tuned vertical pseudo-transient coefficients. The default is `false`.
+- `viscosity_cutoff` $\rightarrow$ viscosity is clamped so that `viscosity_cutoff[1]` $\leq \eta \leq$ `viscosity_cutoff[2]`.
+- `free_surface` $\rightarrow$ include the [free-surface stabilization](@ref "Free-surface stabilization") in the momentum residual, the vertical diagonal preconditioner `Dy` and its Gershgorin row bound. The default is `false`.
 - `anderson_PH` $\rightarrow$ depth $m$ of the Anderson acceleration of the Powell--Hestenes pressure update. The default `0` takes the plain update.
-
-When `free_surface=true`, DYREL adds the local diagonal
-$-\Delta t\,\partial_y(\rho g_y)$ to `Dy` and to the corresponding Gershgorin
-row bound whenever the pseudo-transient coefficients are refreshed. The same
-term is used by the Powell--Hestenes and dynamic-relaxation residual kernels.
 
 ## Anderson acceleration of the Powell--Hestenes loop
 
@@ -124,6 +153,10 @@ solve_DYREL!(
     anderson_PH = 3,
 )
 ```
+
+![Error against iteration count for one plastic time step of the shear-band benchmark: the accelerated pseudo-transient solver decays steadily and reaches the tolerance after about 1500 iterations, DYREL after about 1300 with a sawtooth from its Powell–Hestenes pressure updates, and DYREL with Anderson acceleration after about 900](../assets/residual_convergence.svg)
+
+*Error history of one plastic time step of the 32 × 32 shear-band benchmark, each solver measured by its own convergence criterion against the tolerance 10⁻⁶ (dashed).*
 
 ## Variational DYREL
 
@@ -187,6 +220,13 @@ contrast at the surface.
 See [variational Stokes](./variational_stokes.md) for marker-chain ordering,
 mask construction, and the mathematical reference.
 
-# Examples
+## Examples
 
 Examples of a set of miniapps using this solver can be found in [this folder](https://github.com/PTsolvers/JustRelax.jl/tree/main/miniapps/DYREL2D).
+
+## Reference
+
+Duretz, T., de Montserrat, A., Sevilla, R., Räss, L., Utkin, I., and Spang, A.
+(2026). Automatic tuning of iterative pseudo-transient solvers for modeling
+the deformation of heterogeneous media. *Geoscientific Model Development*, 19,
+5343–5362. [https://doi.org/10.5194/gmd-19-5343-2026](https://doi.org/10.5194/gmd-19-5343-2026).

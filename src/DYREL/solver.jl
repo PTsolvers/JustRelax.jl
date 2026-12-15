@@ -40,7 +40,7 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
 - `verbose_DR`: Print Dynamic Relaxation iteration info. Default: `true`.
 - `linear_viscosity`: Whether to use linear viscosity. Default: `false`.
-- `free_surface`: Include the density-gradient free-surface stabilization term. Default: `false`.
+- `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `update_material`: Recompute viscosity and buoyancy from `rheology`. Set to `false` when
   those fields are prescribed by the caller. Default: `true`.
 
@@ -102,7 +102,7 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
 - `verbose_DR`: Print Dynamic Relaxation iteration info. Default: `true`.
 - `linear_viscosity`: Whether to use linear viscosity. Default: `false`.
-- `free_surface`: Include the density-gradient free-surface stabilization term. Default: `false`.
+- `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
   Extend fields smoothly through the interface stencil. Requires `flow_bcs.free_surface = false`.
@@ -152,6 +152,7 @@ function _solve_DYREL!(
         kwargs...,
     ) where {N}
 
+    check_free_surface(free_surface)
     solve_section = solve_begin!(timer, "solve_DYREL!", () -> @synchronize, stokes)
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
@@ -172,13 +173,15 @@ function _solve_DYREL!(
 
     residuals = @residuals(stokes.R)
     fields = dyrel_fields(dyrel, dim)
-    # the residual norms and the Rayleigh quotient count each overlap entry on its owner only, and
-    # no prescribed velocity; the velocity scale includes prescribed velocities
+    # the residual norms (viscosity included) and the Rayleigh quotient count each overlap entry on
+    # its owner only, and no prescribed velocity; the velocity scale includes prescribed velocities
     weightV = map(owned_cells, residuals)
     weightR = map(JustRelax.exclude_dirichlet, weightV, residuals, values(dirichlet))
     weightP = owned_cells(stokes.R.RP)
+    weightη = owned_cells.((stokes.viscosity.η, stokes.viscosity.ηv))
     nR = ntuple(d -> free_count_mpi(weightV[d], weightR[d], ("Rx", "Ry", "Rz")[d]), dim)
-    nP = masked_count_mpi(weightP, "RP")
+    weightRP = without_free_surface_row(weightP, flow_bcs, dim)
+    nP = masked_count_mpi(weightRP, "RP")
     Vi = velocity_unknowns(@velocity(stokes), residuals, dim)
     lx, lx_dx = residual_lengths(grid)
 
@@ -221,11 +224,13 @@ function _solve_DYREL!(
     end
     @timed_section timer "pseudo-time-step update" begin
         DYREL!(dyrel, stokes, rheology, phase_ratios, grid.di, dt; CFL = dyrel.CFL)
-        if free_surface
-            apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+        if !iszero(free_surface)
+            apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt * free_surface, periodic_dims(stokes))
             update_dτV_α_β!(dyrel)
         end
     end
+    # A box-top free surface makes the domain open, and a uniform pressure shift then pushes on it
+    mode_compliance = flow_bcs.free_surface ? zero(eltype(dyrel.ηb)) : volumetric_compliance_total(dyrel.ηb, weightP)
     # reciprocal viscosity for the 3D edge harmonic means; the stress kernel keeps it current
     η_inv = inv.(stokes.viscosity.η)
 
@@ -233,6 +238,8 @@ function _solve_DYREL!(
     η_previous = linear_viscosity ? nothing : (similar(stokes.viscosity.η), similar(stokes.viscosity.ηv))
     # viscosities the current Gershgorin bound was computed from
     η_bound = linear_viscosity ? nothing : (copy(stokes.viscosity.η), copy(stokes.viscosity.ηv))
+    # floor reference of the residual scales: the largest stress of this solve
+    σ_ref = zero(ϵ)
 
     # Powell-Hestenes iterations
     for itPH in 1:Int(iterMax_PH)
@@ -247,8 +254,8 @@ function _solve_DYREL!(
                 linear_viscosity || foreach(copyto!, η_previous, (stokes.viscosity.η, stokes.viscosity.ηv))
                 compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_PH, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv)
                 errη = linear_viscosity ? zero(ϵ) : max(
-                        viscosity_residual(stokes.viscosity.η, η_previous[1], viscosity_relaxation),
-                        viscosity_residual(stokes.viscosity.ηv, η_previous[2], viscosity_relaxation),
+                        viscosity_residual(stokes.viscosity.η, η_previous[1], viscosity_relaxation, weightη[1]),
+                        viscosity_residual(stokes.viscosity.ηv, η_previous[2], viscosity_relaxation, weightη[2]),
                     )
             end
             @timed_section timer "halo exchange" update_stress_halo!(stokes, dim, linear_viscosity)
@@ -274,16 +281,12 @@ function _solve_DYREL!(
             @timed_section timer "convergence check" begin
                 # Residual check: momentum against the deviatoric stress scale, continuity against the
                 # velocity scale, both over the domain length, so that ϵ does not depend on the units.
-                σ_scale, Vspan = residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ)
+                σ_scale, Vspan, σ_ref = residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ, σ_ref)
                 errV = ntuple(d -> masked_rms_mpi(weightR[d], residuals[d], nR[d]) * lx / σ_scale, dim)
-                RP_rms = masked_rms_mpi(weightP, stokes.R.RP, nP)
+                RP_rms = masked_rms_mpi(weightRP, stokes.R.RP, nP)
                 errPt = RP_rms * lx / Vspan
                 err = maximum((errV..., errPt, errη))
                 itAA, err_PH_prev = anderson_restart(itAA, err, err_PH_prev)
-                # Convergence also accepts a continuity residual whose volumetric strain over the step, `RP·dt`,
-                # is below ϵ; a step without a finite `dt` has no such strain. Only the convergence test uses it;
-                # `err` drives the tolerance schedule below.
-                err_converged = max(maximum(errV), min(errPt, isfinite(dt) ? RP_rms * dt : errPt), errη)
                 if itPH ≤ 2
                     errV0 = map(x -> x + eps(), errV)
                     errPt0 = errPt + eps()
@@ -300,7 +303,7 @@ function _solve_DYREL!(
                 err > 1.0e10 && itPH > 1 && error("Kaboom! Error > 1e10 in outer loop")
                 # at least one pass with a pressure update: a warm start can satisfy the test
                 # before the pressure has seen the new time step
-                converged = err_converged < ϵ && itPH > 1
+                converged = err < ϵ && itPH > 1
             end
 
             if !converged
@@ -341,7 +344,7 @@ function _solve_DYREL!(
                         @timed_section timer "pseudo-time-step update" begin
                             if !linear_viscosity && viscosity_outgrew_bound((stokes.viscosity.η, stokes.viscosity.ηv), η_bound)
                                 Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
-                                free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+                                iszero(free_surface) || apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt * free_surface, periodic_dims(stokes))
                                 update_dτV_α_β!(dyrel)
                                 foreach(copyto!, η_bound, (stokes.viscosity.η, stokes.viscosity.ηv))
                             end
@@ -399,7 +402,7 @@ function _solve_DYREL!(
 
                                 # Optimal pseudo-time steps - can be replaced by AD
                                 Gershgorin_Stokes_SchurComplement!(dim, fields.D..., fields.λmaxV..., stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phase_ratios, rheology, grid.di, dt)
-                                free_surface && apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt)
+                                iszero(free_surface) || apply_free_surface_diagonal!(fields.D[N], fields.λmaxV[N], ρg[end], grid.di.center, dt * free_surface, periodic_dims(stokes))
                                 linear_viscosity || foreach(copyto!, η_bound, (stokes.viscosity.η, stokes.viscosity.ηv))
 
                                 # Select dτ
@@ -415,10 +418,18 @@ function _solve_DYREL!(
                 @timed_section timer "pressure update" begin
                     # update pressure
                     compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
-                    if isnothing(anderson)
-                        @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
-                    else
-                        @. anderson.f = pressure_relaxation * dyrel.γ_eff * stokes.R.RP
+                    isnothing(anderson) || copyto!(anderson.f, stokes.P)
+                    @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
+                    # In a closed domain the momentum equations see only ∇P, so the update above relaxes
+                    # the uniform pressure mode only at the rate 1 - γ_eff/ηb; remove it from the refreshed RP.
+                    if !iszero(mode_compliance)
+                        compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
+                        relax_volumetric_mode!(stokes.P, stokes.R.RP, dyrel.ηb, true, pressure_relaxation, mode_compliance; weight = weightP)
+                    end
+                    # Anderson mixes the whole update of the pass, volumetric mode included
+                    if !isnothing(anderson)
+                        @. anderson.f = stokes.P - anderson.f
+                        @. stokes.P -= anderson.f
                         anderson_pressure_update!(stokes.P, anderson, itAA)
                     end
                 end
@@ -631,15 +642,11 @@ function masked_λminV(dV::NTuple{N}, residuals::NTuple{N}, residuals0::NTuple{N
     return rayleigh_quotient(numerator, denominator)
 end
 
-# Viscosity residual of a nonlinear rheology: the RMS of |log(h(τ) / η)| over the selected points,
-# recovered from the relaxed update log η_new = log η + ν log(h(τ) / η). The momentum and continuity
-# residuals use the stress of the previous viscosity, so they alone can be small while η is
-# still far from the viscosity its stress implies.
-function viscosity_residual(η_new, η_old, ν)
-    sum_sq = sum_mpi((a, b) -> abs2(log(a / b)), η_new, η_old)
-    return sqrt(sum_sq / sum_mpi(_ -> 1.0, η_old)) / ν
-end
-
+# Viscosity residual of a nonlinear rheology: the RMS of |log(h(τ) / η)| over the points `mask`
+# selects, recovered from the relaxed update log η_new = log η + ν log(h(τ) / η). The momentum and
+# continuity residuals use the stress of the previous viscosity, so they alone can be small while η
+# is still far from the viscosity its stress implies. `mask` must select each overlap entry on one
+# rank only, as `owned_cells` does, or the value depends on the number of ranks.
 function viscosity_residual(η_new, η_old, ν, mask)
     sum_sq = sum_mpi((m, a, b) -> m ? abs2(log(a / b)) : zero(a), mask, η_new, η_old)
     return sqrt(sum_sq / max(sum_mpi(m -> m ? 1.0 : 0.0, mask), 1)) / ν

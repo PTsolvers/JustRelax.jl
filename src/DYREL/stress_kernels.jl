@@ -77,7 +77,8 @@ end
 # 2D Kernel
 function compute_stress_DYREL!(
         ::Val{2}, stokes, rheology, phase_ratios, λ_relaxation, dt;
-        Pf = nothing, ϕ = nothing, stress_buffers = nothing, η_inv = nothing, diagnostics = Val(true), air_phase::Integer = 0,
+        Pf = nothing, ϕ = nothing, stress_buffers = nothing, η_inv = nothing, diagnostics = Val(true),
+        air_phase::Integer = 0,
     )
     _compute_stress_DYREL2D!(
         stokes, check_fluid_pressure(Pf, stokes.P), stokes.viscosity.ηv, ϕ, air_phase, nothing,
@@ -168,6 +169,7 @@ end
             Pij = av_clamped(P, Ic...)
             Pfij = sample_Pf(Pf, av_clamped, Pij, Ic...)
             EIIv = av_clamped(EII_pl, Ic...)
+            # Air lies outside the rock domain: drop it from the mix, as the viscosity does.
             ratio = viscosity_phase_ratio(air_phase, phase_ratios_vertex[I...])
             sol = compute_local_stress(εij, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv, Pfij)
             update_vertex_viscosity!(viscosity_update, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, periodic, I...)
@@ -343,7 +345,8 @@ function _compute_stress_DYREL3D!(mode, flags, stokes, η_inv, rheology, phase_r
         dt,
         periodic_dims(stokes),
         ϕ,
-        air_phase, viscosity_update,
+        air_phase,
+        viscosity_update,
         mode,
         flags,
         locations,
@@ -398,7 +401,8 @@ end
         dt,
         periodic,
         ϕ,
-        air_phase, viscosity_update,
+        air_phase,
+        viscosity_update,
         mode,
         flags,
         locations,

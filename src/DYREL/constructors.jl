@@ -195,7 +195,7 @@ end
 
 """
     DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, di, dt; CFL=dyrel.CFL, γfact=dyrel.γfact)
-    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, di, dt, ρgy = nothing; CFL=dyrel.CFL, γfact=dyrel.γfact, air_phase=0)
+    DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, di, dt, ρgy = nothing, θdt = dt; CFL=dyrel.CFL, γfact=dyrel.γfact, air_phase=0)
 
 Updates the fields of the `DYREL` struct in-place for the current time step.
 
@@ -211,7 +211,8 @@ This function recomputes:
 - `ϕ`: `JustRelax.RockRatio` volume fractions (variational method only).
 - `di`: Grid spacing.
 - `dt`: Current time step.
-- `ρgy`: y body force for the free-surface diagonal; `nothing` omits it (variational method only).
+- `ρgy`: normal body force for the free-surface diagonal; `nothing` omits it (variational method only).
+- `θdt`: free-surface stabilization time `θ·dt` (variational method only).
 - `CFL`: Courant number (default: the value stored in `dyrel`).
 - `γfact`: Penalty factor (default: the value stored in `dyrel`).
 - `air_phase`: Phase index excluded from the bulk modulus average; `0` disables the correction (variational method only).
@@ -234,7 +235,7 @@ function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology
 end
 
 # variational version
-function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, ϕ, di, dt, ρgy = nothing; CFL = dyrel.CFL, γfact = dyrel.γfact, air_phase::Integer = 0)
+function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology, phase_ratios, ϕ, di, dt, ρgy = nothing, θdt = dt; CFL = dyrel.CFL, γfact = dyrel.γfact, air_phase::Integer = 0)
     # compute bulk viscosity and penalty parameter
     compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt, air_phase)
     if ndims(stokes.P) == 3 && ImplicitGlobalGrid.grid_is_initialized()
@@ -242,7 +243,7 @@ function DYREL!(dyrel::JustRelax.DYREL, stokes::JustRelax.StokesArrays, rheology
     end
 
     # compute Gershgorin estimates for maximum eigenvalues and diagonal preconditioners
-    Gershgorin_variational!(Val(ndims(stokes.P)), dyrel, stokes, phase_ratios, ϕ, rheology, di, dt, ρgy; air_phase)
+    Gershgorin_variational!(Val(ndims(stokes.P)), dyrel, stokes, phase_ratios, ϕ, rheology, di, dt, ρgy, θdt; air_phase)
 
     # compute damping coefficients
     update_dτV_α_β!(dyrel, CFL)

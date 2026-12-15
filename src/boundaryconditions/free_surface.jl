@@ -9,6 +9,16 @@ function reject_free_surface_bcs(flow_bcs, solver)
     return nothing
 end
 
+# `free_surface` is the stabilization factor θ: `false`/0 (off), `true` (θ = 1), or a real in [1/2, 1].
+function check_free_surface(θ)
+    (iszero(θ) || 1 / 2 ≤ θ ≤ 1) || throw(
+        ArgumentError(
+            "`free_surface = $θ`: the free-surface stabilization factor θ must be 0 (off) or in [1/2, 1]; θ < 1/2 is unstable for large time steps",
+        ),
+    )
+    return nothing
+end
+
 function on_top_rank(::Val{N}) where {N}
     ImplicitGlobalGrid.grid_is_initialized() || return true
     g = ImplicitGlobalGrid.global_grid()
@@ -67,6 +77,15 @@ end
             @dz(di_vy, nz) * (Vz[i + 1, j + 1, end] - Vz[i + 1, j, end]) / @dy(di_vz, j)
     end
     return nothing
+end
+
+# `weight` without the top cells the free-surface closure prescribes: their RP is zeroed and must not
+# count in the continuity norm
+function without_free_surface_row(weight, bcs::AbstractFlowBoundaryConditions, ::Val{N}) where {N}
+    (bcs.free_surface && on_top_rank(Val(N))) || return weight
+    weight = copy(weight)
+    selectdim(weight, N, lastindex(weight, N)) .= false
+    return weight
 end
 
 # the closure fixes the top-cell pressure, so its corrections (RP, ΔPψ, DYREL's θc) are zeroed

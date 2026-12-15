@@ -20,25 +20,26 @@ function Gershgorin_Stokes2D_SchurComplement!(Dx, Dy, λmaxVx, λmaxVy, η, ηv,
 end
 
 """
-    apply_free_surface_diagonal!(Dn, λmaxVn, ρgn, di_center, dt)
+    apply_free_surface_diagonal!(Dn, λmaxVn, ρgn, di_center, dt[, periodic])
 
-Add the free-surface diagonal `-dt * ∂n(ρg)` to the normal DYREL preconditioner
-and its Gershgorin row bound. The normal direction is y in 2D and z in 3D.
-Passing `dt = 0` is a no-op.
+Add the free-surface diagonal `-dt * min(∂n(ρg), 0)` to the normal DYREL preconditioner, and
+it plus the absolute horizontal couplings of `fssa_residual` to its Gershgorin row bound, with
+`dt = θΔt`. The normal direction is y in 2D and z in 3D; `periodic` flags the periodic
+directions. Passing `dt = 0` is a no-op.
 """
-function apply_free_surface_diagonal!(Dy::AbstractArray{<:Any, 2}, λmaxVy, ρgy, di_center, dt)
+function apply_free_surface_diagonal!(Dy::AbstractArray{<:Any, 2}, λmaxVy, ρgy, di_center, dt, periodic = (false, false))
     ni = size(Dy)
-    @parallel (@idx ni) _apply_free_surface_diagonal_2D!(Dy, λmaxVy, ρgy, di_center, dt)
+    @parallel (@idx ni) _apply_free_surface_diagonal_2D!(Dy, λmaxVy, ρgy, di_center, dt, periodic)
     return nothing
 end
 
-@parallel_indices (i, j) function _apply_free_surface_diagonal_2D!(Dy, λmaxVy, ρgy, di_center, dt)
+@parallel_indices (i, j) function _apply_free_surface_diagonal_2D!(Dy, λmaxVy, ρgy, di_center, dt, periodic)
     @inbounds if i ≤ size(Dy, 1) && j ≤ size(Dy, 2)
         _dy = inv(@dy(di_center, j))
         j_N = min(j + 1, size(ρgy, 2))
         c_fs = free_surface_diagonal(ρgy[i, j], ρgy[i, j_N], _dy, dt)
         D_old = Dy[i, j]
-        row_sum = λmaxVy[i, j] * D_old + c_fs
+        row_sum = λmaxVy[i, j] * D_old + c_fs + fssa_row_sum(dt, ρgy, nothing, di_center, periodic, (i, j))
         D_new = D_old + c_fs
         Dy[i, j] = D_new
         λmaxVy[i, j] = row_sum / D_new
@@ -46,19 +47,19 @@ end
     return nothing
 end
 
-function apply_free_surface_diagonal!(Dz::AbstractArray{<:Any, 3}, λmaxVz, ρgz, di_center, dt)
+function apply_free_surface_diagonal!(Dz::AbstractArray{<:Any, 3}, λmaxVz, ρgz, di_center, dt, periodic = (false, false, false))
     ni = size(Dz)
-    @parallel (@idx ni) _apply_free_surface_diagonal_3D!(Dz, λmaxVz, ρgz, di_center, dt)
+    @parallel (@idx ni) _apply_free_surface_diagonal_3D!(Dz, λmaxVz, ρgz, di_center, dt, periodic)
     return nothing
 end
 
-@parallel_indices (i, j, k) function _apply_free_surface_diagonal_3D!(Dz, λmaxVz, ρgz, di_center, dt)
+@parallel_indices (i, j, k) function _apply_free_surface_diagonal_3D!(Dz, λmaxVz, ρgz, di_center, dt, periodic)
     @inbounds if i ≤ size(Dz, 1) && j ≤ size(Dz, 2) && k ≤ size(Dz, 3)
         _dz = inv(@dz(di_center, k))
         k_T = min(k + 1, size(ρgz, 3))
         c_fs = free_surface_diagonal(ρgz[i, j, k], ρgz[i, j, k_T], _dz, dt)
         D_old = Dz[i, j, k]
-        row_sum = λmaxVz[i, j, k] * D_old + c_fs
+        row_sum = λmaxVz[i, j, k] * D_old + c_fs + fssa_row_sum(dt, ρgz, nothing, di_center, periodic, (i, j, k))
         D_new = D_old + c_fs
         Dz[i, j, k] = D_new
         λmaxVz[i, j, k] = row_sum / D_new
@@ -207,7 +208,7 @@ function Gershgorin_Stokes3D_SchurComplement!(Dx, Dy, Dz, λmaxVx, λmaxVy, λma
         phase_ratios.xy,
         rheology,
         dt,
-        nothing, 0, nothing,
+        nothing, 0, nothing, dt,
     )
     return nothing
 end
@@ -257,7 +258,7 @@ end
 
 @parallel_indices (i, j, k) function _Gershgorin_Stokes3D_SchurComplement!(
         Dx, Dy, Dz, λmaxVx, λmaxVy, λmaxVz, η, γ_eff, di_center, di_vertex, di_velocity,
-        phase_center, phase_yz, phase_xz, phase_xy, rheology, dt, ϕ, air_phase, ρgz
+        phase_center, phase_yz, phase_xz, phase_xy, rheology, dt, ϕ, air_phase, ρgz, θdt
     )
 
     ni = size(η)
@@ -422,8 +423,10 @@ end
         if ϕ === nothing
             λmaxVz[i, j, k] = Cz * inv(Dz_ijk)
         elseif valid_momentum3(ϕ, 3, i, j, k)
-            c_fs = ρgz === nothing ? zero(Dz_ijk) : -_d_za(ρgz, ϕ.center, _dz, i, j, k) * dt
-            set_variational_preconditioner3D!(Dz, λmaxVz, Dz_ijk + c_fs, Cz - Dz_ijk + abs(Dz_ijk + c_fs), i, j, k)
+            c_fs = ρgz === nothing ? zero(Dz_ijk) :
+                -θdt * fssa_normal_gradient(ρgz, ϕ, _dz, (i, j, k))
+            h_fs = ρgz === nothing ? zero(Dz_ijk) : fssa_row_sum(θdt, ρgz, ϕ, di_center, periodic, (i, j, k))
+            set_variational_preconditioner3D!(Dz, λmaxVz, Dz_ijk + c_fs, Cz - Dz_ijk + abs(Dz_ijk + c_fs) + h_fs, i, j, k)
         else
             Dz[i, j, k] = one(Dz_ijk)
             λmaxVz[i, j, k] = one(Dz_ijk)

@@ -107,7 +107,85 @@ end
 
 ## VELOCITY
 
-@inline free_surface_diagonal(ρg_S, ρg_N, _dy, dt) = -dt * (ρg_N - ρg_S) * _dy
+# Free-surface stabilization (Kaus et al., 2010): the normal momentum row gains θΔt (Vn min(∂n(ρg), 0) + Vh·∇h(ρg)); `dt` below is θΔt. Only the
+# stabilizing sign of ∂n(ρg) enters, so the diagonal contribution -θΔt min(∂n(ρg), 0) is ≥ 0.
+@inline function fssa_gradient(ρg_S, ρg_N, _dn)
+    ∂ρg∂n = (ρg_N - ρg_S) * _dn
+    return min(∂ρg∂n, zero(∂ρg∂n))
+end
+@inline free_surface_diagonal(ρg_S, ρg_N, _dy, dt) = -dt * fssa_gradient(ρg_S, ρg_N, _dy)
+
+Base.@propagate_inbounds @inline _fssa_ρg(ρg, ::Nothing, I::Vararg{Integer, N}) where {N} = ρg[I...]
+Base.@propagate_inbounds @inline _fssa_ρg(ρg, ϕ::JustRelax.RockRatio, I::Vararg{Integer, N}) where {N} =
+    ρg[I...] * ϕ.center[I...]
+
+# Clipped ∂n(ρg) across the normal face above cell `I`. With a `RockRatio`, a next face up that is
+# not a degree of freedom passes its share of the gradient to this one, so a column carries the
+# whole density jump of the surface however full the surface cell is.
+Base.@propagate_inbounds @inline function fssa_normal_gradient(ρg, ϕ, _dn, I::NTuple{N, Integer}) where {N}
+    k = _fssa_above(ϕ, wrap_next(I[N], size(ρg, N)), size(ρg, N), I)
+    ρg_N = _fssa_ρg(ρg, ϕ, ntuple(m -> m == N ? k : I[m], Val(N))...)
+    return fssa_gradient(_fssa_ρg(ρg, ϕ, I...), ρg_N, _dn)
+end
+@inline _fssa_above(::Nothing, k, n, I) = k
+Base.@propagate_inbounds @inline function _fssa_above(ϕ::JustRelax.RockRatio, k, n, I::NTuple{N, Integer}) where {N}
+    face = _fssa_normal_face(ϕ, Val(N))
+    return ifelse((k < n) & iszero(face[ntuple(m -> m == N ? k + 1 : I[m], Val(N))...]), k + 1, k)
+end
+@inline _fssa_normal_face(ϕ, ::Val{2}) = ϕ.Vy
+@inline _fssa_normal_face(ϕ, ::Val{3}) = ϕ.Vz
+
+# ∂ρg/∂xᵈ across the d-face `I[d]`, between cells `I[d] - 1` and `I[d]`; `_d` maps the center spacing
+# behind cell `I[d] - 1` to its inverse (`identity` for `_di.center`, `inv` for `di.center`). The
+# wall faces span the seam between the last and first cells when d is periodic and carry no
+# gradient otherwise.
+Base.@propagate_inbounds @inline function _fssa_face_gradient(ρg, ϕ, di_center, _d::F, periodic::Bool, d, I::NTuple{N, Integer}) where {F, N}
+    n = size(ρg, d)
+    f = I[d]
+    IW = ntuple(m -> m == d ? ifelse(f == 1, n, f - 1) : I[m], Val(N))
+    IE = ntuple(m -> m == d ? ifelse(f > n, 1, f) : I[m], Val(N))
+    ∂ρg = (_fssa_ρg(ρg, ϕ, IE...) - _fssa_ρg(ρg, ϕ, IW...)) * _d(@dxi(di_center, IW...)[d])
+    return ifelse(periodic | (1 < f ≤ n), ∂ρg, zero(∂ρg))
+end
+
+# ¼ Σ_{d < N} Σ_{f ∈ (I[d], I[d] + 1)} Σ_{r ∈ (I[N], I[N] + 1)} g(d, J, ∂ρg/∂xᵈ) around the normal face
+# above cell `I`, with `J` the index of the d-velocity at face f in cell row r.
+Base.@propagate_inbounds @inline function _fssa_horizontal(g::G, ρg, ϕ, di_center, _d::F, periodic, I::NTuple{N, Integer}) where {G, F, N}
+    rows = (I[N], wrap_next(I[N], size(ρg, N)))
+    terms = ntuple(Val(N - 1)) do d
+        @inline
+        s = zero(eltype(ρg))
+        for f in (I[d], I[d] + 1), r in rows
+            Ic = ntuple(m -> m == d ? f : m == N ? r : I[m], Val(N))
+            ∂ρg = _fssa_face_gradient(ρg, ϕ, di_center, _d, periodic[d], d, Ic)
+            s += g(d, ntuple(m -> Ic[m] + (m != d), Val(N)), ∂ρg)
+        end
+        s
+    end
+    return sum(terms) / 4
+end
+
+"""
+    fssa_residual(dt, Vn, Vh, ρg, ϕ, _di_center, periodic, I)
+
+Free-surface stabilization term `dt (Vn min(∂n(ρg), 0) + Vh·∇h(ρg))` of the normal momentum row
+`I` (the normal face above cell `I`), with `dt = θΔt`, `Vh` the tuple of horizontal velocities,
+and `ρg` masked by `ϕ.center` unless `ϕ` is `nothing`. `Vh·∇h(ρg)` averages the products at the
+four horizontal faces of each direction next to the normal face; `periodic[d]` marks the
+periodic horizontal directions. Zero when `dt` is.
+"""
+Base.@propagate_inbounds @inline function fssa_residual(dt, Vn, Vh, ρg, ϕ, _di_center, periodic, I::NTuple{N, Integer}) where {N}
+    iszero(dt) && return zero(eltype(ρg))
+    ∂ρg∂n = fssa_normal_gradient(ρg, ϕ, @dxi(_di_center, I...)[N], I)
+    advection = _fssa_horizontal((d, J, ∂ρg) -> Vh[d][J...] * ∂ρg, ρg, ϕ, _di_center, identity, periodic, I)
+    return dt * (Vn[(I .+ 1)...] * ∂ρg∂n + advection)
+end
+
+# Gershgorin row-sum increment of the horizontal couplings in `fssa_residual`; `di_center` holds
+# spacings, not their inverses.
+Base.@propagate_inbounds @inline fssa_row_sum(dt, ρg, ϕ, di_center, periodic, I) =
+    abs(dt) * _fssa_horizontal((d, J, ∂ρg) -> abs(∂ρg), ρg, ϕ, di_center, inv, periodic, I)
+
 @inline function free_surface_pseudotime(ηdτ, ητ, c_fs)
     denominator = ητ + ηdτ * c_fs
     return ifelse(denominator > zero(denominator), ηdτ / denominator, oftype(denominator, NaN))
@@ -164,19 +242,9 @@ end
         _dx = @dx(_di_vertex, i)
         _dy = @dy(_di_center, j)
 
-        θ = 1.0
-        # Interpolated Vx into Vy node (includes density gradient)
-        # Vertical velocity
-        Vyᵢⱼ = Vy[i + 1, j + 1]
-        # Get necessary buoyancy forces
         j_N = min(j + 1, ny)
-        ρg_S = ρgy[i, j]
-        ρg_N = ρgy[i, j_N]
-        # Spatial derivatives
-        ∂ρg∂y = (ρg_N - ρg_S) * _dy
-        c_fs = free_surface_diagonal(ρg_S, ρg_N, _dy, dt)
-        # correction term
-        ρg_correction = Vyᵢⱼ * ∂ρg∂y * θ * dt
+        c_fs = free_surface_diagonal(ρgy[i, j], ρgy[i, j_N], _dy, dt)
+        ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, nothing, _di_center, (false, false), (i, j))
 
         Vy[i + 1, j + 1] +=
             (-d_ya(P, _dy) + d_ya(τyy, _dy) + d_xi(τxy, _dx) - av_ya(ρgy) + ρg_correction) *
@@ -278,7 +346,6 @@ end
     Base.@propagate_inbounds @inline av_xa(A) = _av_xa(A, i, j)
     Base.@propagate_inbounds @inline av_ya(A) = _av_ya(A, i, j)
 
-    nx, ny = size(ρgy)
     if all((i, j) .≤ size(Rx))
         _dx_c = @dx(_di_center, i)
         _dy_v = @dy(_di_vertex, j)
@@ -292,18 +359,7 @@ end
         _dx_v = @dx(_di_vertex, i)
         Base.@propagate_inbounds @inline d_ya(A) = _d_ya(A, _dy_c, i, j)
         Base.@propagate_inbounds @inline d_xi(A) = _d_xi(A, _dx_v, i, j)
-        θ = 1.0
-        # Vertical velocity
-        Vyᵢⱼ = Vy[i + 1, j + 1]
-        # Get necessary buoyancy forces
-        j_N = min(j + 1, ny)
-        ρg_S = ρgy[i, j]
-        ρg_N = ρgy[i, j_N]
-        # Spatial derivatives
-        ∂ρg∂y = (ρg_N - ρg_S) * _dy_c
-        # correction term
-        ρg_correction = (Vyᵢⱼ * ∂ρg∂y) * θ * dt
-
+        ρg_correction = fssa_residual(dt, Vy, (Vx,), ρgy, nothing, _di_center, (false, false), (i, j))
         Ry[i, j] = d_ya(τyy) + d_xi(τxy) - d_ya(P) - av_ya(ρgy) + ρg_correction
     end
 

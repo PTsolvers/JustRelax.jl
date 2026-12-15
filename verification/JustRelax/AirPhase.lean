@@ -1,5 +1,6 @@
 module
 
+public import Mathlib.Algebra.BigOperators.Field
 public import Mathlib.Algebra.BigOperators.Ring.Finset
 public import Mathlib.Algebra.Order.BigOperators.Group.Finset
 public import Mathlib.Algebra.Order.Field.Basic
@@ -43,17 +44,17 @@ theorem renorm_sum (ha : a ∈ s) (h : rock s a w ≠ 0) : ∑ i ∈ s, renorm s
   have hs : ∑ i ∈ s.erase a, renorm s a w i = (∑ i ∈ s.erase a, w i) / rock s a w := by
     rw [Finset.sum_div]
     exact Finset.sum_congr rfl fun i hi => by
-      rw [renorm, if_neg (Finset.ne_of_mem_erase hi)]
-  rw [hs, renorm, if_pos rfl, zero_add]
+      rw [renorm, ite_eq_right (Finset.ne_of_mem_erase hi)]
+  rw [hs, renorm_air, zero_add]
   exact div_self h
 
 /-- The corrected average is the rock-only weighted mean. -/
 theorem mix_renorm (ha : a ∈ s) :
     mix s (renorm s a w) q = mix (s.erase a) w q / rock s a w := by
   unfold mix
-  rw [← Finset.add_sum_erase s _ ha, Finset.sum_div, renorm, if_pos rfl, zero_mul, zero_add]
+  rw [← Finset.add_sum_erase s _ ha, Finset.sum_div, renorm_air, zero_mul, zero_add]
   exact Finset.sum_congr rfl fun i hi => by
-    rw [renorm, if_neg (Finset.ne_of_mem_erase hi), div_mul_eq_mul_div]
+    rw [renorm, ite_eq_right (Finset.ne_of_mem_erase hi), div_mul_eq_mul_div]
 
 /-- A cell of one rock phase `r` and air: the corrected average is the rock's own value. -/
 theorem mix_renorm_pair {r : ι} (h : r ≠ a) (hw : w r ≠ 0) :
@@ -67,8 +68,8 @@ theorem mix_renorm_pair {r : ι} (h : r ≠ a) (hw : w r ≠ 0) :
       · exact absurd hx' hx
     · rintro rfl
       exact ⟨h, Or.inl rfl⟩
-  rw [mix_renorm (by simp), he]
-  simp only [mix, rock, Finset.sum_singleton]
+  rw [mix_renorm (by simp)]
+  simp only [mix, rock, he, Finset.sum_singleton]
   exact mul_div_cancel_left₀ (q r) hw
 
 section Ordered

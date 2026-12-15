@@ -247,13 +247,15 @@ are not physical air pressures. Do not substitute a fully weighted theoretical
 continuity stencil without deriving and validating the coupled operator.
 
 Prescribed interface pressure, physical boundary conditions, and a numerical
-free-surface stabilization are distinct contributions. When a stabilization adds
-`dt vy ∂y(ρgy)` to the residual, the associated operator diagonal has the opposite
-sign: `c_fs = -dt ∂y(ρgy)` for the implemented unit stabilization factor. Match
-the sampling and sign in residual, pseudo-time update, diagonal, and eigenvalue
-bound; do not replace a signed correction with its magnitude to force positivity.
-Relevant helpers: `free_surface_diagonal`/`free_surface_pseudotime` and
-[Gershgorin_VS.jl](../src/DYREL/Gershgorin_VS.jl).
+free-surface stabilization are distinct contributions. The stabilization adds
+`θΔt (vn min(∂n(ρg), 0) + vh·∇h(ρg))` to the normal residual (`free_surface = θ`,
+`true` = 1, 1/2 ≤ θ ≤ 1); the operator diagonal gains `c_fs = -θΔt min(∂n(ρg), 0) ≥ 0`
+and the Gershgorin row sum also the absolute horizontal couplings. Match the sampling
+in residual, pseudo-time update, diagonal, and eigenvalue bound through the shared
+helpers `fssa_residual`, `fssa_normal_gradient`, `free_surface_diagonal`, and `fssa_row_sum`
+([VelocityKernels.jl](../src/stokes/VelocityKernels.jl)). With a `RockRatio`, a normal face takes
+over the gradient share of a face above it that is not a degree of freedom, so a column
+carries the whole density jump of its surface.
 
 Pressure gauge/null spaces depend on the boundary and constitutive problem.
 Do not subtract a pressure mean when absolute pressure affects compressibility,

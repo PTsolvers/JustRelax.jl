@@ -17,6 +17,9 @@ public import JustRelax.Continuation
 public import JustRelax.Dyrel
 public import JustRelax.Adiabatic
 public import JustRelax.FreeSurface
+public import JustRelax.FSSA
 public import JustRelax.Stokes3D
 public import JustRelax.FreeSurface3D
 public import JustRelax.Enthalpy
+public import JustRelax.DyrelStop
+public import JustRelax.Residuals

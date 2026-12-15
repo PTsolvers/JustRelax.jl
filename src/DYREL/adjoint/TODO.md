@@ -50,6 +50,10 @@ Non-periodic coloring is unchanged. `test_dyrel_kernels.jl` checks that no color
 (the old coloring fails for 3, 5, 7, 9 cells) and runs a periodic vertex-stencil pullback on the
 selected backend. Not yet run on GPU.
 
+**Superseded (2026-12-15):** coloring removed. Enzyme already makes shadow updates atomic on
+every GPU target and on the CPU with more than one thread, so all points run in one launch and
+the `periodic` keyword is gone.
+
 ### 5. ✅ End-to-end gradient tests
 Two layers, all on the selected backend (CPU-verified only so far):
 

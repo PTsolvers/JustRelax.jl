@@ -1,7 +1,7 @@
 using Enzyme
 
 """
-    enzyme_reverse_pointwise!(f, n, args; periodic = (false, false))
+    enzyme_reverse_pointwise!(f, n, args)
 
 Reverse-mode differentiate the point function `f(primals..., i, j)` over the 2D index range
 `1:n[1] × 1:n[2]`. `args` lists the arguments of `f` as pairs `x => dx`: `dx` is the shadow
@@ -15,21 +15,15 @@ kernels, so the tape stays on the stack. The pairs are split on the host into a 
 and a tuple of shadows, plain arrays that ParallelStencil hands to any backend, and the Enzyme
 annotations are built inside the kernel (see `annotate`).
 
-The reverse of point `(i, j)` accumulates into the adjoints of its neighbours, and the point
-functions touch at most two consecutive indices in each dimension (with a fixed offset per
-array). Points two apart in both dimensions therefore never collide. Even-sized dimensions
-use two colors; odd-sized dimensions use a third color for the final index so the first and
-last points cannot collide across a periodic seam. Mark a dimension in `periodic` when `f`
-wraps its stencil there, as the vertex stress does through `clamped_indices`: on `nx` cells,
-vertices `1` and `nx + 1` both read cells `nx` and `1`, so the last two indices get colors of
-their own when the parity colors would otherwise meet across the seam. On CUDA, all points run
-in one launch instead (see `reverse_colored!`).
+The reverse of point `(i, j)` accumulates into the adjoints of its neighbours, so concurrent
+points may add into the same shadow entry. All points still run in one launch: Enzyme makes
+these additions atomic whenever the pullback can run in parallel, i.e. on every GPU target and
+on the CPU when Julia runs with more than one thread. The order of the additions varies, so
+results are reproducible only up to the last bits.
 """
-function enzyme_reverse_pointwise!(
-        f, n::NTuple{2, Integer}, args::Tuple; periodic = (false, false)
-    )
+function enzyme_reverse_pointwise!(f, n::NTuple{2, Integer}, args::Tuple)
     primals, shadows = map(first, args), map(kernel_shadow, map(last, args))
-    reverse_colored!(f, n, primals, shadows, nothing, periodic)
+    reverse_all_points!(f, n, primals, shadows, nothing)
     return nothing
 end
 
@@ -170,50 +164,13 @@ end
     return nothing
 end
 
-function reverse_colored!(
-        op, n::NTuple{2, Integer}, primals, shadows, context, periodic = (false, false)
-    )
-    nx, ny = n
+function reverse_all_points!(op, n::NTuple{2, Integer}, primals, shadows, context)
     compile_pullback_serially!(op, primals, shadows, context, (1, 1))
-    # On CUDA, Enzyme accumulates the shadows atomically, so all points run in one launch.
-    # Warning: the order of the atomic additions varies, so GPU results are not bitwise
-    # reproducible between runs (last bits). Use the colored loop below if that matters.
-    if ParallelStencil.ParallelKernel.get_package(@__MODULE__) === ParallelStencil.ParallelKernel.PKG_CUDA
-        @parallel (1:nx, 1:ny) reverse_point_group!(op, primals, shadows, context, 1, 1, 1, 1)
-        return nothing
-    end
-    for (first_column, column_stride, number_of_columns) in color_groups(nx, periodic[1])
-        iszero(number_of_columns) && continue
-        for (first_row, row_stride, number_of_rows) in color_groups(ny, periodic[2])
-            iszero(number_of_rows) && continue
-            @parallel (1:number_of_columns, 1:number_of_rows) reverse_point_group!(
-                op, primals, shadows, context,
-                first_column, column_stride, first_row, row_stride,
-            )
-        end
-    end
+    @parallel (1:n[1], 1:n[2]) reverse_point_2D!(op, primals, shadows, context)
     return nothing
 end
 
-# `(first, stride, count)` of each color. Two colors alternate over an even-length prefix and
-# each remaining index is a color of its own. Across a periodic seam the wrapped stencils of
-# the first and last points meet, so the alternating prefix stops short of the last index.
-function color_groups(n::Integer, periodic::Bool = false)
-    alternating = periodic ? (n - 1) - isodd(n - 1) : n - isodd(n)
-    groups = (
-        (1, 2, cld(alternating, 2)),
-        (2, 2, fld(alternating, 2)),
-    )
-    return (groups..., ((i, 0, 1) for i in (alternating + 1):n)...)
-end
-
-@parallel_indices (column_in_group, row_in_group) function reverse_point_group!(
-        op, primals, shadows, context,
-        first_column, column_stride, first_row, row_stride,
-    )
-    column = first_column + column_stride * (column_in_group - 1)
-    row = first_row + row_stride * (row_in_group - 1)
-    apply_point!(op, primals, shadows, context, column, row)
-
+@parallel_indices (i, j) function reverse_point_2D!(op, primals, shadows, context)
+    apply_point!(op, primals, shadows, context, i, j)
     return nothing
 end

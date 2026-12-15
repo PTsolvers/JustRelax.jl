@@ -206,8 +206,7 @@ function enzyme_reverse_stress_DYREL!(
             stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
             τ = τ_bar, τ_v = τv_bar, τII = τII_bar, ε = ε_bar, P = P_bar, η = η_bar,
             ηv = ηv_bar, ΔPψ = θ_bar, air_phase,
-        );
-        periodic = periodic_dims(stokes),
+        ),
     )
     return nothing
 end
@@ -510,8 +509,7 @@ function enzyme_prepare_variational_implicit_viscosity_τII!(
             scratch.H => scratch.H_seed,
             stokes.viscosity.η => scratch.direct,
             periodic_dims(stokes) => nothing,
-        );
-        periodic = periodic_dims(stokes),
+        ),
     )
     τ̄ = (adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c, adjoint.τ.II, adjoint.θ)
     @parallel (@idx size(scratch.η)) implicit_viscosity_seed!(

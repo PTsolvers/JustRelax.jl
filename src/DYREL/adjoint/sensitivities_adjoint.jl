@@ -71,7 +71,7 @@ function compute_sensitivities!(
     # 3. Pull the corrected stress seeds back to strain rate, pressure, center viscosity, and
     #    the material parameters used directly by the variational stress kernel.
     compute_stress_sensitivities!(
-        stokes, stokes_ad, phase_ratios, ϕ, rheology, λ_relaxation, dt, periodic, gradients, args;
+        stokes, stokes_ad, phase_ratios, ϕ, rheology, λ_relaxation, dt, gradients, args;
         air_phase,
     )
 
@@ -113,7 +113,7 @@ end
 # `gradients`. There is no vertex viscosity: the vertex contributions reach
 # `adjoint.viscosity.η` through `harm_clamped`.
 function compute_stress_sensitivities!(
-        stokes, adjoint, phases, ϕ::JustRelax.RockRatio, rheology, λ_relaxation, dt, periodic,
+        stokes, adjoint, phases, ϕ::JustRelax.RockRatio, rheology, λ_relaxation, dt,
         gradients, args; air_phase::Integer = 0,
     )
     names = keys(gradients)
@@ -128,7 +128,7 @@ function compute_stress_sensitivities!(
     )
     differentiate_pointwise_material_kernel!(
         compute_stress_DYREL_vertex!, size(phases.vertex),
-        map(entry -> entry.vertex, gradients), parameters, stress_args; periodic,
+        map(entry -> entry.vertex, gradients), parameters, stress_args,
     )
     differentiate_pointwise_material_kernel!(
         compute_stress_DYREL_center!, size(phases.center),

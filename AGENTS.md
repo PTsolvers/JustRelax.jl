@@ -21,11 +21,12 @@ by solver, grid, and boundary condition, so check the relevant implementation.
 Companions: ParallelStencil (kernels), ImplicitGlobalGrid (MPI), GeoParams
 (rheology), and JustPIC (particles and phase ratios).
 
-- `src/JustRelax.jl`: root types and traits; `src/JustRelax_CPU.jl`: CPU 2D/3D modules.
+- `src/JustRelax.jl`: root types and traits; `src/JustRelax_CPU.jl`: CPU 2D/3D modules;
+  `src/module_imports.jl`: imports shared by all 2D/3D modules.
 - `src/common.jl`: shared sources included by CPU and GPU dimension modules.
 - `src/stokes/`, `src/variational_stokes/`, `src/DYREL/`, `src/thermal_diffusion/`: solvers.
 - `src/types/`, `src/boundaryconditions/`, `src/grid/`, `src/IO/`: state, BCs, grids, I/O.
-- `ext/`: package extensions; `src/ext/`: GPU dimension modules and dispatch.
+- `ext/`: package extensions, including the GPU 2D/3D modules; `src/ext/forwarding.jl`: GPU dispatch.
 - `test/`: tests; `miniapps/`: runnable models; `benchmarking/`: performance harness.
 - `docs/`: Documenter/Vitepress manual; `.github/`, `.buildkite/`, `ci/`: CI definitions.
 

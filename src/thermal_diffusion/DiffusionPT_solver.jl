@@ -14,7 +14,7 @@ function heatdiffusion_PT!(thermal, args...; kwargs)
     return heatdiffusion_PT!(backend(thermal), thermal, args...; kwargs = kwargs)
 end
 
-function heatdiffusion_PT!(::CPUBackendTrait, thermal, args...; kwargs)
+function heatdiffusion_PT!(::ModuleTrait, thermal, args...; kwargs)
     return _heatdiffusion_PT!(thermal, args...; kwargs...)
 end
 

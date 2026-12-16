@@ -54,7 +54,7 @@ not applied here; they are consumed by the pseudo-transient heat-diffusion
 """
 thermal_bcs!(thermal, bcs) = thermal_bcs!(backend(thermal), thermal, bcs)
 function thermal_bcs!(
-        ::CPUBackendTrait, thermal::JustRelax.ThermalArrays, bcs::TemperatureBoundaryConditions
+        ::ModuleTrait, thermal::JustRelax.ThermalArrays, bcs::TemperatureBoundaryConditions
     )
     return thermal_bcs!(thermal.T, bcs)
 end
@@ -93,11 +93,11 @@ opposite interior values into tangential ghost planes.
 """
 flow_bcs!(stokes, bcs) = flow_bcs!(backend(stokes), stokes, bcs)
 
-function flow_bcs!(::CPUBackendTrait, stokes, bcs::VelocityBoundaryConditions)
+function flow_bcs!(::ModuleTrait, stokes, bcs::VelocityBoundaryConditions)
     return _flow_bcs!(bcs, @velocity(stokes))
 end
 
-function flow_bcs!(::CPUBackendTrait, stokes, bcs::DisplacementBoundaryConditions)
+function flow_bcs!(::ModuleTrait, stokes, bcs::DisplacementBoundaryConditions)
     return _flow_bcs!(bcs, @displacement(stokes))
 end
 

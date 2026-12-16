@@ -55,7 +55,7 @@ function solve_DYREL!(stokes::JustRelax.StokesArrays, args...; kwargs...)
 end
 
 # entry point for extensions
-solve_DYREL!(::CPUBackendTrait, stokes, args...; kwargs) = _solve_DYREL!(stokes, args...; kwargs...)
+solve_DYREL!(::ModuleTrait, stokes, args...; kwargs) = _solve_DYREL!(stokes, args...; kwargs...)
 
 """
     solve_VariationalDYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ,
@@ -121,7 +121,7 @@ function solve_VariationalDYREL!(stokes::JustRelax.StokesArrays, args...; kwargs
     )
 end
 
-solve_VariationalDYREL!(::CPUBackendTrait, stokes, args...; kwargs) =
+solve_VariationalDYREL!(::ModuleTrait, stokes, args...; kwargs) =
     _solve_VariationalDYREL!(stokes, args...; kwargs...)
 
 function _solve_DYREL!(

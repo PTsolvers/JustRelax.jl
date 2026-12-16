@@ -516,7 +516,7 @@ function compute_dt(S::JustRelax.StokesArrays, args...)
     return compute_dt(backend(S), S, args...)
 end
 
-function compute_dt(::CPUBackendTrait, S::JustRelax.StokesArrays, args...)
+function compute_dt(::ModuleTrait, S::JustRelax.StokesArrays, args...)
     return _compute_dt(S, args...)
 end
 

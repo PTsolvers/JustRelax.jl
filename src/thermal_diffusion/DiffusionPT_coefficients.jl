@@ -10,7 +10,7 @@ local pseudo-time step and relaxation factor stored in the returned
 residual relative to the heating rate of the time step, so it has no units.
 """
 function PTThermalCoeffs(
-        ::Type{CPUBackend}, K, ρCp, dt, di::NTuple, li::NTuple; ϵ = 1.0e-8, CFL = 0.9 / √3
+        ::Type{ModuleBackend}, K, ρCp, dt, di::NTuple, li::NTuple; ϵ = 1.0e-8, CFL = 0.9 / √3
     )
     return PTThermalCoeffs(K, ρCp, dt, di, li; ϵ = ϵ, CFL = CFL)
 end
@@ -45,7 +45,7 @@ phase ratios in `phase_ratios.center` together with the thermodynamic state
 stored in `args`.
 """
 function PTThermalCoeffs(
-        ::Type{CPUBackend},
+        ::Type{ModuleBackend},
         rheology,
         phase_ratios,
         args,
@@ -84,7 +84,7 @@ fields in `args`, then stores the resulting relaxation arrays in a
 `JustRelax.PTThermalCoeffs` object.
 """
 function PTThermalCoeffs(
-        ::Type{CPUBackend},
+        ::Type{ModuleBackend},
         rheology::MaterialParams,
         args,
         dt,

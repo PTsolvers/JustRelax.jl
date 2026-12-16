@@ -337,7 +337,7 @@ function shear2center!(A::JustRelax.SymmetricTensor)
     return shear2center!(backend(A), A)
 end
 
-function shear2center!(::CPUBackendTrait, A::JustRelax.SymmetricTensor)
+function shear2center!(::ModuleTrait, A::JustRelax.SymmetricTensor)
     _shear2center!(A)
     return nothing
 end

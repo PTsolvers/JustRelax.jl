@@ -3,7 +3,7 @@
 
 Create the thermal arrays for the heat diffusion solver in 2D or 3D with the extents given by ni (`nx x ny` or `nx x ny x nz``).
 """
-function ThermalArrays(::Type{CPUBackend}, ni::NTuple{N, Integer}) where {N}
+function ThermalArrays(::Type{ModuleBackend}, ni::NTuple{N, Integer}) where {N}
     return ThermalArrays(ni...)
 end
 
@@ -12,7 +12,7 @@ end
 
 Internal entry point function for the ThermalArrays constructor. This allows for dispatching on the backend type and then calling the main constructor with the dimensions.
 """
-function ThermalArrays(::Type{CPUBackend}, ni::Vararg{Integer, N}) where {N}
+function ThermalArrays(::Type{ModuleBackend}, ni::Vararg{Integer, N}) where {N}
     return ThermalArrays(ni...)
 end
 

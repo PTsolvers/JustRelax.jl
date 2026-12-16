@@ -46,7 +46,7 @@ function solve!(stokes::JustRelax.StokesArrays, args...; kwargs)
     return solve!(backend(stokes), stokes, args...; kwargs)
 end
 
-solve!(::CPUBackendTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
+solve!(::ModuleTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
 
 # visco-elastic solver
 function _solve!(

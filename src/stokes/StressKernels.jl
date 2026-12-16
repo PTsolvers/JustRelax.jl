@@ -382,7 +382,7 @@ function accumulate_tensor!(II, A::JustRelax.SymmetricTensor, dt)
     return accumulate_tensor!(backend(A), II, A, dt)
 end
 
-function accumulate_tensor!(::CPUBackendTrait, II, A::JustRelax.SymmetricTensor, dt)
+function accumulate_tensor!(::ModuleTrait, II, A::JustRelax.SymmetricTensor, dt)
     _accumulate_tensor!(II, A, dt)
     return nothing
 end
@@ -440,7 +440,7 @@ function accumulate_vol!(EVol_pl::AbstractArray, ε_vol_pl::AbstractArray, dt)
     return accumulate_vol!(backend(EVol_pl), EVol_pl, ε_vol_pl, dt)
 end
 
-function accumulate_vol!(::CPUBackendTrait, EVol_pl, ε_vol_pl, dt)
+function accumulate_vol!(::ModuleTrait, EVol_pl, ε_vol_pl, dt)
     _accumulate_vol!(EVol_pl, ε_vol_pl, dt)
     return nothing
 end
@@ -471,7 +471,7 @@ function tensor_invariant!(A::JustRelax.SymmetricTensor)
     return nothing
 end
 
-function tensor_invariant!(::CPUBackendTrait, A::JustRelax.SymmetricTensor)
+function tensor_invariant!(::ModuleTrait, A::JustRelax.SymmetricTensor)
     return _tensor_invariant!(A)
 end
 

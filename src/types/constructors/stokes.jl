@@ -135,7 +135,7 @@ Create the principal stress arrays for the Stokes solver in 2D or 3D with the ex
 - `σ2`: Second principal stress
 - `σ3`: Third principal stress (only in 3D). In 2D it is a placeholder array of size (2, 1, 1).
 """
-function PrincipalStress(::Type{CPUBackend}, ni::NTuple{N, Integer}) where {N}
+function PrincipalStress(::Type{ModuleBackend}, ni::NTuple{N, Integer}) where {N}
     return PrincipalStress(ni)
 end
 
@@ -265,12 +265,12 @@ Residual(nx::Integer, ny::Integer) = Residual((nx, ny), (false, false))
 Residual(nx::Integer, ny::Integer, nz::Integer) = Residual((nx, ny, nz), (false, false, false))
 
 ## StokesArrays type
-function StokesArrays(::Type{CPUBackend}, ni::NTuple{N, Integer}) where {N}
+function StokesArrays(::Type{ModuleBackend}, ni::NTuple{N, Integer}) where {N}
     return StokesArrays(ni)
 end
 
 function StokesArrays(
-        ::Type{CPUBackend}, ni::NTuple{N, Integer}, bcs::AbstractFlowBoundaryConditions
+        ::Type{ModuleBackend}, ni::NTuple{N, Integer}, bcs::AbstractFlowBoundaryConditions
     ) where {N}
     return StokesArrays(ni, bcs)
 end

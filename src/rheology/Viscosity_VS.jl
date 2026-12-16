@@ -44,7 +44,7 @@ function update_viscosity_τII!(
 end
 
 function compute_viscosity!(
-        ::CPUBackendTrait,
+        ::ModuleTrait,
         stokes::JustRelax.StokesArrays,
         ν,
         phase_ratios,

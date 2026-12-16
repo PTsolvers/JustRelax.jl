@@ -693,3 +693,49 @@ function probed_diagonal(residual!, λV, R, λP, periodic; period = 5)
     end
     return diagonal, sweeps
 end
+
+# a deterministic, pseudo-random start for the power iteration, on rows with a diagonal
+@parallel_indices (i, j) function set_power_start!(x, D)
+    @inbounds x[i, j] = D[i, j] > 0 ? 1 + abs(sin(12.9898 * i + 78.233 * j)) : zero(eltype(x))
+    return nothing
+end
+
+"""
+    probed_λmax(residual!, D, λV, R, λP; iterations = 20) -> (λmax, sweeps)
+
+Spectral radius of `D⁻¹ M`, with `M` the Schur-corrected adjoint velocity operator and `D` its
+probed diagonal, estimated by `iterations` power iterations (one reverse sweep each). The
+estimate approaches λmax from below.
+"""
+function probed_λmax(residual!, D, λV, R, λP; iterations = 20)
+    direction = map(zero, λV)
+    direction_i = map((A, R) -> @view(A[2:(size(R, 1) + 1), 2:(size(R, 2) + 1)]), direction, R)
+    x = map(similar, R)
+    foreach((x, D) -> @parallel((1:size(x, 1), 1:size(x, 2)), set_power_start!(x, D)), x, D)
+    zeroP = zero(λP)
+    norm_x() = sqrt(sum(map(x -> sum_mpi(abs2, x), x)))
+    λmax = zero(eltype(D[1]))
+    for _ in 1:iterations
+        λmax = norm_x()
+        foreach((d, x) -> d .= x ./ λmax, direction_i, x)
+        residual!(direction, zeroP; seed = false)
+        foreach((x, R, D) -> x .= ifelse.(D .> 0, .-R ./ D, zero(eltype(x))), x, R, D)
+    end
+    return norm_x(), iterations
+end
+
+use_probed_diagonal(solver::AdjointBiCGStab, residual!, D, λV, R, λP) = solver, 0
+
+# DR on the probed diagonal: D is the diagonal of the adjoint operator, and the step comes from
+# λmax(D⁻¹M) of the operator itself (power iteration, `safety` for its underestimate), so it
+# needs neither the forward Gershgorin bound nor the tangent amplification. The λmin estimate
+# of the damping is unchanged.
+function use_probed_diagonal(dr::AdjointDR, residual!, D, λV, R, λP; safety = 1.1)
+    λmax, sweeps = probed_λmax(residual!, D, λV, R, λP)
+    (; dyrel) = dr
+    foreach((Dd, P) -> Dd .= ifelse.(P .> 0, P, one(eltype(P))), (dyrel.Dx, dyrel.Dy), D)
+    foreach(A -> fill!(A, safety * λmax), (dyrel.λmaxVx, dyrel.λmaxVy))
+    probed = AdjointDR(dr.λV, dr.R, dyrel, dr.masks, dr.stored, nothing, dr.ϕ, dr.ni)
+    update_steps!(probed)
+    return probed, sweeps
+end

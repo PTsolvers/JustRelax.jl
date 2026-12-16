@@ -35,7 +35,9 @@ forward solve, except `rel_drop` (default `0.1`); `ϵ` defaults to the `ϵ` of `
   BiCGStab, scaled by the diagonal of the adjoint operator, probed once per solve by about 50
   reverse sweeps (`diagonal = :probed`, the default with `:bicgstab`), or by the forward
   Gershgorin bound (`diagonal = :gershgorin`). `inner_solver = :dr` uses damped dynamic
-  relaxation and requires `:gershgorin`.
+  relaxation, by default on the Gershgorin bound; with `diagonal = :probed` it scales by the
+  probed diagonal and takes its step from λmax of the scaled adjoint operator, estimated by 20
+  power-iteration sweeps.
 - `deflation = k` (`:ph` only) lets BiCGStab deflate the last `k` solution increments of the
   pressure passes, for a few very slow modes, e.g. a stiff body enclosed by a weak layer.
   Default: `0`.
@@ -221,13 +223,16 @@ function solve_VariationalDYREL_adjoint!(
         constitutive_scratch, ϕ, ni,
     )
     diagonal in (:gershgorin, :probed) || throw(ArgumentError("diagonal must be :gershgorin or :probed"))
-    diagonal === :probed && inner_solver !== :bicgstab &&
-        throw(ArgumentError("diagonal = :probed requires inner_solver = :bicgstab"))
     # the inner preconditioner: the forward Gershgorin bound, or the diagonal of the adjoint
-    # operator itself, probed by reverse sweeps with the frozen tangent
-    D, probe_sweeps = diagonal === :probed ?
-        probed_diagonal(residual!, λV, rV, stokes_ad.λP, periodic) :
-        ((dyrel.Dx, dyrel.Dy), 0)
+    # operator itself, probed by reverse sweeps with the frozen tangent (DR also takes its
+    # step from λmax of the operator, estimated by power iteration)
+    D, probe_sweeps = if diagonal === :probed
+        D, sweeps = probed_diagonal(residual!, λV, rV, stokes_ad.λP, periodic)
+        inner, step_sweeps = use_probed_diagonal(inner, residual!, D, λV, rV, stokes_ad.λP)
+        D, sweeps + step_sweeps
+    else
+        (dyrel.Dx, dyrel.Dy), 0
+    end
     inner_problem = (;
         residual!, momentum_error, λVi, R = rV, D,
         iterMax = iterMax_DR, total_iterMax, nout, verbose = verbose_DR && igg.me == 0,

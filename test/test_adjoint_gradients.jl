@@ -300,9 +300,14 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         )
         @test gershgorin.gradient ≈ baseline.gradient rtol = 1.0e-6
         @test baseline.result.adjoint.sweeps ≥ 50
-        for adjoint_kwargs in ((; diagonal = :unknown), (; diagonal = :probed, inner_solver = :dr))
-            @test_throws ArgumentError @suppress sinking_block(igg; observation, adjoint = true, adjoint_kwargs)
-        end
+        # DR on the probed diagonal, with its step from the power-iteration λmax
+        dr_probed = @suppress sinking_block(
+            igg; observation, adjoint = true, adjoint_kwargs = (; diagonal = :probed, inner_solver = :dr),
+        )
+        @test dr_probed.gradient ≈ baseline.gradient rtol = 1.0e-6
+        @test_throws ArgumentError @suppress sinking_block(
+            igg; observation, adjoint = true, adjoint_kwargs = (; diagonal = :unknown),
+        )
         @test_throws ArgumentError @suppress sinking_block(
             igg; observation, adjoint = true,
             adjoint_kwargs = (; outer_solver = :ph, deflation = 4, inner_solver = :dr),

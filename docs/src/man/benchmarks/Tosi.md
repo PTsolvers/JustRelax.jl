@@ -79,7 +79,7 @@ viscosity laterally, is left out.
 | ``V_\mathrm{rms}^\mathrm{surf}`` | 1.942 | 1.870 | 1.830–1.900 | +3.84 % |
 | ``V_\mathrm{max}^\mathrm{surf}`` | 2.705 | 2.609 | 2.552–2.648 | +3.66 % |
 | ``\langle W\rangle`` | 2.505 | 2.420 | 2.369–2.458 | +3.52 % |
-| ``\langle\Phi\rangle/\mathrm{Ra}`` | 2.493 | 2.419 | 2.392–2.433 | +3.07 % |
+| ``\langle\Phi\rangle/\mathrm{Ra}`` | 2.493 | 2.419 | 2.392–2.433 | +3.08 % |
 
 | Case 2 | JustRelax 64² | Mean | Range | Difference |
 |---|---|---|---|---|

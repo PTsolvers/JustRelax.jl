@@ -45,17 +45,17 @@ Scaled velocity ``|v_y|\,\eta_1/\delta\rho`` in ``10^9`` m³ s⁻² for
 
 | ``\eta_2/\eta_1`` | 32² | 64² | 128² |
 |---|---|---|---|
-| 10⁻² | 15.22 | 14.27 | 14.20 |
-| 10⁻¹ | 12.04 | 12.32 | 12.27 |
-| 1 | 7.87 | 8.17 | 8.21 |
-| 10 | 5.13 | 4.99 | 4.89 |
-| 10² | 4.29 | 3.98 | 3.85 |
-| 10³ | 4.01 | 3.79 | 3.68 |
-| 10⁴ | 4.03 | 3.77 | 3.65 |
+| 10⁻² | 15.07 | 14.37 | 14.25 |
+| 10⁻¹ | 12.11 | 12.36 | 12.25 |
+| 1 | 7.97 | 8.20 | 8.22 |
+| 10 | 5.12 | 5.00 | 4.88 |
+| 10² | 4.20 | 3.97 | 3.82 |
+| 10³ | 4.03 | 3.79 | 3.68 |
+| 10⁴ | 4.04 | 3.79 | 3.66 |
 
 At 64², the results for ``\delta\rho`` = 25 and 100 kg/m³ collapse onto the same curve
-within 0.6 %. The velocity becomes nearly independent of the viscosity ratio for stiff
-blocks, which move rigidly. From 64² to 128² it changes by at most 3.4 %, most for stiff
+within 0.8 %. The velocity becomes nearly independent of the viscosity ratio for stiff
+blocks, which move rigidly. From 64² to 128² it changes by at most 3.8 %, most for stiff
 blocks.
 
 ## Notes

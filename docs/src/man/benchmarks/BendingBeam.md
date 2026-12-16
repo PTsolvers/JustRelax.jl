@@ -56,13 +56,13 @@ deflection and the two figures below; an argument sets the vertical resolution, 
 
 ![Deviatoric stress τxx at 50, 150 and 500 kyr on 75 × 50 cells, with the beam outline in black and its initial position dashed: the beam bends down with tension on top and compression below near the clamp, then straightens as the stress decays](../../assets/benchmark_bending_beam_fields.png)
 
-![Tip deflection against time: the deflection grows almost linearly to 293 m at 50 kyr, below the static elastic deflection of 320 m, then decays toward 40 m at 500 kyr](../../assets/benchmark_bending_beam_tip.png)
+![Tip deflection against time: the deflection grows almost linearly to 292 m at 50 kyr, below the static elastic deflection of 320 m, then decays toward 40 m at 500 kyr](../../assets/benchmark_bending_beam_tip.png)
 
-On 75 × 50 cells the beam bends to 292.8 m at 50 kyr, 92 % of ``w_{\mathrm{el}}``: drag in the
+On 75 × 50 cells the beam bends to 292.3 m at 50 kyr, 91 % of ``w_{\mathrm{el}}``: drag in the
 fluid limits the bending rate, so the beam does not reach static equilibrium in 50 kyr. The
-tip keeps moving down for about 1 kyr after gravity is removed (maximum 295.3 m at 51.3 kyr)
+tip keeps moving down for about 1 kyr after gravity is removed (maximum 294.8 m at 51.3 kyr)
 while the curvature near the clamp relaxes, then rises. At 500 kyr the tip deflection is
-40.2 m: 86.4 % of the maximum deflection is recovered, and the beam is nearly free of stress.
+40.2 m: 86.3 % of the maximum deflection is recovered, and the beam is nearly free of stress.
 
 The residual deflection is larger than the viscous creep of the beam explains. With
 elastic strain decaying at the Maxwell rate, creep leaves a permanent deflection of about
@@ -71,9 +71,9 @@ The recovery also depends strongly on resolution, while the bending phase does n
 
 | Cells | ``w`` at 50 kyr [m] | ``w`` at 100 kyr [m] | ``w`` at 150 kyr [m] | ``w`` at 300 kyr [m] |
 |---|---|---|---|---|
-| 45 × 30 | 287.1 | 260.9 | – | – |
-| 75 × 50 | 292.8 | 192.6 | 124.8 | 53.5 |
-| 90 × 60 | 284.9 | 160.4 | 91.7 | 34.9 |
+| 45 × 30 | 286.8 | 260.7 | – | – |
+| 75 × 50 | 292.3 | 192.3 | 124.7 | 53.5 |
+| 90 × 60 | 284.5 | 160.3 | 91.6 | 34.8 |
 
 The beam is 3, 5 and 6 cells thick on these grids. A plausible cause is the cells cut by
 the beam surface, where the phase viscosities are averaged harmonically: they are weak and
@@ -89,7 +89,7 @@ DYREL solver with the default (global) penalty, Anderson acceleration of the pre
 the local penalty (`global_penalty = false`) the pressure residual stalled near
 ``1.2 \times 10^{-6}`` at a tolerance of ``10^{-6}``. Tolerances of ``10^{-5}`` and ``10^{-6}``
 give tip deflections within 0.04 % over the first 8 kyr. The 75 × 50 run takes 116 time
-steps and about 29 minutes; each step takes 5 500–66 400 DYREL iterations (median 34 100). All
+steps and about 29 minutes; each step takes 5 400–90 600 DYREL iterations (median 34 500). All
 solves converge; the script stops if one does not.
 
 The elasticity is slightly compressible (Poisson ratio 0.49): with 0.5 the first solve did

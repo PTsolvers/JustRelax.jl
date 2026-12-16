@@ -47,19 +47,19 @@ Highest surface elevation:
 
 | Stabilization | Time step | 90 kyr | 500 kyr | 2 Myr |
 |---|---|---|---|---|
-| Off | 10 kyr | 55 km | failed | failed |
-| Off | 2.5 kyr | 67 m | 88 m | not run |
-| On | 5 kyr | 67 m | 87 m | 197 m |
-| On | 10 kyr | 68 m | 87 m | 198 m |
+| Off | 10 kyr | failed | failed | failed |
+| Off | 2.5 kyr | 69 m | 89 m | not run |
+| On | 5 kyr | 65 m | 84 m | 190 m |
+| On | 10 kyr | 66 m | 85 m | 191 m |
 
 Without stabilization the 10 kyr step diverges within a few steps, and the solver stops at
-the tenth. With it, the same step stays stable to the end of the run at 5 Myr. At 500 kyr
-its topography is within 2% of the unstabilized run with a step four times smaller, and
-the depth of the dense layer is within 0.02%.
+the ninth. With it, the same step stays stable to the end of the run at 5 Myr. At 500 kyr
+its topography is within 5% of the unstabilized run with a step four times smaller, and
+the depth of the dense layer is within 0.1%.
 
 ## Notes
 
 Variational DYREL solver, tolerance ``10^{-6}``, CPU backend, single process. The curves
 are not compared with the published ones point by point. The particles start at random
 positions, so repeated runs differ slightly: a second stabilized run with a 10 kyr step
-gave 69 m at 90 kyr and 89 m at 500 kyr.
+gave 69 m at 90 kyr and 87 m at 500 kyr.

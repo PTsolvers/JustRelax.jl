@@ -78,10 +78,12 @@ end
 # `fixed_dt` keeps `dt` constant instead of following the Courant condition, and `free_surface` switches
 # the free-surface stabilization. Returns, after each step, the time [yr], the highest surface elevation and the depth of
 # the deepest dense-layer particle [m], both relative to the initial surface.
+# `history` collects the time [yr], the highest surface elevation [m] and the depth of the dense
+# layer [m] of every step; pass it in to keep the steps of a run that stops with an error.
 function main(
         igg, nx, ny;
         nsteps = 200, dt = 10.0e3 * (3600 * 24 * 365.25), fixed_dt = false, free_surface = true,
-        figdir = "RayleighTaylor2D_VariationalDYREL"
+        figdir = "RayleighTaylor2D_VariationalDYREL", history = (Float64[], Float64[], Float64[])
     )
 
     # Physical domain ------------------------------------
@@ -191,7 +193,7 @@ function main(
     dt_max = 25.0e3 * (3600 * 24 * 365.25)
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6, γfact = 50)
 
-    times, topography, drip_depth = Float64[], Float64[], Float64[]
+    times, topography, drip_depth = history
     while it < nsteps
 
         # Stokes solver ----------------

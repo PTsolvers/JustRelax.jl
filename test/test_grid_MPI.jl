@@ -44,6 +44,12 @@ yv_g = cumsum([0.0; range(2.0, 1.0; length = ny_g())])
 
     grid = Geometry(Array, xv_g, yv_g)
     grid_g = Geometry(Array, xv_g, yv_g; distributed = false)
+    # every rank measures the residuals against the smallest cell of the whole domain
+    for g in (grid, grid_dev)
+        lx, lx_dx = JustRelax2D.residual_lengths(g)
+        @test lx == grid_g.max_li
+        @test lx_dx ≈ grid_g.max_li / min(minimum(diff(xv_g)), minimum(diff(yv_g)))
+    end
 
     @test grid.ni == (nx, ny)
     @test grid_g.ni == (nx_g(), ny_g())

@@ -33,7 +33,7 @@ The argument is the number of cells in each direction.
 
 ## Results
 
-![Density at 64² cells and t = 209, just before the first peak: the light layer rises as a plume along the left wall and thins away from it, and the root-mean-square velocity up to that time](../../assets/benchmark_van_keken_field.png)
+![Density at 64² cells and t = 207, just before the first peak: the light layer rises as a plume along the left wall and thins away from it, and the root-mean-square velocity up to that time](../../assets/benchmark_van_keken_field.png)
 
 ![Root-mean-square velocity against time at three resolutions, with a close-up of the first peak and the range of the published values](../../assets/benchmark_van_keken.png)
 
@@ -41,16 +41,17 @@ First peak of the root-mean-square velocity:
 
 | Cells | Time steps to t = 2000 | Peak ``V_{rms}`` | Time of the peak |
 |---|---|---|---|
-| 32² | 183 | 0.003313 | 238.6 |
-| 64² | 355 | 0.003195 | 223.4 |
-| 128² | 847 | 0.003136 | 215.3 |
+| 32² | 183 | 0.003280 | 239.7 |
+| 64² | 396 | 0.003207 | 223.8 |
+| 128² | 808 | 0.003143 | 216.3 |
 | Published | | 0.00289–0.00310 | 206–216 |
 
 The published range covers the four codes of the 1997 study, as tabulated in the
 [fieldstone notes](https://github.com/cedrict/fieldstone/blob/master/benchmark_vaks97.tex).
-From 64² to 128² the peak moves half as much as from 32² to 64², in height and in time.
-At 128² the time of the peak is inside the published range and the
-height is 1% above it.
+From 64² to 128² the time of the peak moves half as much as from 32² to 64²; the change in
+height is similar in both steps and no larger than the scatter between 32² runs (see the
+notes). At 128² the peak is at the late end of the published range, and its height is 1.4%
+above it.
 
 From t = 0 to 41, ``V_{rms}`` grows at a rate of 0.0106 at 128², against
 0.01094 from linear theory for an infinitesimal perturbation and 0.0110–0.0125 in the
@@ -64,8 +65,8 @@ DYREL solver, tolerance ``10^{-8}``, particles advected with a second-order Rung
 scheme, CPU backend, single process. The time step follows the Courant condition, so it
 shrinks with the cell size: the table shows the combined error in space and time.
 The particles start at random positions, so repeated runs differ: three further 32² runs
-gave peaks of 0.003271 to 0.003389 at t = 235.7 to 243.0, after 174 to 191 time steps,
-and a further 64² run gave 0.003194 at t = 223.4, after 430 time steps.
+gave peaks of 0.003300 to 0.003330 at t = 237.7 to 244.7, after 178 to 217 time steps,
+and a further 64² run gave 0.003205 at t = 223.2, after 399 time steps.
 
 The regression test `test/test_VanKeken.jl` runs the same setup at 32² up to t = 300 and
 checks the height and time of the first peak to within 5%.

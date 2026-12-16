@@ -39,7 +39,16 @@ they read on both the light and the dark site theme.
 | `miniapps/benchmarks/stokes2D/bending_beam/BendingBeam2D_DYREL.jl` (no argument, 75 × 50, seed 1), figure `fields.png` (resize to 1200 px with `sips`) | `assets/benchmark_bending_beam_fields.png` | `man/benchmarks/BendingBeam.md` |
 | same run, figure `tip.png` (resize to 900 px with `sips`) | `assets/benchmark_bending_beam_tip.png` | `man/benchmarks/BendingBeam.md` |
 | `makie/sol_benchmarks.jl` with the argument `solcx 16 32 64 128 256 512`, `solkz 16 32 64 128 256 512 1024`, or `solvi 16 32 64 128 256 512 1024` (run with `--project=miniapps`) | `assets/benchmark_<argument>_fields.png`, `assets/benchmark_<argument>_convergence.png` | `man/benchmarks/SolCx.md`, `man/benchmarks/SolKz.md`, `man/benchmarks/SolVi.md` |
-| `makie/burstedde.jl` (run with `--project=miniapps`) | `assets/benchmark_burstedde_fields.png`, `assets/benchmark_burstedde_convergence.png` | `man/benchmarks/Burstedde.md` |
+| `makie/manufactured3D.jl` with the argument `burstedde` or `taylor_green` (run with `--project=miniapps`) | `assets/benchmark_<argument>_fields.png`, `assets/benchmark_<argument>_convergence.png` | `man/benchmarks/Burstedde.md`, `man/benchmarks/TaylorGreen.md` |
+| `makie/stokes_benchmarks.jl` with the argument `channel_flow`, `layered_flow`, `viscosity_grooves`, `simple_shear` or `rayleigh_taylor_free_surface` (run with `--project=miniapps`) | `assets/benchmark_<argument>.png` | page of the same benchmark in `man/benchmarks/` |
+| `makie/stokes_benchmarks.jl sinking_block` (run with `--project=miniapps`) | `assets/benchmark_sinking_block_velocity.png` | `man/benchmarks/SinkingBlock.md` |
+| `miniapps/DYREL2D/sinking_block/SinkingBlock2D.jl` (no argument), figure `SinkingBlock2D_DYREL.png` | `assets/benchmark_sinking_block_fields.png` | `man/benchmarks/SinkingBlock.md` |
+| `stokes_law_DYREL()` and `stokes_law_sweep()` of `miniapps/benchmarks/stokes3D/stokes_law/StokesLaw_DYREL.jl` | `assets/benchmark_stokes_law_fields.png`, `assets/benchmark_stokes_law_walls.png` | `man/benchmarks/StokesLaw.md` |
+| `rayleigh_taylor_DYREL()` and `rayleigh_taylor_sweep(; nx = 256)` of `miniapps/DYREL2D/rayleigh_taylor/RayleighTaylorRamberg_DYREL.jl` | `assets/benchmark_rayleigh_taylor_fields.png`, `assets/benchmark_rayleigh_taylor_growth.png` | `man/benchmarks/RayleighTaylor.md` |
+| `donea_huerta_DYREL(; nx = 64)` and `donea_huerta_convergence()` of `miniapps/DYREL2D/donea_huerta/DoneaHuerta_DYREL.jl` | `assets/benchmark_donea_huerta_fields.png`, `assets/benchmark_donea_huerta_convergence.png` | `man/benchmarks/DoneaHuerta.md` |
+| `miniapps/DYREL2D/elastic_buildup/Elastic_BuildUp_DYREL.jl` (no argument) | `assets/benchmark_stress_buildup.png` | `man/benchmarks/StressBuildUp.md` |
+| `main(igg; dt_kyr = 1.0)` of `miniapps/DYREL2D/viscoelastic_relaxation/ViscoelasticRelaxation_DYREL.jl` | `assets/benchmark_viscoelastic_relaxation.png` | `man/benchmarks/ViscoelasticRelaxation.md` |
+| `makie/stokes_benchmarks.jl van_keken` on the `final_*.jld2` files of `miniapps/DYREL2D/VanKeken/VanKeken_DYREL.jl <n>` for n = 32, 64 and 128 (run with `--project=miniapps`) | `assets/benchmark_van_keken.png` | `man/benchmarks/VanKeken.md` |
 | `tikz/pic_cycle.tex` | `assets/pic_cycle.svg` | `man/advection.md` |
 | `tikz/marker_chain.tex` | `assets/marker_chain.svg` | `man/advection.md` |
 | `tikz/rheology_series.tex` | `assets/rheology_series.svg` | `man/constitutive_equations.md` |

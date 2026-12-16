@@ -211,7 +211,7 @@ function plot_fields(r, path)
     x, y = r.xci[1] ./ 1.0e3, r.xci[2] ./ 1.0e3
     lim = maximum(fr -> maximum(abs, fr[2]), r.frames) / 1.0e6
     for (k, (tkyr, τxx, f)) in enumerate(r.frames)
-        ax = Axis(fig[1, k]; aspect = DataAspect(), title = @sprintf("t = %.0f kyr", tkyr), xlabel = "x [km]", ylabel = k == 1 ? "y [km]" : "")
+        ax = Axis(fig[1, k]; aspect = DataAspect(), title = @sprintf("t = %.0f kyr", tkyr), xlabel = "x [km]", ylabel = k == 1 ? "y [km]" : "", xticks = 0:2.5:5)
         k > 1 && hideydecorations!(ax; grid = false)
         hm = heatmap!(ax, x, y, τxx ./ 1.0e6; colormap = :vik, colorrange = (-lim, lim))
         contour!(ax, x, y, f; levels = [0.5], color = :black, linewidth = 1.5)

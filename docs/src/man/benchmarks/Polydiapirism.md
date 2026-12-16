@@ -44,7 +44,7 @@ The arguments are the number of cells along ``x`` (``n_y = n_x/2``) and the end 
 
 ## Results
 
-![Density at 128 × 64 cells and t = 0, 25, 50, 75 and 100: the lower interface forms small domes by t = 50, which are swept into a single large diapir rising from the upper interface](../../assets/benchmark_polydiapirism_density.png)
+![Density at 128 × 64 cells and t = 0, 25, 50, 75, 100 and 125: the lower interface forms small domes by t = 50, which are swept into a single large diapir rising from the upper interface](../../assets/benchmark_polydiapirism_density.png)
 
 ![Root-mean-square velocity against time at 128 × 64 cells and at 64 × 32 cells with three random seeds, with the ASPECT curve](../../assets/benchmark_polydiapirism_vrms.png)
 
@@ -62,7 +62,7 @@ figure of its documentation (`aspect_vrms.dat` next to the miniapp):
 |---|---|---|
 | ``V_{rms}`` at t = 0 | ``4.7 \times 10^{-5}`` | ``5.2 \times 10^{-5}`` |
 | Growth rate, t = 10–40 | 0.102 | 0.105 |
-| Shoulder after the first overturn | 0.015–0.016 at t ≈ 62–67 | 0.016 at t ≈ 57 |
+| Shoulder after the first overturn | 0.016–0.017 at t ≈ 64–68 | 0.016 at t ≈ 57 |
 | Peak | 0.027 at t = 84 | 0.023 at t = 77 |
 | ``V_{rms}`` at t = 100 / 135 | 0.0100 / 0.0031 | 0.0093 / 0.0030 |
 
@@ -75,8 +75,8 @@ at t = 99.
 
 ## Notes
 
-DYREL solver, tolerance ``10^{-8}``; every solve converged, with on average 6550
-iterations per time step at 128 × 64 cells (3650 at 64 × 32) and 602 time steps to
+DYREL solver, tolerance ``10^{-8}``; every solve converged, with on average 7160
+iterations per time step at 128 × 64 cells (3830 at 64 × 32) and 602 time steps to
 t = 140. The 128 × 64 run took 92 minutes on three CPU threads, a 64 × 32 run about
 6 minutes. Viscosity is averaged harmonically over the phase fractions of a cell,
 particles are advected with a second-order Runge-Kutta scheme, CPU backend, single

@@ -75,7 +75,7 @@ end
 
 function polydiapirs(
         igg; nx = 128, ny = nx ÷ 2, tmax = 140.0, dtmax = 0.25,
-        snapshot_times = (0.0, 25.0, 50.0, 75.0, 100.0), noise = 3.0e-3,
+        snapshot_times = (0.0, 25.0, 50.0, 75.0, 100.0, 125.0), noise = 3.0e-3,
         figdir = "Polydiapirs_DYREL", seed = 1234,
     )
     Random.seed!(seed)

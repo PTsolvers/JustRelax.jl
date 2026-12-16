@@ -75,10 +75,10 @@ DYREL solver, tolerance ``10^{-6}``, local penalty (`DYREL(...; global_penalty =
 Anderson acceleration of the pressure update (`anderson_PH = 3`), CPU backend with 3
 threads, single process. With the default global penalty, which scales with the mean
 viscosity, the pressure does not converge at this viscosity contrast. The 100 × 66 run
-takes 101 time steps and 77 minutes; each step takes 10 400–221 400 DYREL iterations
-(median 27 100), most around detachment. All solves converge; the script stops if one does
+takes 101 time steps and 77 minutes; each step takes 10 400–221 500 DYREL iterations
+(median 27 900), most around detachment. All solves converge; the script stops if one does
 not.
 
 The particles start at random positions, fixed by the `seed` keyword. At 50 × 33 two
-seeds gave widths of 0.987 and 0.943 at ``t/t_c = 0.05``, so coarse runs scatter by
-several percent; the scatter at 100 × 66 was not measured.
+seeds gave widths of 0.9520 and 0.9523 at ``t/t_c = 0.06``; the scatter later in the run
+and at 100 × 66 was not measured.

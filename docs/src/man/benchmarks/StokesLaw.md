@@ -77,11 +77,11 @@ agreement is closer than either error alone.
 
 | ``L/r`` | Cells | ``\lambda = 1`` | First order | Difference | ``\lambda = 100`` | First order | Difference | DYREL iterations (``\lambda`` = 1 / 100) |
 |---|---|---|---|---|---|---|---|---|
-| 4 | 16³ | 0.4006 | 0.3724 | +7.6 % | 0.3309 | 0.2494 | +33 % | 2000 / 8400 |
-| 6 | 24³ | 0.5837 | 0.5816 | +0.4 % | 0.5312 | 0.4996 | +6.3 % | 2700 / 14900 |
-| 8 | 32³ | 0.6823 | 0.6862 | −0.6 % | 0.6444 | 0.6247 | +3.2 % | 2700 / 20400 |
-| 12 | 48³ | 0.7841 | 0.7908 | −0.8 % | 0.7637 | 0.7498 | +1.9 % | 4500 / 25000 |
-| 16 | 64³ | 0.8359 | 0.8431 | −0.9 % | 0.8250 | 0.8123 | +1.6 % | 4500 / 26800 |
+| 4 | 16³ | 0.4006 | 0.3724 | +7.6 % | 0.3309 | 0.2494 | +33 % | 2000 / 10100 |
+| 6 | 24³ | 0.5837 | 0.5816 | +0.4 % | 0.5312 | 0.4996 | +6.3 % | 2700 / 19000 |
+| 8 | 32³ | 0.6823 | 0.6862 | −0.6 % | 0.6444 | 0.6247 | +3.2 % | 2700 / 25200 |
+| 12 | 48³ | 0.7841 | 0.7908 | −0.8 % | 0.7637 | 0.7498 | +1.9 % | 4500 / 32100 |
+| 16 | 64³ | 0.8359 | 0.8431 | −0.9 % | 0.8250 | 0.8123 | +1.6 % | 4500 / 34600 |
 
 In small boxes the ``O(r^3/L^3)`` wall terms are large, more so for the nearly rigid
 sphere. For ``L/r \ge 8`` the remaining difference is the discretization error of a sphere
@@ -103,7 +103,7 @@ rigid: ``V_{HR}`` is 0.3 % above ``V_S``.
 
 DYREL solver, tolerance ``10^{-8}``, CPU backend (Threads), single process. The
 48³ model takes about 1 minute with 8 threads; the full sweep took about 3 hours on a
-shared, heavily loaded machine, most of it for ``\lambda = 100``, which needs 3–6 times more iterations
+shared, heavily loaded machine, most of it for ``\lambda = 100``, which needs 5–9 times as many iterations
 than ``\lambda = 1``.
 
 Differences from the

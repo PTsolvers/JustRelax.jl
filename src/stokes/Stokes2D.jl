@@ -572,56 +572,62 @@ function _solve!(
 
             @timed_section timer "stress" begin
                 if strain_increment
-                    @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
-                        @strain(stokes),
-                        @strain_increment(stokes),
-                        @plastic_strain(stokes),
-                        stokes.EII_pl,
-                        stokes.ε_vol_pl,
-                        @tensor_center(stokes.τ),
-                        (stokes.τ.xy,),
-                        @tensor_center(stokes.τ_o),
-                        (stokes.τ_o.xy,),
-                        θ,
-                        stokes.P,
-                        fluid_pressure(args, stokes.P),
-                        stokes.viscosity.η,
-                        λ,
-                        λv,
-                        stokes.τ.II,
-                        stokes.viscosity.η_vep,
-                        λ_relaxation,
-                        dt,
-                        θ_dτ,
-                        rheology,
-                        phase_ratios.center,
-                        phase_ratios.vertex
-                    )
+                    foreach(STRESS_PASSES_2D) do pass
+                        @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
+                            pass,
+                            @strain(stokes),
+                            @strain_increment(stokes),
+                            @plastic_strain(stokes),
+                            stokes.EII_pl,
+                            stokes.ε_vol_pl,
+                            @tensor_center(stokes.τ),
+                            (stokes.τ.xy,),
+                            @tensor_center(stokes.τ_o),
+                            (stokes.τ_o.xy,),
+                            θ,
+                            stokes.P,
+                            fluid_pressure(args, stokes.P),
+                            stokes.viscosity.η,
+                            λ,
+                            λv,
+                            stokes.τ.II,
+                            stokes.viscosity.η_vep,
+                            λ_relaxation,
+                            dt,
+                            θ_dτ,
+                            rheology,
+                            phase_ratios.center,
+                            phase_ratios.vertex
+                        )
+                    end
                 else
-                    @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
-                        @strain(stokes),
-                        @plastic_strain(stokes),
-                        stokes.EII_pl,
-                        stokes.ε_vol_pl,
-                        @tensor_center(stokes.τ),
-                        (stokes.τ.xy,),
-                        @tensor_center(stokes.τ_o),
-                        (stokes.τ_o.xy,),
-                        θ,
-                        stokes.P,
-                        fluid_pressure(args, stokes.P),
-                        stokes.viscosity.η,
-                        λ,
-                        λv,
-                        stokes.τ.II,
-                        stokes.viscosity.η_vep,
-                        λ_relaxation,
-                        dt,
-                        θ_dτ,
-                        rheology,
-                        phase_ratios.center,
-                        phase_ratios.vertex,
-                    )
+                    foreach(STRESS_PASSES_2D) do pass
+                        @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
+                            pass,
+                            @strain(stokes),
+                            @plastic_strain(stokes),
+                            stokes.EII_pl,
+                            stokes.ε_vol_pl,
+                            @tensor_center(stokes.τ),
+                            (stokes.τ.xy,),
+                            @tensor_center(stokes.τ_o),
+                            (stokes.τ_o.xy,),
+                            θ,
+                            stokes.P,
+                            fluid_pressure(args, stokes.P),
+                            stokes.viscosity.η,
+                            λ,
+                            λv,
+                            stokes.τ.II,
+                            stokes.viscosity.η_vep,
+                            λ_relaxation,
+                            dt,
+                            θ_dτ,
+                            rheology,
+                            phase_ratios.center,
+                            phase_ratios.vertex,
+                        )
+                    end
                 end
             end
             @timed_section timer "halo exchange" update_halo!(stokes.τ.xy)

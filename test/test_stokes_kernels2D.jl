@@ -473,21 +473,27 @@ end
         function run_ps!(stokes, λ, λv, Pc, phase_ratios, rheology, n; increment = false)
             for _ in 1:n
                 if increment
-                    @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
-                        @strain(stokes), @strain_increment(stokes), @plastic_strain(stokes),
-                        stokes.EII_pl, stokes.ε_vol_pl,
-                        @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
-                        stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                        relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
-                    )
+                    foreach(JR2K.STRESS_PASSES_2D) do pass
+                        @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
+                            pass,
+                            @strain(stokes), @strain_increment(stokes), @plastic_strain(stokes),
+                            stokes.EII_pl, stokes.ε_vol_pl,
+                            @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
+                            stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                            relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
+                        )
+                    end
                 else
-                    @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
-                        @strain(stokes), @plastic_strain(stokes),
-                        stokes.EII_pl, stokes.ε_vol_pl,
-                        @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
-                        stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                        relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
-                    )
+                    foreach(JR2K.STRESS_PASSES_2D) do pass
+                        @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
+                            pass,
+                            @strain(stokes), @plastic_strain(stokes),
+                            stokes.EII_pl, stokes.ε_vol_pl,
+                            @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
+                            stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                            relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
+                        )
+                    end
                 end
             end
             return nothing
@@ -567,6 +573,46 @@ end
                     (@tensor_center(stokes2.τ)..., stokes2.τ.xy, λ2, λv2, Pc2, stokes2.ε_pl.xx, stokes2.ε_pl.xy, stokes2.ε_vol_pl, stokes2.viscosity.η_vep),
                 )
                 @test Array(A) ≈ Array(B) atol = 1.0e-13
+            end
+        end
+
+        # No launch reads an entry that another of its indices writes, so the result does not
+        # depend on the order in which the indices are visited (threads, GPU blocks).
+        @testset "independent of the launch order" begin
+            phase_ratios = two_phase_ratios(w_c, w_v)
+            function state()
+                s = setup_ps()
+                run_ps!(s..., phase_ratios, rheo_pl, 3)
+                return s
+            end
+            function ps_pass!((stokes, λ, λv, Pc), pass, range)
+                @parallel range JR2K.update_stresses_center_vertex_ps!(
+                    pass,
+                    @strain(stokes), @plastic_strain(stokes),
+                    stokes.EII_pl, stokes.ε_vol_pl,
+                    @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
+                    stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                    relλ, dt, 0.0, rheo_pl, phase_ratios.center, phase_ratios.vertex,
+                )
+                return nothing
+            end
+            written((stokes, λ, λv, Pc)) = (
+                @tensor_center(stokes.τ)..., stokes.τ.xy, stokes.τ.II, λ, λv, Pc,
+                stokes.ε_pl.xx, stokes.ε_pl.yy, stokes.ε_pl.xy, stokes.ε_vol_pl, stokes.viscosity.η_vep,
+            )
+            whole, split = state(), state()
+            nv = ni .+ 1
+            k = nv[2] ÷ 2
+            # the upper half of the rows first, then the lower half
+            foreach(JR2K.STRESS_PASSES_2D) do pass
+                ps_pass!(whole, pass, (1:nv[1], 1:nv[2]))
+                ps_pass!(split, pass, (1:nv[1], (k + 1):nv[2]))
+                ps_pass!(split, pass, (1:nv[1], 1:k))
+            end
+            # vertices on both sides of the split yield
+            @test any(!iszero, Array(whole[3])[:, k]) && any(!iszero, Array(whole[3])[:, k + 1])
+            for (A, B) in zip(written(whole), written(split))
+                @test Array(A) == Array(B)
             end
         end
     end

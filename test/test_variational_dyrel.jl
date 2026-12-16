@@ -261,12 +261,15 @@ end
         stokes.ε.yy .= -ε0
         λ = zeros(ni)
         (; ε, ε_pl, τ, τ_o) = stokes
-        @parallel (@idx ni .+ 1) JustRelax2D.update_stresses_center_vertex!(
-            (ε.xx, ε.yy, ε.xy), (ε_pl.xx, ε_pl.yy, ε_pl.xy), stokes.EII_pl, stokes.ε_vol_pl,
-            (τ.xx, τ.yy, τ.xy_c), (τ.xy,), (τ_o.xx, τ_o.yy, τ_o.xy_c), (τ_o.xy,),
-            stokes.P, stokes.P, nothing, stokes.viscosity.η, λ, zeros(ni .+ 1), τ.II, stokes.viscosity.η_vep,
-            1.0, dt, θ_dτ, (rock, air), phase_ratios.center, phase_ratios.vertex, ϕ, air_phase,
-        )
+        foreach(JustRelax2D.STRESS_PASSES_2D) do pass
+            @parallel (@idx ni .+ 1) JustRelax2D.update_stresses_center_vertex!(
+                pass,
+                (ε.xx, ε.yy, ε.xy), (ε_pl.xx, ε_pl.yy, ε_pl.xy), stokes.EII_pl, stokes.ε_vol_pl,
+                (τ.xx, τ.yy, τ.xy_c), (τ.xy,), (τ_o.xx, τ_o.yy, τ_o.xy_c), (τ_o.xy,),
+                stokes.P, stokes.P, nothing, stokes.viscosity.η, λ, zeros(ni .+ 1), τ.II, stokes.viscosity.η_vep,
+                1.0, dt, θ_dτ, (rock, air), phase_ratios.center, phase_ratios.vertex, ϕ, air_phase,
+            )
+        end
         return copy(τ.xx), λ
     end
 

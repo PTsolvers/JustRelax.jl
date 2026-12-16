@@ -1,5 +1,6 @@
 # 2D kernel
 @parallel_indices (I...) function update_stresses_center_vertex!(
+        pass::Val{S},         # :vertex or :center (`STRESS_PASSES_2D`)
         ε::NTuple{3, T},      # normal components @ centers; shear components @ vertices
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
@@ -24,13 +25,13 @@
         phase_vertex,
         ϕ::JustRelax.RockRatio,
         air_phase,
-    ) where {T}
+    ) where {S, T}
     τxyv = τshear_v[1]
     τxyv_old = τshear_ov[1]
     ni = size(Pr)
     Ic = clamped_indices(ni, I...)
 
-    @inbounds if isvalid_v(ϕ, I...)
+    @inbounds if S === :vertex && isvalid_v(ϕ, I...)
         # interpolate to ith vertex
         Pv_ij = av_clamped(Pr, Ic...)
         Pfv_ij = sample_Pf(Pf, av_clamped, Pv_ij, Ic...)
@@ -74,13 +75,13 @@
             τxyv[I...] += dτxyv
             ε_pl[3][I...] = 0.0
         end
-    else
+    elseif S === :vertex
         τxyv[I...] = zero(eltype(T))
         ε_pl[3][I...] = zero(eltype(T))
     end
 
     ## center
-    if all(I .≤ ni)
+    if S === :center && all(I .≤ ni)
         @inbounds if isvalid_c(ϕ, I...)
             # Material properties
             phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])
@@ -153,6 +154,7 @@ end
 
 # 3D kernel
 @parallel_indices (I...) function update_stresses_center_vertex!(
+        pass::Val{S},         # :yz, :xz, :xy or :center (`STRESS_PASSES_3D`)
         ε::NTuple{6, T},      # normal components @ centers; shear components @ vertices
         ε_pl::NTuple{6},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
@@ -179,7 +181,7 @@ end
         phase_xz,
         ϕ::JustRelax.RockRatio,
         air_phase,
-    ) where {T}
+    ) where {S, T}
     τyzv, τxzv, τxyv = τshear_v
     τyzv_old, τxzv_old, τxyv_old = τshear_ov
 
@@ -187,7 +189,7 @@ end
     Ic = clamped_indices(ni, I...)
 
     ## yz
-    if all(I .≤ size(ε[4])) && isvalid_yz(ϕ, I...)
+    if S === :yz && all(I .≤ size(ε[4])) && isvalid_yz(ϕ, I...)
         # interpolate to ith vertex
         ηv_ij = harm_clamped_yz(η, Ic...)
         Pv_ij = av_clamped_yz(Pr, Ic...)
@@ -249,7 +251,7 @@ end
             τyzv[I...] += dτyzv
             ε_pl[4][I...] = 0.0
         end
-    else
+    elseif S === :yz
         if all(I .≤ size(τyzv))
             τyzv[I...] = zero(eltype(T))
             ε_pl[4][I...] = zero(eltype(T))
@@ -257,7 +259,7 @@ end
     end
 
     ## xz
-    if all(I .≤ size(ε[5])) && isvalid_xz(ϕ, I...)
+    if S === :xz && all(I .≤ size(ε[5])) && isvalid_xz(ϕ, I...)
         # interpolate to ith vertex
         ηv_ij = harm_clamped_xz(η, Ic...)
         EIIv_ij = av_clamped_xz(EII, Ic...)
@@ -317,7 +319,7 @@ end
             τxzv[I...] += dτxzv
             ε_pl[5][I...] = 0.0
         end
-    else
+    elseif S === :xz
         if all(I .≤ size(τxzv))
             τxzv[I...] = zero(eltype(T))
             ε_pl[5][I...] = zero(eltype(T))
@@ -325,7 +327,7 @@ end
     end
 
     ## xy
-    if all(I .≤ size(ε[6])) && isvalid_xy(ϕ, I...)
+    if S === :xy && all(I .≤ size(ε[6])) && isvalid_xy(ϕ, I...)
         # interpolate to ith vertex
         ηv_ij = harm_clamped_xy(η, Ic...)
         EIIv_ij = av_clamped_xy(EII, Ic...)
@@ -386,7 +388,7 @@ end
             τxyv[I...] += dτxyv
             ε_pl[6][I...] = 0.0
         end
-    else
+    elseif S === :xy
         if all(I .≤ size(τxyv))
             τxyv[I...] = zero(eltype(T))
             ε_pl[6][I...] = zero(eltype(T))
@@ -394,7 +396,7 @@ end
     end
 
     ## center
-    if all(I .≤ ni) && isvalid_c(ϕ, I...)
+    if S === :center && all(I .≤ ni) && isvalid_c(ϕ, I...)
         # Material properties
         phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])
         _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
@@ -450,7 +452,7 @@ end
         η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
         # augmented pressure: -K dt λ dQdP  (≡ K dt λ sinψ for DP)
         Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
-    else
+    elseif S === :center
         if all(I .≤ ni)
             Pr_c[I...] = zero(eltype(T))
             η_vep[I...] = zero(eltype(T))
@@ -472,6 +474,7 @@ end
 
 ## 2D with strain increment
 @parallel_indices (I...) function update_stresses_center_vertex!(
+        pass::Val{S},         # :vertex or :center (`STRESS_PASSES_2D`)
         ε::NTuple{3, T},      # normal components @ centers; shear components @ vertices
         Δε::NTuple{3},
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
@@ -497,13 +500,13 @@ end
         phase_vertex,
         ϕ::JustRelax.RockRatio,
         air_phase,
-    ) where {T}
+    ) where {S, T}
     τxyv = τshear_v[1]
     τxyv_old = τshear_ov[1]
     ni = size(Pr)
     Ic = clamped_indices(ni, I...)
 
-    if isvalid_v(ϕ, I...)
+    if S === :vertex && isvalid_v(ϕ, I...)
         # interpolate to ith vertex
         Pv_ij = av_clamped(Pr, Ic...)
         Pfv_ij = sample_Pf(Pf, av_clamped, Pv_ij, Ic...)
@@ -549,13 +552,13 @@ end
             τxyv[I...] += dτxyv
             ε_pl[3][I...] = 0.0
         end
-    else
+    elseif S === :vertex
         τxyv[I...] = zero(eltype(T))
         ε_pl[3][I...] = zero(eltype(T))
     end
 
     ## center
-    if all(I .≤ ni)
+    if S === :center && all(I .≤ ni)
         if isvalid_c(ϕ, I...)
             # Material properties
             phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])

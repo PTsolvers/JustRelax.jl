@@ -461,64 +461,70 @@ else
     # Launched over `ni .+ 1` by default, as the solver does, so every edge including
     # those on the far boundary planes is updated.
     function vs_stress!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt, θ_dτ, relλ, range = ni .+ 1)
-        @parallel (@idx range) JR3.update_stresses_center_vertex!(
-            @strain(stokes),
-            @plastic_strain(stokes),
-            stokes.EII_pl,
-            stokes.ε_vol_pl,
-            @tensor_center(stokes.τ),
-            (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-            @tensor_center(stokes.τ_o),
-            (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-            Pin,
-            stokes.P,
-            nothing,
-            stokes.viscosity.η,
-            λ,
-            λv,
-            stokes.τ.II,
-            stokes.viscosity.η_vep,
-            relλ,
-            dt,
-            θ_dτ,
-            rheology,
-            pr.center,
-            pr.xy,
-            pr.yz,
-            pr.xz,
-            ϕ,
-            0,
-        )
+        foreach(JR3.STRESS_PASSES_3D) do pass
+            @parallel (@idx range) JR3.update_stresses_center_vertex!(
+                pass,
+                @strain(stokes),
+                @plastic_strain(stokes),
+                stokes.EII_pl,
+                stokes.ε_vol_pl,
+                @tensor_center(stokes.τ),
+                (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                @tensor_center(stokes.τ_o),
+                (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
+                Pin,
+                stokes.P,
+                nothing,
+                stokes.viscosity.η,
+                λ,
+                λv,
+                stokes.τ.II,
+                stokes.viscosity.η_vep,
+                relλ,
+                dt,
+                θ_dτ,
+                rheology,
+                pr.center,
+                pr.xy,
+                pr.yz,
+                pr.xz,
+                ϕ,
+                0,
+            )
+        end
         return nothing
     end
 
     function reference_stress!(stokes, Pin, λ, λv, rheology, pr; dt, θ_dτ, relλ)
-        @parallel (@idx ni .+ 1) JR3.update_stresses_center_vertex_ps!(
-            @strain(stokes),
-            @plastic_strain(stokes),
-            stokes.EII_pl,
-            stokes.ε_vol_pl,
-            @tensor_center(stokes.τ),
-            (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-            @tensor_center(stokes.τ_o),
-            (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-            Pin,
-            stokes.P,
-            nothing,
-            stokes.viscosity.η,
-            λ,
-            λv,
-            stokes.τ.II,
-            stokes.viscosity.η_vep,
-            relλ,
-            dt,
-            θ_dτ,
-            rheology,
-            pr.center,
-            pr.xy,
-            pr.yz,
-            pr.xz,
-        )
+        foreach(JR3.STRESS_PASSES_3D) do pass
+            @parallel (@idx ni .+ 1) JR3.update_stresses_center_vertex_ps!(
+                pass,
+                @strain(stokes),
+                @plastic_strain(stokes),
+                stokes.EII_pl,
+                stokes.ε_vol_pl,
+                @tensor_center(stokes.τ),
+                (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                @tensor_center(stokes.τ_o),
+                (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
+                Pin,
+                stokes.P,
+                nothing,
+                stokes.viscosity.η,
+                λ,
+                λv,
+                stokes.τ.II,
+                stokes.viscosity.η_vep,
+                relλ,
+                dt,
+                θ_dτ,
+                rheology,
+                pr.center,
+                pr.xy,
+                pr.yz,
+                pr.xz,
+            )
+        end
         return nothing
     end
 
@@ -790,26 +796,35 @@ else
     )
 
     function rate_stress2!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt, θ_dτ = 1.0, relλ = 1.0)
-        @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(
-            @strain(stokes), stress_args2(stokes, Pin, λ, λv)...,
-            relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ, 0,
-        )
+        foreach(JR2.STRESS_PASSES_2D) do pass
+            @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(
+                pass,
+                @strain(stokes), stress_args2(stokes, Pin, λ, λv)...,
+                relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ, 0,
+            )
+        end
         return nothing
     end
 
     function increment_stress2!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt, θ_dτ = 1.0, relλ = 1.0)
-        @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(
-            @strain(stokes), @strain_increment(stokes), stress_args2(stokes, Pin, λ, λv)...,
-            relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ, 0,
-        )
+        foreach(JR2.STRESS_PASSES_2D) do pass
+            @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(
+                pass,
+                @strain(stokes), @strain_increment(stokes), stress_args2(stokes, Pin, λ, λv)...,
+                relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ, 0,
+            )
+        end
         return nothing
     end
 
     function reference_increment_stress2!(stokes, Pin, λ, λv, rheology, pr; dt, θ_dτ = 1.0, relλ = 1.0)
-        @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex_ps!(
-            @strain(stokes), @strain_increment(stokes), stress_args2(stokes, Pin, λ, λv)...,
-            relλ, dt, θ_dτ, rheology, pr.center, pr.vertex,
-        )
+        foreach(JR2.STRESS_PASSES_2D) do pass
+            @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex_ps!(
+                pass,
+                @strain(stokes), @strain_increment(stokes), stress_args2(stokes, Pin, λ, λv)...,
+                relλ, dt, θ_dτ, rheology, pr.center, pr.vertex,
+            )
+        end
         return nothing
     end
 

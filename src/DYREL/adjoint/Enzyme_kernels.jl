@@ -367,7 +367,8 @@ adjoint solve and stress relaxation (`ensure_constitutive_tangent!`). Centers an
 iterate their own viscosity on their own stress, so each has its own implicit seed.
 
 - `s`: ∂(τxx, τyy, τxy, τII, ΔPψ)/∂η at centers, `s_v`: ∂(τxx, τyy, τxy)/∂ηv at vertices;
-- `v`: ∂η/∂(τxx, τyy, τxy), `vP`: ∂η/∂P at centers, `vP_v`: ∂ηv/∂P at vertices, with P the
+- `v`: ∂η/∂(τxx, τyy, τxy), `vP`: ∂η/∂P at centers, `v_v`: ∂ηv/∂(τxx, τyy, τxy) and
+  `vP_v`: ∂ηv/∂P at vertices, with P the
   pressure interpolated to the vertex;
 - `vertex_args`: the viscosity arguments sampled at the vertices (`sample_vertex_viscosity_args`);
 - `feedback`, `feedback_v`: F = (∂η/∂τ)(∂τ/∂η) at centers and vertices.
@@ -393,6 +394,7 @@ function implicit_viscosity_scratch(stokes, ::JustRelax.RockRatio)
         s_v = ntuple(_ -> vertex(), 3),
         v = ntuple(_ -> center(), 3),
         vP = center(),
+        v_v = ntuple(_ -> vertex(), 3),
     )
 end
 
@@ -477,18 +479,17 @@ function compute_constitutive_tangent!(
     return nothing
 end
 
-# F at the vertices, the derivative of ηv along the stress tangent s_v, and ∂ηv/∂P.
+# ∂ηv/∂τ, F at the vertices, and ∂ηv/∂P. The sampled arguments hold the vertex pressure, so
+# `viscosity_tangent!` leaves ∂ηv/∂P to the pass below.
 function vertex_viscosity_tangent!(
         scratch, stokes, phase_ratios, args_v, rheology, cutoff, pressure; air_phase,
     )
-    fill!(scratch.feedback_v, 0)
-    enzyme_forward_pointwise!(
-        compute_viscosity_kernel_point!, size(scratch.ηv),
-        vertex_viscosity_point_args(
-            scratch, stokes, phase_ratios, args_v, rheology, cutoff, scratch.s_v,
-            scratch.feedback_v; air_phase,
-        ),
+    viscosity_tangent!(
+        scratch.v_v, scratch.vP_v, scratch.ηv_target, phase_ratios.vertex,
+        (stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy), stokes, args_v, rheology, cutoff,
+        sampled_args; air_phase,
     )
+    compute_viscosity_feedback!(scratch.feedback_v, scratch.v_v, scratch.s_v)
     fill!(scratch.vP_v, 0)
     if pressure
         unit, null = fill!(similar(scratch.ηv), 1), fill!(similar(scratch.ηv), 0)
@@ -548,15 +549,11 @@ function enzyme_prepare_variational_implicit_viscosity_τII!(
     @parallel (@idx size(scratch.η)) implicit_viscosity_seed!(
         scratch.η, τ̄, scratch.s, scratch.v, adjoint.P, scratch.vP, scratch.feedback,
     )
-    # vertices: η̄v = (∂τ/∂ηv)ᵀ τ̄ / (1 − F), then τ̄ += (∂ηv/∂τ)ᵀ η̄v by reversing the vertex
-    # viscosity, and P̄ += (∂ηv/∂P)ᵀ η̄v by reversing the interpolation of P to the vertex
+    # vertices: η̄v = (∂τ/∂ηv)ᵀ τ̄ / (1 − F) and τ̄ += (∂ηv/∂τ)ᵀ η̄v, as at the centers, and
+    # P̄ += (∂ηv/∂P)ᵀ η̄v by reversing the interpolation of P to the vertex
     τ̄_v = (adjoint.τ.xx_v, adjoint.τ.yy_v, adjoint.τ.xy)
     @parallel (@idx size(scratch.ηv)) implicit_vertex_viscosity_seed!(
-        scratch.ηv, τ̄_v, scratch.s_v, scratch.feedback_v,
-    )
-    copyto!(scratch.ηv_seed, scratch.ηv)
-    reverse_vertex_viscosity!(
-        scratch, stokes, phase_ratios, scratch.vertex_args[], rheology, cutoff, τ̄_v; air_phase,
+        scratch.ηv, τ̄_v, scratch.s_v, scratch.v_v, scratch.feedback_v,
     )
     P̄ = viscosity_pressure_adjoint(args, stokes, adjoint.P)
     if !isnothing(P̄)
@@ -717,28 +714,21 @@ end
     return nothing
 end
 
-function reverse_vertex_viscosity!(
-        scratch, stokes, phase_ratios, args_v, rheology, cutoff, τ̄_v; air_phase,
-    )
-    enzyme_reverse_pointwise!(
-        compute_viscosity_kernel_point!, size(scratch.ηv),
-        vertex_viscosity_point_args(
-            scratch, stokes, phase_ratios, args_v, rheology, cutoff, τ̄_v, scratch.ηv_seed;
-            air_phase,
-        ),
-    )
-    return nothing
-end
-
 # The pressure the vertex viscosity reads: P interpolated as in `vertex_viscosity_args`.
 @inline function vertex_pressure_point!(Pv, P, periodic, I::Vararg{Integer, 2})
     @inbounds Pv[I...] = local_viscosity_args_vertex((; P), periodic, I...).P
     return nothing
 end
 
-# η̄v = (∂τ/∂ηv)ᵀ τ̄ / (1 − F) at one vertex.
-@parallel_indices (I...) function implicit_vertex_viscosity_seed!(η̄, τ̄, s, F)
-    @inbounds η̄[I...] = (s[1][I...] * τ̄[1][I...] + s[2][I...] * τ̄[2][I...] +
-        s[3][I...] * τ̄[3][I...]) / (1 - F[I...])
+# η̄v = (∂τ/∂ηv)ᵀ τ̄ / (1 − F), then τ̄ += (∂ηv/∂τ)ᵀ η̄v, at one vertex.
+@parallel_indices (I...) function implicit_vertex_viscosity_seed!(η̄, τ̄, s, v, F)
+    @inbounds begin
+        seed = (s[1][I...] * τ̄[1][I...] + s[2][I...] * τ̄[2][I...] +
+            s[3][I...] * τ̄[3][I...]) / (1 - F[I...])
+        η̄[I...] = seed
+        for k in 1:3
+            τ̄[k][I...] += v[k][I...] * seed
+        end
+    end
     return nothing
 end

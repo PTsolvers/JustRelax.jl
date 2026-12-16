@@ -177,7 +177,6 @@ function dyrel_stokes_case(backend, backend_JP, n, iterations, ::Type{T}, dims::
             stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, IGG_HANDLE[];
             iterMax_PH = 1, iterMax_DR = iterations - 1, rel_drop = 0, nout = NO_RESIDUAL_CHECK,
             verbose_PH = false, verbose_DR = false, linear_viscosity = true, update_material = false,
-            allow_unconverged = true,
         )
         state.iterations[] = out.iter
         return state

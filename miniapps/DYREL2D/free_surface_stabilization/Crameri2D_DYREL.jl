@@ -185,7 +185,8 @@ function main(
         # Vertical velocity and free surface at the final time
         fig = Figure(size = (1000, 400))
         ax = Axis(fig[1, 1]; aspect = DataAspect(), xlabel = "x [km]", ylabel = "y [km]", title = "t = $(round(times[end] / (1.0e3 * kyr); digits = 2)) Myr")
-        hm = heatmap!(ax, grid_vxi[2][1] ./ 1.0e3, grid_vxi[2][2] ./ 1.0e3, Array(stokes.V.Vy) .* (100 * 365.25 * 3600 * 24); colormap = :vik)
+        Vy = Array(stokes.V.Vy) .* (100 * 365.25 * 3600 * 24)
+        hm = heatmap!(ax, grid_vxi[2][1] ./ 1.0e3, grid_vxi[2][2] ./ 1.0e3, Vy; colormap = :vik, colorrange = (-1, 1) .* maximum(abs, Vy))
         lines!(ax, xvi[1] ./ 1.0e3, Array(chain.h_vertices) ./ 1.0e3; color = :black, linewidth = 2)
         Colorbar(fig[1, 2], hm; label = "Vy [cm/yr]")
         save(joinpath(figdir, "Crameri2012_case$(case)_field.png"), fig)

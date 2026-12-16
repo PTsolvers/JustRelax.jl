@@ -68,7 +68,7 @@ centers of the middle column, where the pressure is stored.
 
 ## Notes
 
-DYREL solver, tolerance ``10^{-7}``, CPU backend, single process. The miniapp scales the
+DYREL solver, tolerance ``10^{-7}`` for the tables (the script's default is ``10^{-6}``), CPU backend, single process. The miniapp scales the
 penalty with the local viscosity (`global_penalty = false`) and accelerates the pressure
 update (`anderson_PH = 3`). With `global_penalty = true`, which scales the penalty with
 the mean viscosity, the solve does not reach ``10^{-7}`` at ``\Delta\eta = 10^6``.

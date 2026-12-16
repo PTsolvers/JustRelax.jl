@@ -26,7 +26,8 @@ end
     ϕ = RockRatio(CPUBackend, ni)
     foreach(A -> fill!(A, 1.0), (ϕ.center, ϕ.vertex, ϕ.Vx, ϕ.Vy))
     ρg = (@zeros(ni...), @zeros(ni...))
-    ρg[2] .= reshape(collect(1.0:prod(ni)), ni)
+    # decreasing upward: only the stabilizing sign min(∂ρg/∂y, 0) enters the stabilization
+    ρg[2] .= reshape(collect(prod(ni):-1.0:1.0), ni)
     Ry_seed = reshape(cos.(1:length(adjoint.R.Ry)), size(adjoint.R.Ry))
     adjoint.R.Ry .= Ry_seed
     free_surface_dt = 0.3
@@ -37,7 +38,7 @@ end
 
     expected = zero(adjoint.V.Vy)
     for i in axes(adjoint.R.Ry, 1), j in axes(adjoint.R.Ry, 2)
-        dρgdy = (ρg[2][i, j + 1] - ρg[2][i, j]) * grid._di.center[2]
+        dρgdy = min((ρg[2][i, j + 1] - ρg[2][i, j]) * grid._di.center[2], 0.0)
         expected[i + 1, j + 1] = Ry_seed[i, j] * dρgdy * free_surface_dt
     end
     @test adjoint.V.Vy ≈ expected

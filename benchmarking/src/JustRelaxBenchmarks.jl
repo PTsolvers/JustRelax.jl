@@ -354,7 +354,7 @@ function nonlinear_stokes_case(backend, backend_JP, label, material, n, iteratio
             stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, dt, IGG_HANDLE[];
             kwargs = (;
                 iterMax = iterations - 1, nout = NO_RESIDUAL_CHECK, verbose = false,
-                viscosity_cutoff = (-Inf, Inf), allow_unconverged = true,
+                viscosity_cutoff = (-Inf, Inf),
             ),
         )
         state.iterations[] = out.iter

@@ -400,7 +400,7 @@ function dyrel_case(backend, backend_JP, label, material, n, iterations, ::Type{
         out = JR.solve_DYREL!(
             stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, IGG_HANDLE[];
             iterMax_PH = 1, iterMax_DR = iterations - 1, rel_drop = 0, verbose_PH = false,
-            verbose_DR = false, viscosity_cutoff = (-Inf, Inf), allow_unconverged = true,
+            verbose_DR = false, viscosity_cutoff = (-Inf, Inf),
         )
         state.iterations[] = out.iter
         return state

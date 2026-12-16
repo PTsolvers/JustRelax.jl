@@ -407,8 +407,8 @@ function sample_vertex_viscosity_args(args, stokes)
 end
 
 @parallel_indices (I...) function sample_vertex_args!(out, args, periodic)
-    values = local_viscosity_args_vertex(args, periodic, I...)
-    foreach(name -> (@inbounds getproperty(out, name)[I...] = getproperty(values, name)), keys(out))
+    sampled = NamedTuple{keys(out)}(local_viscosity_args_vertex(args, periodic, I...))
+    foreach((A, x) -> (@inbounds A[I...] = x), values(out), values(sampled))
     return nothing
 end
 

@@ -116,6 +116,7 @@ solver" docs page).
   `Layered_rheology.jl`/`GlobalConvection_rheology.jl`).
 - `convection_onset/ConvectionOnset_DYREL.jl` — onset of convection: Vrms growth rate and critical Rayleigh number compared with linear stability.
 - `donea_huerta/DoneaHuerta_DYREL.jl` — Donea & Huerta manufactured solution with a resolution sweep.
+- `mms/MMS_DYREL.jl` — manufactured solution with variable viscosity and a volumetric source.
 - `channel_flow/PowerLawChannel_DYREL.jl` — power-law flow in a periodic channel against the analytical velocity profile.
 - `variable_viscosity/VariableViscosity_DYREL.jl` — layered flow and viscosity grooves, two analytical solutions with a prescribed viscosity.
 - `rayleigh_taylor/RayleighTaylorRamberg_DYREL.jl` — Rayleigh-Taylor growth rate compared with Ramberg (1968).

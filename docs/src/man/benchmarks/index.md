@@ -38,6 +38,7 @@ run them from the repository root with
 | [Power-law channel flow](ChannelFlow.md) | 2D | DYREL | L2 velocity error vs resolution | Page available |
 | [Layered flow](LayeredFlow.md) | 2D | DYREL | L2 velocity error vs resolution | Page available |
 | [Donea & Huerta](DoneaHuerta.md) | 2D | DYREL | L2 velocity/pressure error vs resolution | Page available |
+| [Manufactured solution](ManufacturedSolution.md) | 2D | DYREL | L2 velocity/pressure error vs resolution with variable viscosity and nonzero divergence | Page available |
 | [Viscosity grooves](ViscosityGrooves.md) | 2D | DYREL | L2 velocity/pressure error vs resolution | Page available |
 | [Viscoelastic relaxation](ViscoelasticRelaxation.md) | 2D | DYREL | Stress decay vs analytical Maxwell curve | Page available |
 | Viscoelastic sheared torsion | 2D | DYREL | Analytical solution | Planned |

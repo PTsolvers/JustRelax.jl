@@ -154,6 +154,7 @@ makedocs(;
             "Burstedde" => "man/benchmarks/Burstedde.md",
             "Taylor-Green" => "man/benchmarks/TaylorGreen.md",
             "Donea & Huerta" => "man/benchmarks/DoneaHuerta.md",
+            "Manufactured solution" => "man/benchmarks/ManufacturedSolution.md",
             "Power-law channel flow" => "man/benchmarks/ChannelFlow.md",
             "Layered flow" => "man/benchmarks/LayeredFlow.md",
             "Viscosity grooves" => "man/benchmarks/ViscosityGrooves.md",

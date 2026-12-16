@@ -88,6 +88,62 @@ function donea_huerta(igg, nx)
     )
 end
 
+# Method of manufactured solutions (Roache, 2002): variable viscosity, ∇·v = Q/dt ≠ 0, free slip
+function manufactured(igg, nx)
+    L = 10.0
+    k = 4π / L
+    aU, aW, aP, η0, aη = 4.0e-5, 5.0e-5, -3.0e3, 1.0e3, -9.0e2
+    exx, eyy, exy = (2aU - aW) / 3, (2aW - aU) / 3, -(aU + aW) / 2
+    vx(x, y) = aU * sin(k * x) * cos(k * y)
+    vy(x, y) = aW * cos(k * x) * sin(k * y)
+    p(x, y) = aP * cos(k * x) * cos(k * y)
+    η(x, y) = η0 + aη * cos(k * x) * sin(k * y)
+    function ρgx(x, y)
+        s, c, S, C = sin(k * x), cos(k * x), sin(k * y), cos(k * y)
+        ηx, ηy, ηk = -aη * k * s * S, aη * k * c * C, η(x, y) * k
+        return 2k * exx * (ηx * c * C - ηk * s * C) + 2k * exy * (ηy * s * S + ηk * s * C) + aP * k * s * C
+    end
+    function ρgy(x, y)
+        s, c, S, C = sin(k * x), cos(k * x), sin(k * y), cos(k * y)
+        ηx, ηy, ηk = -aη * k * s * S, aη * k * c * C, η(x, y) * k
+        return 2k * exy * (ηx * s * S + ηk * c * S) + 2k * eyy * (ηy * c * C - ηk * c * S) + aP * k * c * S
+    end
+
+    ni = nx, nx
+    grid = Geometry(ni, (L, L); origin = (0.0, 0.0))
+    (; xci, xvi) = grid
+    field(f, x, y) = PTArray(backend)([f(xi, yi) for xi in Array(x), yi in Array(y)])
+    dt = 1.0 # carries the source Q/dt; the material is viscous and incompressible
+    rheology = (material(1, 0.0, 0.0, (LinearViscous(; η = 1.0),)),)
+    phase_ratios = single_phase_ratios(ni)
+    stokes = StokesArrays(backend, ni)
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
+    stokes.viscosity.η .= field(η, xci...)
+    stokes.viscosity.ηv .= field(η, xvi...)
+    stokes.Q .= field((x, y) -> (aU + aW) * k * cos(k * x) * cos(k * y), xci...) .* dt
+    ρg = field(ρgx, xci...), field(ρgy, xci...)
+    flow_bcs = VelocityBoundaryConditions(;
+        free_slip = (left = true, right = true, top = true, bot = true),
+        no_slip = (left = false, right = false, top = false, bot = false),
+    )
+    flow_bcs!(stokes, flow_bcs)
+    update_halo!(@velocity(stokes)...)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-9)
+    iters = solve_DYREL!(
+        stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg;
+        kwargs = solver_kwargs(nx; update_material = false),
+    )
+    rel(A, B) = sqrt(sum(abs2, A .- B) / sum(abs2, B))
+    P = Array(stokes.P)
+    P_sol = Array(field(p, xci...))
+    return (;
+        iters.converged,
+        Vx = rel(Array(stokes.V.Vx)[:, 2:(end - 1)], Array(field(vx, xvi[1], xci[2]))),
+        Vy = rel(Array(stokes.V.Vy)[2:(end - 1), :], Array(field(vy, xci[1], xvi[2]))),
+        P = rel(P .- sum(P .- P_sol) / length(P), P_sol),
+    )
+end
+
 # Ramberg (1968): velocity of a sinusoidal interface between two isoviscous layers of equal thickness
 @parallel_indices (i, j) function layer_phases!(phases, x, y, dy, h, Δ, λ)
     f = clamp((y[j] + dy / 2 - h - Δ * cos(2π * x[i] / λ)) / dy, 0.0, 1.0)
@@ -300,6 +356,15 @@ end
         @test e.converged
         @test e.Vx < 4.0e-5
         @test e.P < 2.0e-4
+    end
+
+    @testset "manufactured solution" begin
+        e = @suppress manufactured(igg, nx)
+        # relative L2 errors at 32² (vx 8.4e-3, vy 9.1e-3, P 1.3e-2), second order in the cell size
+        @test e.converged
+        @test e.Vx < 1.0e-2
+        @test e.Vy < 1.0e-2
+        @test e.P < 1.5e-2
     end
 
     @testset "Rayleigh-Taylor growth" begin

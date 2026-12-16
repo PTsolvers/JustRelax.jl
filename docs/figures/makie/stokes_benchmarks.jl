@@ -1,7 +1,7 @@
 # Resolution and parameter sweeps behind the figures and tables of the 2D benchmark pages whose
 # miniapp runs a single model. Run from the repository root with one benchmark name:
 #   julia --project=miniapps --startup-file=no docs/figures/makie/stokes_benchmarks.jl channel_flow
-# Names: channel_flow, layered_flow, viscosity_grooves, sinking_block, simple_shear,
+# Names: channel_flow, layered_flow, viscosity_grooves, mms, sinking_block, simple_shear,
 # rayleigh_taylor_free_surface, and `van_keken <final_*.jld2>...` for the outputs of
 # `VanKeken_DYREL.jl <n>`, coarsest first.
 using CairoMakie, JLD2, Printf
@@ -13,6 +13,7 @@ const drivers = Dict(
     "channel_flow" => "channel_flow/PowerLawChannel_DYREL.jl",
     "layered_flow" => "variable_viscosity/VariableViscosity_DYREL.jl",
     "viscosity_grooves" => "variable_viscosity/VariableViscosity_DYREL.jl",
+    "mms" => "mms/MMS_DYREL.jl",
     "sinking_block" => "sinking_block/SinkingBlock2D.jl",
     "simple_shear" => "shear_band/ShearBand2D_DYREL_SimpleShearPeriodic.jl",
     "rayleigh_taylor_free_surface" => "free_surface_stabilization/RayleighTaylor2D_VariationalDYREL.jl",
@@ -93,6 +94,24 @@ function grooves()
     end
     Legend(fig[1, 4], ax2)
     return save_png("viscosity_grooves", fig)
+end
+
+function mms()
+    ns = [16, 32, 64, 128, 256, 512, 1024]
+    runs = map(n -> with_grid(igg -> main(igg; nx = n, figdir = mktempdir()), n, n), ns)
+    for (n, (e, iters)) in zip(ns, runs)
+        @printf("MMS, %d²: Vx %.2e, Vy %.2e, P %.2e, %d iterations\n", n, e.vx, e.vy, e.p, iters.iter)
+    end
+    save_png("mms_fields", runs[3][3])
+    h = 10 ./ ns
+    fig = Figure(; size = (600, 500))
+    ax = Axis(fig[1, 1]; xscale = log10, yscale = log10, xlabel = "h", ylabel = "relative L2 error")
+    for (f, label) in ((:vx, "Vx"), (:vy, "Vy"), (:p, "P"))
+        scatterlines!(ax, h, [getfield(e, f) for (e, _) in runs]; label)
+    end
+    lines!(ax, h, runs[1][1].vx .* (h ./ h[1]) .^ 2; color = :black, linestyle = :dash, label = "h²")
+    axislegend(ax; position = :rb)
+    return save_png("mms_convergence", fig)
 end
 
 function sinking_block()
@@ -202,7 +221,7 @@ if name == "van_keken"
     van_keken(ARGS[2:end])
 else
     Dict(
-        "channel_flow" => channel_flow, "layered_flow" => layered, "viscosity_grooves" => grooves,
+        "channel_flow" => channel_flow, "layered_flow" => layered, "viscosity_grooves" => grooves, "mms" => mms,
         "sinking_block" => sinking_block, "simple_shear" => simple_shear,
         "rayleigh_taylor_free_surface" => free_surface,
     )[name]()

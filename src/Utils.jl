@@ -937,9 +937,11 @@ velocity_unknowns(V, shapes, dim) = ntuple(
 end
 
 # Velocity the continuity residual is measured against. A field at rest has no velocity scale;
-# the floor is the velocity a stress of `10eps/ϵ · σ_ref` drives through the stiffest material.
-@inline function continuity_velocity_scale(Vscale, σ_ref, lx, η_max, ϵ)
-    V = max(Vscale, min(one(Vscale), 10 * eps(typeof(Vscale)) / ϵ) * σ_ref * lx / η_max)
+# the floor is the velocity a stress of `10eps/ϵ · lx/dx · σ_ref` drives through the stiffest
+# material. Pressure updates below half an ulp of `P` are lost, so ∇V stalls at up to
+# `≈ eps·P/η · lx/dx`, which the floor reads as a fraction of `ϵ` at every resolution.
+@inline function continuity_velocity_scale(Vscale, σ_ref, lx, lx_dx, η_max, ϵ)
+    V = max(Vscale, min(one(Vscale), 10 * eps(typeof(Vscale)) / ϵ * lx_dx) * σ_ref * lx / η_max)
     isfinite(V) || error("the velocity scale of the residual check is $V: V, P, or η is not finite")
     return iszero(V) ? one(V) : V
 end
@@ -994,7 +996,7 @@ function residual_scales(stokes, Vi, weightP, weightV, lx, lx_dx, ϵ, σ_ref = z
     σ_visc = masked_viscous_velocity(stokes.viscosity.η, @velocity(stokes), weightP) * lx_dx / lx
     σ = stress_scale(τ_max, max(σ_ref, σ_visc), lx_dx, ϵ)
     V = continuity_velocity_scale(
-        maximum(map(masked_value_scale, weightV, Vi)), σ_ref, lx, masked_maximum_mpi(weightP, stokes.viscosity.η), ϵ
+        maximum(map(masked_value_scale, weightV, Vi)), σ_ref, lx, lx_dx, masked_maximum_mpi(weightP, stokes.viscosity.η), ϵ
     )
     return σ, V, σ_ref
 end

@@ -26,7 +26,7 @@ file is named, the Julia function is in `src/Utils.jl`.
 | `norm_trim_tiles_iff` | `norm_trim` in `_solve_VariationalDYREL!`, `src/DYREL/solver_VS.jl` |
 | `valueScale lo hi` | `masked_value_scale` |
 | `stressScale c τ P n ϵ` | `stress_scale(τ_max, max(σ_ref, σ_visc), lx_dx, ϵ)`, `c = 10eps`, `P` = `max(σ_ref, σ_visc)` |
-| `velocityScale c v P lx η ϵ` | `continuity_velocity_scale` |
+| `velocityScale c v P lx n η ϵ` | `continuity_velocity_scale` |
 | `nextRef r τ P` | the update of `σ_ref` in `residual_scales` |
 | `viscousStress η v dx` | one cell of `masked_viscous_velocity(η, V, weightP) * lx_dx / lx` (`σ_visc`) |
 | `stokesError` | `stokes_error` (APT solvers) |
@@ -191,9 +191,9 @@ noncomputable def valueScale (lo hi : ℝ) : ℝ := if lo ≤ hi then max (hi - 
 noncomputable def stressScale (c τ P n ϵ : ℝ) : ℝ :=
   if max τ (min 1 (c / ϵ * n) * P) = 0 then 1 else max τ (min 1 (c / ϵ * n) * P)
 
-/-- `continuity_velocity_scale(Vscale, σ_ref, lx, η_max, ϵ)`. -/
-noncomputable def velocityScale (c v P lx η ϵ : ℝ) : ℝ :=
-  if max v (min 1 (c / ϵ) * P * lx / η) = 0 then 1 else max v (min 1 (c / ϵ) * P * lx / η)
+/-- `continuity_velocity_scale(Vscale, σ_ref, lx, lx_dx, η_max, ϵ)`. -/
+noncomputable def velocityScale (c v P lx n η ϵ : ℝ) : ℝ :=
+  if max v (min 1 (c / ϵ * n) * P * lx / η) = 0 then 1 else max v (min 1 (c / ϵ * n) * P * lx / η)
 
 /-- The `iszero(σ)` fallback of `stress_scale` is unreachable for a positive reference, however
 small: the floor is positive. -/
@@ -279,13 +279,13 @@ theorem rigid_roundoff_error {e ϵ σv lx dx : ℝ} (he : 0 < e) (hϵ : 0 < ϵ) 
 
 /-- Velocity units: with stress unit `ks`, length unit `kL`, time unit `kT`, the velocity scale
 moves by `kL / kT` (the viscosity carries `ks · kT`). -/
-theorem velocityScale_homogeneous {c v P lx η ϵ ks kL kT : ℝ} (hs : 0 < ks) (hL : 0 < kL)
-    (hT : 0 < kT) (hη : η ≠ 0) (h0 : max v (min 1 (c / ϵ) * P * lx / η) ≠ 0) :
-    velocityScale c (kL / kT * v) (ks * P) (kL * lx) (ks * kT * η) ϵ =
-      kL / kT * velocityScale c v P lx η ϵ := by
+theorem velocityScale_homogeneous {c v P lx n η ϵ ks kL kT : ℝ} (hs : 0 < ks) (hL : 0 < kL)
+    (hT : 0 < kT) (hη : η ≠ 0) (h0 : max v (min 1 (c / ϵ * n) * P * lx / η) ≠ 0) :
+    velocityScale c (kL / kT * v) (ks * P) (kL * lx) n (ks * kT * η) ϵ =
+      kL / kT * velocityScale c v P lx n η ϵ := by
   have hk : 0 < kL / kT := div_pos hL hT
-  have e : max (kL / kT * v) (min 1 (c / ϵ) * (ks * P) * (kL * lx) / (ks * kT * η)) =
-      kL / kT * max v (min 1 (c / ϵ) * P * lx / η) := by
+  have e : max (kL / kT * v) (min 1 (c / ϵ * n) * (ks * P) * (kL * lx) / (ks * kT * η)) =
+      kL / kT * max v (min 1 (c / ϵ * n) * P * lx / η) := by
     rw [mul_max_of_nonneg _ _ hk.le]; congr 1; field_simp
   unfold velocityScale; rw [e, ite_eq_right h0, ite_eq_right (mul_ne_zero hk.ne' h0)]
 

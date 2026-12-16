@@ -215,9 +215,15 @@ end
         @test_throws "the norm of Rx includes no entries" free_count_mpi(free, free, "Rx")
 
         # a velocity of 1e-10 m/s sets the continuity scale; only a field at rest falls to the floor
-        @test continuity_velocity_scale(1.0e-10, 1.0e8, 1.0e5, 1.0e22, 1.0e-6) == 1.0e-10
-        @test 0 < continuity_velocity_scale(0.0, 1.0e8, 1.0e5, 1.0e22, 1.0e-6) < 1.0e-16
-        @test_throws "the velocity scale of the residual check is NaN" continuity_velocity_scale(NaN, 1.0, 1.0, 1.0, 1.0e-6)
+        @test continuity_velocity_scale(1.0e-10, 1.0e8, 1.0e5, 10.0, 1.0e22, 1.0e-6) == 1.0e-10
+        @test 0 < continuity_velocity_scale(0.0, 1.0e8, 1.0e5, 10.0, 1.0e22, 1.0e-6) < 1.0e-16
+        # a pressure update of half an ulp, the smallest that changes P = 1, reads below ϵ at any resolution
+        for n in (32, 64, 512, 4096)
+            pt = PTStokesCoeffs((1.0, 1.0), (1 / n, 1 / n))
+            ∇V = eps() / 2 * pt.θ_dτ / pt.r
+            @test ∇V / continuity_velocity_scale(0.0, 1.0, 1.0, n, 1.0, 1.0e-11) < 1.0e-11
+        end
+        @test_throws "the velocity scale of the residual check is NaN" continuity_velocity_scale(NaN, 1.0, 1.0, 10.0, 1.0, 1.0e-6)
         @test_throws "the stress scale of the residual check is NaN" stress_scale(NaN, 1.0, 10.0, 1.0e-6)
         # the inner tolerance follows the momentum error alone, floored at ϵ
         @test dyrel_inner_tolerance((1.0e-3, 2.0e-3), 0.1, 1.0e-8) ≈ 2.0e-4
@@ -247,8 +253,8 @@ end
             # with the units of stress and velocity (stress 1e6, length 1e3, time 3e13)
             for τ in (0.0, 1.0e7), P in (1.0e-3, 1.0e9), ϵ in (1.0e-10, 1.0e-4)
                 @test stress_scale(1.0e6 * τ, 1.0e6 * P, 512.0, ϵ) ≈ 1.0e6 * stress_scale(τ, P, 512.0, ϵ)
-                @test continuity_velocity_scale(1.0e3 / 3.0e13 * τ, 1.0e6 * P, 1.0e3, 1.0e6 * 3.0e13, ϵ) ≈
-                    1.0e3 / 3.0e13 * continuity_velocity_scale(τ, P, 1.0, 1.0, ϵ)
+                @test continuity_velocity_scale(1.0e3 / 3.0e13 * τ, 1.0e6 * P, 1.0e3, 512.0, 1.0e6 * 3.0e13, ϵ) ≈
+                    1.0e3 / 3.0e13 * continuity_velocity_scale(τ, P, 1.0, 512.0, 1.0, ϵ)
             end
             # dyrel_eq_stokesError: APT's error is DYREL's componentwise maximum
             for RP in (0.5, 2.0) # the momentum term wins, then the continuity term

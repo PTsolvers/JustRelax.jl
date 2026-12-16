@@ -34,8 +34,12 @@ end
 
 # volume fraction of the unit sphere in the cube of side dx centered at (x, y, z), from 4³ samples
 function sphere_fraction(x, y, z, dx)
-    s = ((1:4) .- 0.5) ./ 4 .- 0.5
-    return sum((x + dx * a)^2 + (y + dx * b)^2 + (z + dx * c)^2 ≤ 1 for a in s, b in s, c in s) / 64
+    n = 0
+    for a in 1:4, b in 1:4, c in 1:4
+        xs, ys, zs = x + dx * ((a - 0.5) / 4 - 0.5), y + dx * ((b - 0.5) / 4 - 0.5), z + dx * ((c - 0.5) / 4 - 0.5)
+        n += xs^2 + ys^2 + zs^2 ≤ 1
+    end
+    return n / 64
 end
 
 @parallel_indices (i, j, k) function sphere_phases!(phases, x, y, z, dx)

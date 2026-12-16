@@ -165,7 +165,9 @@ end
 const block_parameters = (; ρ_block = 1.2, η_block = 10.0, ρ_matrix = 1.0, η_matrix = 1.0)
 
 # A block sinking below sticky air, through the variational solver with free-surface
-# stabilization and a periodic x axis. Returns J and the density and viscosity gradients.
+# stabilization and a periodic x axis. The air is not part of the variational system, so the
+# no-slip base pins the uniform x translation of the rock. Returns J and the density and
+# viscosity gradients.
 function sinking_block_air(igg, p, observation; adjoint = false)
     ni = (16, 16)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
@@ -190,8 +192,8 @@ function sinking_block_air(igg, p, observation; adjoint = false)
     update_rock_ratio!(ϕ, phase_ratios, air_phase)
 
     flow_bcs = VelocityBoundaryConditions(;
-        free_slip = (left = false, right = false, top = true, bot = true),
-        no_slip = (left = false, right = false, top = false, bot = false),
+        free_slip = (left = false, right = false, top = true, bot = false),
+        no_slip = (left = false, right = false, top = false, bot = true),
         periodic = (left = true, right = true, top = false, bot = false),
     )
     stokes = StokesArrays(backend, ni, flow_bcs)

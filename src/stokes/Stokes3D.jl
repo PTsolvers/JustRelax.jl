@@ -56,7 +56,7 @@ function solve!(stokes::JustRelax.StokesArrays, args...; kwargs)
     return solve!(backend(stokes), stokes, args...; kwargs)
 end
 
-solve!(::CPUBackendTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
+solve!(::ModuleTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
 
 # The 3D kernels take every derivative with `_di.center`, indexed by cell. On a nonuniform
 # grid that vector holds one spacing fewer than there are cells.

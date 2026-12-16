@@ -48,7 +48,7 @@ function solve_VariationalStokes!(stokes::JustRelax.StokesArrays, args...; kwarg
     )
 end
 
-function solve_VariationalStokes!(::CPUBackendTrait, stokes, args...; kwargs)
+function solve_VariationalStokes!(::ModuleTrait, stokes, args...; kwargs)
     return _solve_VS!(stokes, args...; kwargs...)
 end
 

@@ -10,6 +10,7 @@ Doin = "Doin"
 Numer = "Numer"
 Normale = "Normale"
 Monserrat = "Monserrat" # misspelling corrected by _pubbot (author_fixes)
+Comput = "Comput"
 
 [default]
 extend-ignore-words-re = [

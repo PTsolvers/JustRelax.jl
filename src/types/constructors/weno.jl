@@ -5,7 +5,7 @@
 Allocate a [`WENO5`](@ref) advection scheme state for a grid of size `ni`. `method` selects
 the smoothness-indicator variant: `Val(1)` for Jiang-Shu, `Val(2)` for the Z-variant.
 """
-function WENO5(::Type{CPUBackend}, method::Val{T}, ni::NTuple{N, Integer}) where {N, T}
+function WENO5(::Type{ModuleBackend}, method::Val{T}, ni::NTuple{N, Integer}) where {N, T}
     return WENO5(method, tuple(ni...))
 end
 

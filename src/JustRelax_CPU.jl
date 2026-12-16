@@ -52,6 +52,10 @@ module JustRelax2D
     # `@index` there is KernelAbstractions' kernel index macro -- so it is re-exported here.
     export @index
 
+    # Backend tag and trait that the included sources dispatch on
+    const ModuleBackend = CPUBackend
+    const ModuleTrait = CPUBackendTrait
+
     __init__() = @init_parallel_stencil(Threads, Float64, 2)
 
     include("common.jl")
@@ -121,6 +125,10 @@ module JustRelax3D
     # `@index` is CellArraysIndexing's cell accessor. JustPIC does not export it -- a bare
     # `@index` there is KernelAbstractions' kernel index macro -- so it is re-exported here.
     export @index
+
+    # Backend tag and trait that the included sources dispatch on
+    const ModuleBackend = CPUBackend
+    const ModuleTrait = CPUBackendTrait
 
     __init__() = @init_parallel_stencil(Threads, Float64, 3)
 

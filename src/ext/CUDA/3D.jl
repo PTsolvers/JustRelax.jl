@@ -49,6 +49,10 @@ import JustRelax: @timed_section, solve_begin!, solve_end!, reject_timer
 
 import JustPIC: numphases, nphases, PhaseRatios, update_phase_ratios!, cell_index
 
+# Backend tag and trait that the included sources dispatch on
+const ModuleBackend = CUDABackend
+const ModuleTrait = CUDABackendTrait
+
 __init__() = @init_parallel_stencil(CUDA, Float64, 3)
 
 include("../../common.jl")
@@ -247,20 +251,8 @@ function JR3D.flow_bcs!(
     return _flow_bcs!(bcs, @velocity(stokes))
 end
 
-function flow_bcs!(
-        ::CUDABackendTrait, stokes::JustRelax.StokesArrays, bcs::VelocityBoundaryConditions
-    )
-    return _flow_bcs!(bcs, @velocity(stokes))
-end
-
 # Boundary conditions
 function JR3D.flow_bcs!(
-        ::CUDABackendTrait, stokes::JustRelax.StokesArrays, bcs::DisplacementBoundaryConditions
-    )
-    return _flow_bcs!(bcs, @displacement(stokes))
-end
-
-function flow_bcs!(
         ::CUDABackendTrait, stokes::JustRelax.StokesArrays, bcs::DisplacementBoundaryConditions
     )
     return _flow_bcs!(bcs, @displacement(stokes))
@@ -270,17 +262,9 @@ function JR3D.thermal_bcs!(::CUDABackendTrait, thermal::JustRelax.ThermalArrays,
     return thermal_bcs!(thermal.T, bcs)
 end
 
-function thermal_bcs!(::CUDABackendTrait, thermal::JustRelax.ThermalArrays, bcs)
-    return thermal_bcs!(thermal.T, bcs)
-end
-
 function JR3D.pureshear_bc!(
         ::CUDABackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, εbg
     )
-    return _pureshear_bc!(stokes, xci, xvi, εbg)
-end
-
-function pureshear_bc!(::CUDABackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, εbg)
     return _pureshear_bc!(stokes, xci, xvi, εbg)
 end
 
@@ -290,9 +274,6 @@ function JR3D.simpleshear_bc!(
     return _simpleshear_bc!(stokes, xci, xvi, γbg)
 end
 
-function simpleshear_bc!(::CUDABackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, γbg)
-    return _simpleshear_bc!(stokes, xci, xvi, γbg)
-end
 # Rheology
 
 ## viscosity
@@ -313,16 +294,6 @@ function JR3D.compute_viscosity!(
     return _compute_viscosity!(stokes, ν, phase_ratios, args, rheology, air_phase, cutoff, fn_viscosity)
 end
 
-function compute_viscosity!(::CUDABackendTrait, stokes, ν, args, rheology, cutoff, fn_viscosity::F) where {F}
-    return _compute_viscosity!(stokes, ν, args, rheology, cutoff, fn_viscosity)
-end
-
-function compute_viscosity!(
-        ::CUDABackendTrait, stokes, ν, phase_ratios, args, rheology, air_phase, cutoff, fn_viscosity::F
-    ) where {F}
-    return _compute_viscosity!(stokes, ν, phase_ratios, args, rheology, air_phase, cutoff, fn_viscosity)
-end
-
 ## Stress
 function JR3D.tensor_invariant!(::CUDABackendTrait, A::JustRelax.SymmetricTensor)
     return _tensor_invariant!(A)
@@ -332,15 +303,7 @@ function JR3D.accumulate_tensor!(::CUDABackendTrait, II, A::JustRelax.SymmetricT
     return _accumulate_tensor!(II, A, dt)
 end
 
-function accumulate_tensor!(::CUDABackendTrait, II, A::JustRelax.SymmetricTensor, dt)
-    return _accumulate_tensor!(II, A, dt)
-end
-
 function JR3D.accumulate_vol!(::CUDABackendTrait, EVol_pl, ε_vol_pl, dt)
-    return _accumulate_vol!(EVol_pl, ε_vol_pl, dt)
-end
-
-function accumulate_vol!(::CUDABackendTrait, EVol_pl, ε_vol_pl, dt)
     return _accumulate_vol!(EVol_pl, ε_vol_pl, dt)
 end
 
@@ -403,11 +366,6 @@ function JR3D.shear2center!(::CUDABackendTrait, A::JustRelax.SymmetricTensor)
     return nothing
 end
 
-function shear2center!(::CUDABackendTrait, A::JustRelax.SymmetricTensor)
-    _shear2center!(A)
-    return nothing
-end
-
 function JR3D.vertex2center!(
         center::T,
         vertex::T;
@@ -448,15 +406,7 @@ function JR3D.velocity2displacement!(::CUDABackendTrait, stokes::JustRelax.Stoke
     return _velocity2displacement!(stokes, dt)
 end
 
-function velocity2displacement!(::CUDABackendTrait, stokes::JustRelax.StokesArrays, dt)
-    return _velocity2displacement!(stokes, dt)
-end
-
 function JR3D.displacement2velocity!(::CUDABackendTrait, stokes::JustRelax.StokesArrays, dt)
-    return _displacement2velocity!(stokes, dt)
-end
-
-function displacement2velocity!(::CUDABackendTrait, stokes::JustRelax.StokesArrays, dt)
     return _displacement2velocity!(stokes, dt)
 end
 
@@ -470,10 +420,6 @@ function JR3D.solve_VariationalStokes!(::CUDABackendTrait, stokes, args...; kwar
 end
 
 function JR3D.compute_viscosity!(::CUDABackendTrait, stokes, ν, phases, ϕ::JustRelax.RockRatio, args, rheology, air_phase, cutoff, fn::F) where {F}
-    return _compute_viscosity!(stokes, ν, phases, ϕ, args, rheology, air_phase, cutoff, fn)
-end
-
-function compute_viscosity!(::CUDABackendTrait, stokes, ν, phases, ϕ::JustRelax.RockRatio, args, rheology, air_phase, cutoff, fn::F) where {F}
     return _compute_viscosity!(stokes, ν, phases, ϕ, args, rheology, air_phase, cutoff, fn)
 end
 

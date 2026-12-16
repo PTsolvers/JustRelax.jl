@@ -6,7 +6,7 @@ Set `stokes.U` (displacement) to `stokes.V * dt` (velocity times the time step),
 """
 velocity2displacement!(stokes, dt) = velocity2displacement!(backend(stokes), stokes, dt)
 
-function velocity2displacement!(::CPUBackendTrait, stokes::JustRelax.StokesArrays, dt)
+function velocity2displacement!(::ModuleTrait, stokes::JustRelax.StokesArrays, dt)
     return _velocity2displacement!(stokes, dt)
 end
 
@@ -44,7 +44,7 @@ when `flow_bcs isa VelocityBoundaryConditions` (velocity is already the primary 
 """
 displacement2velocity!(stokes, dt) = displacement2velocity!(backend(stokes), stokes, dt)
 
-function displacement2velocity!(::CPUBackendTrait, stokes::JustRelax.StokesArrays, dt)
+function displacement2velocity!(::ModuleTrait, stokes::JustRelax.StokesArrays, dt)
     return _displacement2velocity!(stokes, dt)
 end
 

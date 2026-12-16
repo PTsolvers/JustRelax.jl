@@ -46,6 +46,10 @@ import JustRelax: @timed_section, solve_begin!, solve_end!, reject_timer
 
 import JustPIC: numphases, nphases, PhaseRatios, update_phase_ratios!, cell_index
 
+# Backend tag and trait that the included sources dispatch on
+const ModuleBackend = AMDGPUBackend
+const ModuleTrait = AMDGPUBackendTrait
+
 __init__() = @init_parallel_stencil(AMDGPU, Float64, 2)
 
 include("../../common.jl")
@@ -232,21 +236,7 @@ function JR2D.flow_bcs!(
     return _flow_bcs!(bcs, @velocity(stokes))
 end
 
-function flow_bcs!(
-        ::AMDGPUBackendTrait, stokes::JustRelax.StokesArrays, bcs::VelocityBoundaryConditions
-    )
-    return _flow_bcs!(bcs, @velocity(stokes))
-end
-
 function JR2D.flow_bcs!(
-        ::AMDGPUBackendTrait,
-        stokes::JustRelax.StokesArrays,
-        bcs::DisplacementBoundaryConditions,
-    )
-    return _flow_bcs!(bcs, @displacement(stokes))
-end
-
-function flow_bcs!(
         ::AMDGPUBackendTrait,
         stokes::JustRelax.StokesArrays,
         bcs::DisplacementBoundaryConditions,
@@ -258,27 +248,15 @@ function JR2D.thermal_bcs!(::AMDGPUBackendTrait, thermal::JustRelax.ThermalArray
     return thermal_bcs!(thermal.T, bcs)
 end
 
-function thermal_bcs!(::AMDGPUBackendTrait, thermal::JustRelax.ThermalArrays, bcs)
-    return thermal_bcs!(thermal.T, bcs)
-end
-
 function JR2D.pureshear_bc!(
         ::AMDGPUBackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, εbg
     )
     return _pureshear_bc!(stokes, xci, xvi, εbg)
 end
 
-function pureshear_bc!(::AMDGPUBackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, εbg)
-    return _pureshear_bc!(stokes, xci, xvi, εbg)
-end
-
 function JR2D.simpleshear_bc!(
         ::AMDGPUBackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, γbg
     )
-    return _simpleshear_bc!(stokes, xci, xvi, γbg)
-end
-
-function simpleshear_bc!(::AMDGPUBackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, γbg)
     return _simpleshear_bc!(stokes, xci, xvi, γbg)
 end
 
@@ -308,22 +286,6 @@ function JR2D.compute_viscosity!(
     return _compute_viscosity!(stokes, ν, phase_ratios, ϕ, args, rheology, air_phase, cutoff, fn_viscosity)
 end
 
-function compute_viscosity!(::AMDGPUBackendTrait, stokes, ν, args, rheology, cutoff, fn_viscosity::F) where {F}
-    return _compute_viscosity!(stokes, ν, args, rheology, cutoff, fn_viscosity)
-end
-
-function compute_viscosity!(
-        ::AMDGPUBackendTrait, stokes, ν, phase_ratios, args, rheology, air_phase, cutoff, fn_viscosity::F
-    ) where {F}
-    return _compute_viscosity!(stokes, ν, phase_ratios, args, rheology, air_phase, cutoff, fn_viscosity)
-end
-
-function compute_viscosity!(
-        ::AMDGPUBackendTrait, stokes, ν, phase_ratios, ϕ::JustRelax.RockRatio, args, rheology, air_phase, cutoff, fn_viscosity::F
-    ) where {F}
-    return _compute_viscosity!(stokes, ν, phase_ratios, ϕ, args, rheology, air_phase, cutoff, fn_viscosity)
-end
-
 ## Stress
 function JR2D.tensor_invariant!(::AMDGPUBackendTrait, A::JustRelax.SymmetricTensor)
     return _tensor_invariant!(A)
@@ -333,15 +295,7 @@ function JR2D.accumulate_tensor!(::AMDGPUBackendTrait, II, A::JustRelax.Symmetri
     return _accumulate_tensor!(II, A, dt)
 end
 
-function accumulate_tensor!(::AMDGPUBackendTrait, II, A::JustRelax.SymmetricTensor, dt)
-    return _accumulate_tensor!(II, A, dt)
-end
-
 function JR2D.accumulate_vol!(::AMDGPUBackendTrait, EVol_pl, ε_vol_pl, dt)
-    return _accumulate_vol!(EVol_pl, ε_vol_pl, dt)
-end
-
-function accumulate_vol!(::AMDGPUBackendTrait, EVol_pl, ε_vol_pl, dt)
     return _accumulate_vol!(EVol_pl, ε_vol_pl, dt)
 end
 
@@ -398,11 +352,6 @@ function JR2D.shear2center!(::AMDGPUBackendTrait, A::JustRelax.SymmetricTensor)
     return nothing
 end
 
-function shear2center!(::AMDGPUBackendTrait, A::JustRelax.SymmetricTensor)
-    _shear2center!(A)
-    return nothing
-end
-
 function JR2D.vertex2center!(
         center::T,
         vertex::T;
@@ -442,17 +391,9 @@ function JR2D.velocity2displacement!(
     return _velocity2displacement!(stokes, dt)
 end
 
-function velocity2displacement!(::AMDGPUBackendTrait, stokes::JustRelax.StokesArrays, dt)
-    return _velocity2displacement!(stokes, dt)
-end
-
 function JR2D.displacement2velocity!(
         ::AMDGPUBackendTrait, stokes::JustRelax.StokesArrays, dt
     )
-    return _displacement2velocity!(stokes, dt)
-end
-
-function displacement2velocity!(::AMDGPUBackendTrait, stokes::JustRelax.StokesArrays, dt)
     return _displacement2velocity!(stokes, dt)
 end
 

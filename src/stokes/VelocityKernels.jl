@@ -151,18 +151,24 @@ end
 # ¼ Σ_{d < N} Σ_{f ∈ (I[d], I[d] + 1)} Σ_{r ∈ (I[N], I[N] + 1)} g(d, J, ∂ρg/∂xᵈ) around the normal face
 # above cell `I`, with `J` the index of the d-velocity at face f in cell row r.
 Base.@propagate_inbounds @inline function _fssa_horizontal(g::G, ρg, ϕ, di_center, _d::F, periodic, I::NTuple{N, Integer}) where {G, F, N}
-    rows = (I[N], wrap_next(I[N], size(ρg, N)))
+    r1, r2 = I[N], wrap_next(I[N], size(ρg, N))
+    # unrolled: a loop here makes Enzyme's GPU reverse cache it on the device heap (~1000× slower)
     terms = ntuple(Val(N - 1)) do d
         @inline
-        s = zero(eltype(ρg))
-        for f in (I[d], I[d] + 1), r in rows
-            Ic = ntuple(m -> m == d ? f : m == N ? r : I[m], Val(N))
-            ∂ρg = _fssa_face_gradient(ρg, ϕ, di_center, _d, periodic[d], d, Ic)
-            s += g(d, ntuple(m -> Ic[m] + (m != d), Val(N)), ∂ρg)
-        end
-        s
+        f1, f2, p = I[d], I[d] + 1, periodic[d]
+        _fssa_face_term(g, ρg, ϕ, di_center, _d, p, d, f1, r1, I) +
+            _fssa_face_term(g, ρg, ϕ, di_center, _d, p, d, f1, r2, I) +
+            _fssa_face_term(g, ρg, ϕ, di_center, _d, p, d, f2, r1, I) +
+            _fssa_face_term(g, ρg, ϕ, di_center, _d, p, d, f2, r2, I)
     end
     return sum(terms) / 4
+end
+
+# g(d, J, ∂ρg/∂xᵈ) at the d-face `f` in cell row `r`, `J` the index of its d-velocity.
+Base.@propagate_inbounds @inline function _fssa_face_term(g::G, ρg, ϕ, di_center, _d::F, periodic::Bool, d, f, r, I::NTuple{N, Integer}) where {G, F, N}
+    Ic = ntuple(m -> m == d ? f : m == N ? r : I[m], Val(N))
+    ∂ρg = _fssa_face_gradient(ρg, ϕ, di_center, _d, periodic, d, Ic)
+    return g(d, ntuple(m -> Ic[m] + (m != d), Val(N)), ∂ρg)
 end
 
 """

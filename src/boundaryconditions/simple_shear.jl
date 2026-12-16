@@ -44,7 +44,7 @@ function simpleshear_bc!(stokes::JustRelax.StokesArrays, xci, xvi, γbg, backend
     return simpleshear_bc!(stokes, xci, xvi, γbg)
 end
 
-function simpleshear_bc!(::CPUBackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, γbg)
+function simpleshear_bc!(::ModuleTrait, stokes::JustRelax.StokesArrays, xci, xvi, γbg)
     return _simpleshear_bc!(stokes, xci, xvi, γbg)
 end
 

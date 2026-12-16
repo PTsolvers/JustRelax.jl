@@ -20,12 +20,12 @@ Most model rheology needs **no** JustRelax change: define phases with GeoParams 
 1. **Pick the home.** Start from the closest existing family: `src/stokes/`, `src/variational_stokes/`, `src/DYREL/`, `src/thermal_diffusion/`, `src/rheology/` or `src/boundaryconditions/`. Code independent of both dimension and device goes in `src/common.jl` or a file it includes. Keep 2D and 3D entry points separate.
 2. **Write the kernels** to [kernel constraints](../../backends.md): `@parallel` / `@parallel_indices (I...)`, `@idx` launches, `@dxi`-style spacing access, MiniKernels helpers, GPU-safe, no scalar indexing. Copy the nearest existing kernel.
 3. **Wire numerical dispatch** ([API](../../api.md)): backend-dispatched entry
-   points forward through traits to shared implementations and applicable CUDA/
-   AMDGPU mirrors. Constructors, scalar helpers, and host-only utilities do not
-   all need this pattern. Prefer `kwargs...` + `flatten_solver_kwargs` for new
+   points dispatch on `ModuleTrait` (tagged constructors on `Type{ModuleBackend}`)
+   in shared code and reach the GPU modules through `src/ext/forwarding.jl`.
+   Constructors, scalar helpers, and host-only utilities do not all need this
+   pattern. Prefer `kwargs...` + `flatten_solver_kwargs` for new
    solver entry points; preserve existing callers.
-4. **Update all six module headers** ([backends](../../backends.md)). If shared code uses a name from the root `JustRelax` module or from JustPIC, make it available in every module that includes that shared code; check all six
-   headers for dimension-independent sources. Check with `rg -n <name> src/JustRelax_CPU.jl src/ext/*/*.jl`. A miss is a GPU-only `UndefVarError`.
+4. **Update the module imports** ([backends](../../backends.md)). If shared code uses a name from the root `JustRelax` module or from JustPIC, import it in `src/module_imports.jl`, which all six dimension modules include. Check with `rg -n <name> src/module_imports.jl src/JustRelax_CPU.jl ext/`. A miss is a GPU-only `UndefVarError`.
 5. **Include the files.** A new source file is included through `src/common.jl` or the appropriate solver
    source. Do not include it again in a GPU module if shared includes already reach it. Verify against each module's `include` lines.
 6. **Export** shared names in `src/common.jl`, cross-dimensional types in the root

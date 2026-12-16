@@ -15,7 +15,7 @@ function compute_shear_heating!(thermal, args...)
     return compute_shear_heating!(backend(thermal), thermal, args...)
 end
 
-function compute_shear_heating!(::CPUBackendTrait, thermal, stokes, rheology, dt)
+function compute_shear_heating!(::ModuleTrait, thermal, stokes, rheology, dt)
     ni = size(thermal.shear_heating)
     @parallel (@idx ni) compute_shear_heating_kernel!(
         thermal.shear_heating,
@@ -41,7 +41,7 @@ end
 end
 
 function compute_shear_heating!(
-        ::CPUBackendTrait, thermal, stokes, phase_ratios::JustPIC.PhaseRatios, rheology, dt
+        ::ModuleTrait, thermal, stokes, phase_ratios::JustPIC.PhaseRatios, rheology, dt
     )
     ni = size(thermal.shear_heating)
     @parallel (@idx ni) compute_shear_heating_kernel!(

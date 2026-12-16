@@ -156,7 +156,7 @@ function compute_viscosity!(
     return nothing
 end
 
-function compute_viscosity!(::CPUBackendTrait, stokes, ν, args, rheology, cutoff, fn_viscosity::F) where {F}
+function compute_viscosity!(::ModuleTrait, stokes, ν, args, rheology, cutoff, fn_viscosity::F) where {F}
     return _compute_viscosity!(stokes, ν, args, rheology, cutoff, fn_viscosity)
 end
 
@@ -279,7 +279,7 @@ function compute_viscosity!(
 end
 
 function compute_viscosity!(
-        ::CPUBackendTrait,
+        ::ModuleTrait,
         stokes::JustRelax.StokesArrays,
         ν,
         phase_ratios,

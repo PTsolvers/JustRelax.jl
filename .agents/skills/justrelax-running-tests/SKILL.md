@@ -32,7 +32,7 @@ Start from what changed. File names are descriptive, so treat the table as a sta
 | `src/IO/` | `test_IO`, `test_IO_MPI` |
 | Halo exchange, global reductions, lithostatic pressure | `test_periodic_boundary_conditions_MPI`, `test_lithostatic_pressure2D_MPI`, `test_lithostatic_pressure3D_MPI`, `test_diffusion2D_multiphase_MPI`, `test_shearband2D_MPI` |
 | Convection / thermo-mechanical regressions | `test_Blankenbach`, `test_VanKeken` |
-| `ext/`, `src/ext/` | the same tests on the device (see Backends) |
+| `ext/`, `src/ext/forwarding.jl` | the same tests on the device (see Backends) |
 
 ## Step 2: Run one file
 

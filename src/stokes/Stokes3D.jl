@@ -432,6 +432,8 @@ function _solve!(
         end
     end
 
+    stokes.P .= θ # θ = P + plastic_overpressure
+
     av_time = wtime0 / (iter - 1)
 
     @parallel (@idx ni .+ 1) compute_vorticity!(

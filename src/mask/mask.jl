@@ -7,17 +7,6 @@ struct Mask{T} <: AbstractMask
     Mask(A::T) where {T <: AbstractArray} = new{T}(A)
 end
 
-Mask(ni::Vararg{Int, N}) where {N} = Mask(zeros(ni...))
-
-Mask(nx, ny, I, J) = Mask((nx, ny), (I, J))
-Mask(nx, ny, nz, I, J, K) = Mask((nx, ny, nz), (I, J, K))
-
-function Mask(ni::NTuple{N, Int}, inds::NTuple{N}) where {N}
-    m = zeros(ni...)
-    @views m[inds...] .= 1
-    return Mask(m)
-end
-
 Adapt.@adapt_structure Mask
 
 Base.@propagate_inbounds Base.getindex(m::Mask{T}, inds::Vararg{Int, N}) where {T, N} =
@@ -40,7 +29,7 @@ Base.length(m::Mask) = length(m.mask)
 Base.axes(m::Mask) = axes(m.mask)
 Base.eachindex(m::Mask) = eachindex(m.mask)
 Base.all(m::Mask) = all(isone, m.mask)
-Base.similar(m::Mask) = Mask(size(m)...)
+Base.similar(m::Mask) = Mask(zero(m.mask))
 
 @inline dims(::Mask{A}) where {A <: AbstractArray{T, N}} where {T, N} = N
 

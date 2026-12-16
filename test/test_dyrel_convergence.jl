@@ -65,8 +65,8 @@ function rheology(f; at_rest)
     end
 end
 
-# Runs the time steps `steps`, each `(dt, εbg, f)` in base units, and returns the iteration count
-# and convergence flag of every step and the last pressure increment per unit base time. With
+# Runs the time steps `steps`, each `(dt, εbg, f)` in base units, and returns the iteration count,
+# convergence flag and residual of every step, and the last pressure increment per unit base time. With
 # `pseudo_transient`, the steps use the pseudo-transient solver in place of DYREL. With `dirty`,
 # the `DYREL` object carries momentum and damping as if an earlier call had used it. `options` are
 # passed on to the solver.
@@ -99,7 +99,7 @@ function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_tra
     pt_stokes = PTStokesCoeffs((1.0, 1.0), (1.0, 1.0) ./ ni; ϵ_rel = ϵ, CFL = 0.75 / √2.1)
     dyrel = DYREL(backend, stokes, rheo, phase_ratios, grid.di, dt1 * f1; ϵ)
     dirty && foreach(A -> fill!(A, 1.0), (dyrel.dVxdτ, dyrel.dVydτ, dyrel.dVx, dyrel.dVy, dyrel.cVx, dyrel.cVy, dyrel.Rx0, dyrel.Ry0))
-    iters, converged, ΔP_dt = Int[], Bool[], nothing
+    iters, converged, errs, ΔP_dt = Int[], Bool[], Float64[], nothing
     for (dt, εbg, f) in steps
         if f != f_now
             # change of units at a step: stresses keep their values, velocities scale below
@@ -128,9 +128,10 @@ function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_tra
         end
         push!(iters, out.iter)
         push!(converged, out.converged)
+        push!(errs, pseudo_transient ? NaN : out.err)
         ΔP_dt = (Array(stokes.P) .- P0) ./ dt
     end
-    return (; iters, converged, ΔP_dt, P = Array(stokes.P), Vx = Array(stokes.V.Vx) .* f_now)
+    return (; iters, converged, errs, ΔP_dt, P = Array(stokes.P), Vx = Array(stokes.V.Vx) .* f_now)
 end
 
 relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
@@ -214,6 +215,18 @@ end
         @test a.iters == b.iters
         @test b.P == a.P
         @test b.Vx == a.Vx
+    end
+
+    # A solve that stops at a limit reports the residual of the fields it returns. With
+    # iterMax_PH = 0 the solve only measures the residual of the initial fields; one pass then
+    # lowers it, which a residual taken at the start of that pass would not show.
+    @testset "unconverged solve reports the final residual" begin
+        r0 = @suppress run_steps(igg, steps[1:1]; options = (; iterMax_PH = 0))
+        r1 = @suppress run_steps(igg, steps[1:1]; options = (; iterMax_PH = 1))
+        @test r0.iters[1] == 0
+        @test r1.iters[1] > 0
+        @test !r1.converged[1]
+        @test r1.errs[1] < 0.5 * r0.errs[1]
     end
 
     @testset "field at rest" begin

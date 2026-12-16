@@ -180,6 +180,7 @@ function _solve!(
                     norm_∇V[end]
                 )
             end
+            isnan(err) && error("NaN(s)")
         end
 
         if igg.me == 0 && (rel_err < ϵ_rel || (err < ϵ_abs))

@@ -12,7 +12,7 @@ using Enzyme
 """
     enzyme_compute_∇V_strain_rate_RP!(
         stokes, adjoint, dyrel, rheology, phase_ratios, ϕ::RockRatio, _di, ni, dt, args;
-        do_strain_rate=true, air_phase=0,
+        air_phase=0,
     )
 
 `adjoint.ε` and `adjoint.R.RP` seed the strain-rate and pressure-residual outputs of the masked
@@ -31,7 +31,6 @@ function enzyme_compute_∇V_strain_rate_RP!(
         ni,
         dt,
         args;
-        do_strain_rate = true,
         air_phase::Integer = 0,
     )
     ΔT = haskey(args, :ΔT) ? args.ΔT : nothing
@@ -61,7 +60,7 @@ function enzyme_compute_∇V_strain_rate_RP!(
             ΔT => nothing,
             melt_fraction => nothing,
             dt => nothing,
-            do_strain_rate => nothing,
+            true => nothing, # do_strain_rate
         ),
     )
     return nothing
@@ -574,43 +573,12 @@ end
 # The buoyancy adjoints collect the residual's ρg seeds, so they start from zero on every pass.
 zero_buoyancy_adjoint!(adjoint) = foreach(A -> fill!(A, 0.0), (adjoint.dρgx, adjoint.ρ))
 
-"""
-    enzyme_compute_ρg!(ρg, adjoint, phases, rheology, args, ni; air_phase=0)
-
-Differentiate the same pointwise buoyancy function used by the forward solver.
-`adjoint.dρgx` and `adjoint.ρ` seed the horizontal and vertical buoyancy outputs through
-`DuplicatedNoNeed`. The resulting pressure derivative accumulates in `adjoint.P`, which is
-annotated `Duplicated` as a temporary Enzyme workaround (see `ReadOnlyShadow`).
-"""
-function enzyme_compute_ρg!(
-        ρg, adjoint, phases, rheology, args, ni; air_phase::Integer = 0
-    )
-    # the forward does not update ρg for a constant density (`update_ρg!`), so ρg(P) has no derivative
-    isconstant(rheology) isa ConstantDensityTrait && return nothing
-    args_without_P, P = split_pressure_arg(args)
-    isnothing(P) && return nothing
-    enzyme_reverse_pointwise!(
-        compute_ρg_kernel_point!,
-        ni,
-        (
-            ρg => (adjoint.dρgx, adjoint.ρ),
-            phases.center => nothing,
-            rheology => nothing,
-            args_without_P => nothing,
-            # Temporary: `Duplicated` instead of `DuplicatedNoNeed` (see `ReadOnlyShadow`).
-            P => ReadOnlyShadow(adjoint.P),
-            air_phase => nothing,
-            ni => nothing,
-        ),
-    )
-    return nothing
-end
-
 # ρg reads only the pressure of its own cell, so ∂ρg/∂P is diagonal, one value per cell and
 # component, and fixed during an adjoint solve. Computed once by forward mode, a sweep applies
 # it as P̄ += ∂ρg/∂P · ρ̄g instead of reversing the buoyancy kernel. `nothing` when ρg does not
-# depend on P, as in `enzyme_compute_ρg!`.
+# depend on P.
 function buoyancy_pressure_tangent(ρg, phases, rheology, args, ni; air_phase::Integer = 0)
+    # the forward does not update ρg for a constant density (`update_ρg!`), so ρg(P) has no derivative
     isconstant(rheology) isa ConstantDensityTrait && return nothing
     args_without_P, P = split_pressure_arg(args)
     isnothing(P) && return nothing

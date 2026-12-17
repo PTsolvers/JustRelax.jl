@@ -227,11 +227,8 @@ end
         s = setup(ni, flow_bcs_cases.free_slip, rheologies.viscoelastic)
         (; stokes, adjoint, phase_ratios, ρg, args, rheology) = s
         forward!() = JR2K.update_ρg!(ρg, phase_ratios, rheology, args)
-        reverse!() = JR2K.enzyme_compute_ρg!(ρg, adjoint, phase_ratios, rheology, args, ni)
         inputs = (stokes.P => adjoint.P,)
         outputs = (ρg[1] => adjoint.dρgx, ρg[2] => adjoint.ρ)
-        Jv_w, v_JTw = dot_product_test(forward!, reverse!, inputs, outputs, (stokes, ρg), (adjoint,))
-        @test Jv_w ≈ v_JTw rtol = 1.0e-7
         # the adjoint sweep applies ∂ρg/∂P computed once per solve
         tangent = JR2K.buoyancy_pressure_tangent(ρg, phase_ratios, rheology, args, ni)
         @test !isnothing(tangent)
@@ -525,10 +522,9 @@ end
 end
 
 @testset "Adjoint penalty parameters" begin
-    @test JR2K.adjoint_penalty_factor(:local, 2.0) == 2.0
-    @test_throws ArgumentError JR2K.adjoint_penalty_factor(:global, 20.0)
+    @test JR2K.adjoint_penalty_factor(2.0) == 2.0
     for factor in (0, -1, Inf, NaN, "20")
-        @test_throws ArgumentError JR2K.adjoint_penalty_factor(:local, factor)
+        @test_throws ArgumentError JR2K.adjoint_penalty_factor(factor)
     end
     for air in (false, true), bulk in (2.5, Inf), bcs in (flow_bcs_cases.free_slip, flow_bcs_cases.periodic_x)
         (; stokes, adjoint, dyrel, ϕ, ni) = setup((6, 5), bcs, rheologies.viscoelastic; air)

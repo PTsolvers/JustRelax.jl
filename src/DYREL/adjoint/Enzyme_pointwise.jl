@@ -138,9 +138,9 @@ end
 @inline annotate(x, ::Nothing) = Enzyme.Const(x)
 
 # Temporary fix for an Enzyme bug (0.13.199–0.13.216): a read-only input annotated
-# `DuplicatedNoNeed` crashes reverse mode when the kept primal write reads it, e.g. a tuple
-# output such as `ρg`. Wrap the shadow of such inputs to annotate them `Duplicated`; remove
-# once Enzyme is fixed (reproducer: test/mwe_enzyme_reverse_duplicatednoneed.jl).
+# `DuplicatedNoNeed` crashes reverse mode when the kept primal write reads it, as η and P in
+# the frozen stress pullback. Wrap the shadow of such inputs to annotate them `Duplicated`;
+# remove once Enzyme is fixed.
 struct ReadOnlyShadow{A}
     dx::A
 end

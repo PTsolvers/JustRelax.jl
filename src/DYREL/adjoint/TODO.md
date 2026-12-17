@@ -186,8 +186,8 @@ viscosity depends on P only, in both solvers; without the fix the gradient was o
 ## P4 — Cleanup
 
 12. ⬜ Remove the `ReadOnlyShadow` workaround (`Duplicated` instead of `DuplicatedNoNeed`) once
-    the Enzyme bug is fixed upstream (issue drafted; reproducer
-    `test/mwe_enzyme_reverse_duplicatednoneed.jl`).
+    the Enzyme bug is fixed upstream. Only the frozen stress pullback still needs it
+    (`read_only`); the buoyancy reverse that also did was removed.
 13. ✅ Vertex→center gradient fold (`combine_center_vertex_gradient_kernel!`) maps boundary vertex 1
     to cells 1 and 2, while the forward `clamped_indices` reads cell 1 only. Not a bug: the fold
     is the transpose of `center2vertex!` (boundary vertices copy the interior neighbor), checked

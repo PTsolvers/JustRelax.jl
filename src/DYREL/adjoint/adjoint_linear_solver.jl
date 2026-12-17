@@ -169,7 +169,7 @@ end
 
 #### Flexible GMRES on the full adjoint system
 
-# Krylov acceleration of the Powell–Hestenes passes: restarted FGMRES on the full system
+# Krylov acceleration of the pressure passes: restarted FGMRES on the full system
 # A (λV, λP) = b, right-preconditioned by one pass (`inner_solve!` for `sweeps` sweeps, then the
 # λP update) applied to the Krylov vector. The λP update scales r_P by harm(η, ηb) + γ, the
 # cellwise inverse Schur complement of the penalized system, so that γ only has to condition the inner
@@ -231,7 +231,7 @@ function adjoint_fgmres!(
         err_prev = err
         # true residual b − A x of the iterate, which is then also λ
         foreach(copyto!, (λVi..., λP), x)
-        err, _ = outer_error!(cycle, iter)
+        err = outer_error!(cycle, iter)
         iter += 1
         err < ϵ && (converged = true; break)
         iter ≥ total_iterMax && break

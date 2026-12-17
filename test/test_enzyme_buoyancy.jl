@@ -122,9 +122,7 @@ end
     end
 end
 
-# Several pressure-dependent density phases in one cell crash Enzyme 0.13.199–0.13.216 when the
-# pressure is annotated `DuplicatedNoNeed` (`Failed to materialize symbols`, then signal 11),
-# so this test fails by crashing if the `ReadOnlyShadow` workaround is removed too early.
+# Several pressure-dependent density phases in one cell, with and without a weightless air phase.
 @testset "Multiphase pressure-dependent buoyancy adjoint" begin
     ni = (3, 2)
     phases = PhaseRatios(JustPIC.CPU, 3, ni)
@@ -136,7 +134,7 @@ end
     seedy = reshape(cos.(1:prod(ni)), ni)
     pt_density(p) = PT_Density(; ρ0 = 2.0 + p, α = 0.1, β = 0.1 * p, T0 = 0.2, P0 = 0.1)
     cases = (
-        # all phases pressure dependent, as in test/mwe_enzyme_reverse_pt_density.jl
+        # all phases pressure dependent
         (; densities = ntuple(pt_density, 3), gravity = DippingGravity(40.0, 0.0, 1.4), air_phase = 0),
         # rock phases pressure dependent and a weightless air phase dropped from the average
         (;
@@ -158,7 +156,8 @@ end
         adjoint = AdjointStokesArrays(CPUBackend, ni)
         adjoint.dρgx .= seedx
         adjoint.ρ .= seedy
-        JustRelax2D.enzyme_compute_ρg!(ρg, adjoint, phases, rheology, args, ni; air_phase)
+        tangent = JustRelax2D.buoyancy_pressure_tangent(ρg, phases, rheology, args, ni; air_phase)
+        JustRelax2D.apply_buoyancy_tangent!(adjoint, tangent)
         @test P == P_initial
         @test any(!iszero, adjoint.P)
         for I in CartesianIndices(P)

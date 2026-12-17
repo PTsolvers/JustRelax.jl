@@ -18,15 +18,14 @@ iteration state in `stokes_ad`; the forward DYREL state is not modified.
 
 `kwargs` are the forward solve's iteration controls merged with `adjoint_kwargs` of
 `solve_VariationalDYREL!` (`adjoint_solver_options`): any of `ϵ`, `total_iterMax`, `nout`,
-`verbose_PH`, `pressure_relaxation`, `penalty_scaling`, `penalty_factor`, `precond_sweeps` and
-`restart`. Options not given are those of the forward solve; `ϵ` defaults to the `ϵ` of `dyrel`.
+`verbose_PH`, `pressure_relaxation`, `penalty_factor`, `precond_sweeps` and `restart`. Options not given are those of the forward solve; `ϵ` defaults to the `ϵ` of `dyrel`.
 
 - The full adjoint system is solved with restarted flexible GMRES, restarted every `restart`
   Krylov steps (default `30`; `verbose_PH` logs each cycle) and preconditioned by one pressure
   pass of `precond_sweeps` inner sweeps (default `300`) with a Schur-scaled pressure step. A
   cycle that does not halve the error doubles the pass length, up to 16 times `precond_sweeps`.
 - The adjoint penalty is rebuilt from the local converged viscosity, scaled by `penalty_factor`
-  (default `20.0`); `penalty_scaling` must be `:local`.
+  (default `20.0`).
 - Each pressure pass iterates on its velocity system with damped dynamic relaxation, the
   iteration of the forward solver. It is scaled by the diagonal of the adjoint operator, probed
   once per solve by about 50 reverse sweeps, and takes its step from λmax of the scaled operator,
@@ -63,15 +62,13 @@ function solve_VariationalDYREL_adjoint!(
         viscosity_cutoff = (-Inf, Inf),
         linear_viscosity = false,
         ϵ = nothing,
-        penalty_scaling = :local,
         penalty_factor = 20.0,
         precond_sweeps = 300,
         restart = 30,
-        kwargs...,
     ) where {N}
     t0 = time_ns()
     # FGMRES preconditions the pressure step by the Schur scaling, so it wants a small penalty
-    factor = adjoint_penalty_factor(penalty_scaling, penalty_factor)
+    factor = adjoint_penalty_factor(penalty_factor)
     dim = Val(N)
     # Differentiate the unrelaxed plastic multiplier: at convergence λ equals its trial value,
     # and holding the relaxed history constant would scale the plastic tangent by the relaxation.
@@ -222,7 +219,7 @@ function solve_VariationalDYREL_adjoint!(
         isnan(err) && error("NaN detected in outer loop")
         err > 1.0e10 && error("Kaboom! Error > 1e10 in outer loop")
         isnan(err0[]) && (err0[] = err)
-        return err, errV
+        return err
     end
 
     ϵ = something(ϵ, dyrel.ϵ)

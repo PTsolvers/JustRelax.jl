@@ -15,8 +15,8 @@ function initialize_adjoint_iteration!(adjoint, ni)
 end
 
 const ADJOINT_SOLVER_OPTIONS = (
-    :ϵ, :total_iterMax, :nout, :verbose_PH, :pressure_relaxation, :penalty_scaling,
-    :penalty_factor, :precond_sweeps, :restart,
+    :ϵ, :total_iterMax, :nout, :verbose_PH, :pressure_relaxation, :penalty_factor,
+    :precond_sweeps, :restart,
 )
 
 # Iteration controls of the adjoint solve: those of the forward solve, overridden by
@@ -33,8 +33,7 @@ end
 
 # The local numerical penalty leaves the physical bulk viscosity and the constitutive tangent
 # unchanged.
-function adjoint_penalty_factor(scaling, factor)
-    scaling === :local || throw(ArgumentError("penalty_scaling must be :local"))
+function adjoint_penalty_factor(factor)
     factor isa Real && isfinite(factor) && factor > 0 ||
         throw(ArgumentError("penalty_factor must be finite and positive"))
     return factor
@@ -69,10 +68,11 @@ end
     adjoint_dyrel!(stokes_ad, dyrel)
 
 Return the adjoint's own `DYREL` state, kept in `stokes_ad` between adjoint solves, so that the
-forward `dyrel` is never modified. The operator — penalty, bulk viscosity, preconditioner and
-eigenvalue bounds — and the scalar parameters are those of the forward `dyrel` at the current
-state. The damping carries over from the previous adjoint solve; the first solve starts from the
-forward damping. The pseudo-velocity history starts at zero.
+forward `dyrel` is never modified. It takes the bulk viscosity and the scalar parameters of the
+forward `dyrel`; the adjoint solve sets its own penalty, diagonal, eigenvalue bound and
+pseudo-time steps (`configure_adjoint_penalty!`, `probed_step!`). The damping carries over from
+the previous adjoint solve; the first solve starts from the forward damping. The
+pseudo-velocity history starts at zero.
 """
 function adjoint_dyrel!(stokes_ad, dyrel::JustRelax.DYREL)
     names = fieldnames(JustRelax.DYREL)
@@ -86,7 +86,7 @@ function adjoint_dyrel!(stokes_ad, dyrel::JustRelax.DYREL)
         A isa AbstractArray || return A
         reuse || return copy(A)
         B = getfield(previous, name)
-        name in (:cVx, :cVy, :cVz) || copyto!(B, A)
+        name === :ηb && copyto!(B, A)
         return B
     end
     adjoint = JustRelax.DYREL(fields...)

@@ -248,14 +248,14 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         state = coupled.stokes_ad.solver.dyrel
         @test state isa JustRelax.DYREL
         @test state.cVx !== coupled.dyrel.cVx
-        # a later adjoint solve keeps the adjoint damping and takes the current forward operator
+        # a later adjoint solve keeps the adjoint damping and takes the current bulk viscosity
         fill!(state.cVx, 7.0)
-        fill!(coupled.dyrel.Dx, 3.0)
+        fill!(coupled.dyrel.ηb, 3.0)
         next = JustRelax2D.adjoint_dyrel!(coupled.stokes_ad, coupled.dyrel)
         @test next.cVx === state.cVx
         @test all(==(7.0), Array(next.cVx))
-        @test all(==(3.0), Array(next.Dx))
-        @test next.Dx !== coupled.dyrel.Dx
+        @test all(==(3.0), Array(next.ηb))
+        @test next.ηb !== coupled.dyrel.ηb
     end
 
     @testset "local adjoint penalty, $field" for field in (:Vy, :P)
@@ -263,7 +263,7 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         baseline = @suppress sinking_block(igg; observation, adjoint = true)
         local_result = @suppress sinking_block(
             igg; observation, adjoint = true,
-            adjoint_kwargs = (; penalty_scaling = :local, penalty_factor = 20.0),
+            adjoint_kwargs = (; penalty_factor = 20.0),
         )
         @test local_result.J == baseline.J
         @test local_result.η == baseline.η
@@ -339,6 +339,7 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         @test options((;)) == forward
         @test options((; nout = 10, ϵ = 1.0e-6)) == (; forward..., nout = 10, ϵ = 1.0e-6)
         @test_throws ArgumentError options((; outer_solver = :ph))
+        @test_throws ArgumentError options((; penalty_scaling = :local))
         @test_throws ArgumentError options((; viscosity_cutoff = (1, 2)))
         @test_throws ArgumentError options([:nout => 10])
     end

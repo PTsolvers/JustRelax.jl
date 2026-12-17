@@ -92,7 +92,9 @@ thermal expansion, the physical continuity residual has the form
 RP = -(P - P0)/(K dt) - div(v) + Q/dt [+ α ΔT/dt].
 ```
 
-The incompressible overload omits the pressure-storage term. `Q` is a per-step
+The incompressible overload omits the pressure-storage term. With
+`dt = Inf`, plastic pressure corrections are skipped: test `isinf(K * dt)`, not
+`isinf(K)`, or `Inf * 0` gives NaN. `Q` is a per-step
 volumetric fraction source here, not already a rate. See
 [PressureKernels.jl](../src/stokes/PressureKernels.jl) for actual overloads, the
 ghosted `ΔT` contract, material lookup, and pseudo-transient update. Do not reuse
@@ -210,7 +212,9 @@ and boundary closure, not with a uniform-grid claim.
 
 Ghost/physical boundary conditions, periodic seam wrapping, clamped interpolation,
 and MPI halos complete the stencil. A clamped material average is not a field
-boundary condition. Masked differences in
+boundary condition. Viscosity averages at shear nodes on a wall extrapolate the cell values to
+the wall (`wall_sum`, [StressKernels.jl](../src/stokes/StressKernels.jl)); clamping alone is
+first order there. Masked differences in
 [variational MiniKernels.jl](../src/variational_stokes/MiniKernels.jl) difference
 the sampled products `ϕ A`, so in general `D(ϕ A) != ϕ D(A)`. Preserve both the
 weight's location and active-row policy. WENO advection in

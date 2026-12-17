@@ -113,7 +113,9 @@ function stokes_case(backend, n, iterations, ::Type{T}, dims::Val{D}) where {T, 
         (; stokes, pt_stokes, grid, flow_bcs, ρg, moduli) = state
         out = JR.solve!(
             stokes, pt_stokes, grid, flow_bcs, ρg, moduli..., one(T), IGG_HANDLE[];
-            kwargs = (; iterMax = iterations - 1, nout = NO_RESIDUAL_CHECK, verbose = false),
+            kwargs = (;
+                iterMax = iterations - 1, nout = NO_RESIDUAL_CHECK, verbose = false,
+            ),
         )
         state.iterations[] = out.iter
         return state

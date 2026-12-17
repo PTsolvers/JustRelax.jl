@@ -1,35 +1,8 @@
-using ParallelStencil.FiniteDifferences2D # this is needed because the viscosity and density functions live outside JustRelax scope
-using JLD2
+using ParallelStencil.FiniteDifferences2D # this is needed because the density function lives outside JustRelax scope
+using GeoParams, JLD2
 
 # include plotting and error related functions
 include("vizSolCx.jl")
-
-@parallel function smooth!(
-        A2::AbstractArray{T, 2}, A::AbstractArray{T, 2}, fact::Real
-    ) where {T}
-    @inn(A2) = @inn(A) + 1.0 / 4.1 / fact * (@d2_xi(A) + @d2_yi(A))
-    return nothing
-end
-
-function solCx_viscosity(xci, ni, di; Δη = 1.0e6)
-    xc, yc = xci
-    # make grid array (will be eaten by GC)
-    x = PTArray(backend)([xci for xci in xc, _ in yc])
-    η = @zeros(ni...)
-
-    _viscosity(x, Δη) = ifelse(x ≤ 0.5, 1.0e0, Δη)
-
-    @parallel function viscosity(η, x)
-
-        @all(η) = _viscosity(@all(x), Δη)
-        return nothing
-    end
-
-    # compute viscosity
-    @parallel viscosity(η, x)
-
-    return η
-end
 
 function solCx_density(xci, ni, di)
     xc, yc = xci
@@ -87,31 +60,17 @@ function solCx(
     pt_stokes = PTStokesCoeffs(li, di; CFL = 1 / √2.1, ϵ_abs = 1.0e-8, ϵ_rel = 1.0e-9)
 
     ## Setup-specific parameters and fields
-    (; η) = stokes.viscosity
-    η .= solCx_viscosity(xci, ni, di; Δη = Δη) # viscosity field
+    # two phases carry the viscosity jump
+    rheology = ntuple(
+        k -> SetMaterialParams(; Phase = k, CompositeRheology = CompositeRheology((LinearViscous(; η = (1.0, Δη)[k]),))), 2
+    )
+    phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
+    solCx_phases!(phase_ratios, grid; binary_centers = true)
+    compute_viscosity!(stokes, phase_ratios, (; T = @zeros(ni .+ 2...), P = stokes.P, dt = Δt), rheology, (-Inf, Inf))
     ρ = solCx_density(xci, ni, di)
-    fy = ρ .* g
-    ρg = @zeros(ni...), fy
-    dt = 1
+    ρg = @zeros(ni...), ρ .* g
     G = @fill(Inf, ni...)
     K = @fill(Inf, ni...)
-
-    # smooth viscosity jump (otherwise no convergence for Δη > ~15)
-    η2 = deepcopy(η)
-    for _ in 1:5
-        @hide_communication (4, 4, 0) begin
-            @parallel smooth!(η2, η, 1.0)
-            update_halo!(η2, η)
-        end
-        @views η2[1, :] .= η2[2, :]
-        @views η2[end, :] .= η2[end - 1, :]
-        @views η2[:, 1] .= η2[:, 2]
-        @views η2[:, end] .= η2[:, end - 1]
-        η, η2 = η2, η # swap
-    end
-    # the swap leaves the last pass in a temporary that is not the stokes array;
-    # copy it back so the solve actually uses all 5 passes
-    stokes.viscosity.η .= η
 
     ## Boundary conditions
     flow_bcs = VelocityBoundaryConditions(;
@@ -132,7 +91,7 @@ function solCx(
             ρg,
             K,
             G,
-            0.1,
+            Δt,
             igg;
             kwargs = (
                 iterMax = 500.0e3,
@@ -149,18 +108,20 @@ function solCx(
     return (ni = ni, xci = xci, xvi = xvi, li = li, di = di), stokes, iters, ρ
 end
 
+# `solve!` averages the center viscosity arithmetically to the vertices: the velocity converges
+# at second order on odd grids, whose middle column is weak, and at first order on even grids.
 function multiple_solCx(; Δη = 1.0e6, nrange::UnitRange = 6:10)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
-        nx = ny = 2^i - 1
-        geometry, stokes, = solCx(Δη; nx = nx, ny = ny, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
-        L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; order = 1, Δη = Δη)
+        nx = ny = 2^i
+        geometry, stokes, = solCx(Δη; nx, ny, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
+        L2_vxi, L2_vyi, L2_pi = solcx_error(geometry, stokes; order = 1, Δη)
         push!(L2_vx, L2_vxi)
         push!(L2_vy, L2_vyi)
         push!(L2_p, L2_pi)
     end
 
-    nx = @. 2^nrange - 1
+    nx = @. 2^nrange
     h = @. (1 / nx)
 
     # Plotting

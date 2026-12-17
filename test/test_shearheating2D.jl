@@ -168,6 +168,7 @@ function Shearheating2D(; nx = 32, ny = 32)
             igg;
             kwargs = (;
                 iterMax = 75.0e3,
+                allow_unconverged = false,
                 nout = 1.0e3,
                 viscosity_cutoff = (-Inf, Inf),
             )

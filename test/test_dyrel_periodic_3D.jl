@@ -163,6 +163,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
             kwargs = (;
                 verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, nout = 50,
                 rel_drop = 1.0e-2, linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
+                allow_unconverged = false,
             )
         )
 
@@ -217,6 +218,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
                 kwargs = (;
                     verbose_PH = false, verbose_DR = false, iterMax = 100.0e3, nout = 50,
                     rel_drop = 1.0e-3, linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
+                    allow_unconverged = false,
                 )
             )
             return (

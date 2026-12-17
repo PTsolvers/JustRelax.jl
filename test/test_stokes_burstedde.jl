@@ -36,7 +36,7 @@ function check_convergence_case1()
     L2_p, L2_vx, L2_vy, L2_vz = last(errors)
     order = log2.(first(errors) ./ last(errors))
 
-    return all(order[2:end] .> 1.4) && max(L2_vx, L2_vy, L2_vz) < 3.0e-2 && L2_p < 2.0e-1
+    return all(order[2:end] .> 1.9) && order[1] > 1.2 && max(L2_vx, L2_vy, L2_vz) < 1.0e-2 && L2_p < 5.0e-2
 end
 
 @testset "Burstedde" begin

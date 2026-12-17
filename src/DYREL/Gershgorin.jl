@@ -30,6 +30,7 @@ directions. Passing `dt = 0` is a no-op.
 function apply_free_surface_diagonal!(Dy::AbstractArray{<:Any, 2}, λmaxVy, ρgy, di_center, dt, periodic = (false, false))
     ni = size(Dy)
     @parallel (@idx ni) _apply_free_surface_diagonal_2D!(Dy, λmaxVy, ρgy, di_center, dt, periodic)
+    exchange_seam_bounds!(Dy, λmaxVy)
     return nothing
 end
 
@@ -50,6 +51,7 @@ end
 function apply_free_surface_diagonal!(Dz::AbstractArray{<:Any, 3}, λmaxVz, ρgz, di_center, dt, periodic = (false, false, false))
     ni = size(Dz)
     @parallel (@idx ni) _apply_free_surface_diagonal_3D!(Dz, λmaxVz, ρgz, di_center, dt, periodic)
+    exchange_seam_bounds!(Dz, λmaxVz)
     return nothing
 end
 
@@ -210,6 +212,20 @@ function Gershgorin_Stokes3D_SchurComplement!(Dx, Dy, Dz, λmaxVx, λmaxVy, λma
         dt,
         nothing, 0, nothing, dt,
     )
+    exchange_seam_bounds!(Dx, Dy, Dz, λmaxVx, λmaxVy, λmaxVz)
+    return nothing
+end
+
+# The bound of a face next to a rank's local edge reads viscosities (and, with the free-surface
+# stabilization, densities) beyond that edge, which the rank evaluates one-sided, while the
+# neighbor computes the same face from the full stencil. Take such faces from the neighbor;
+# otherwise the two copies of a shared face relax with different pseudo-time steps. Overlap-1
+# directions carry no halo and are skipped. A single rank has no seam, and its arrays need not
+# match the global grid it initialized.
+function exchange_seam_bounds!(A...)
+    if ImplicitGlobalGrid.grid_is_initialized() && ImplicitGlobalGrid.global_grid().nprocs > 1
+        update_halo!(A...)
+    end
     return nothing
 end
 

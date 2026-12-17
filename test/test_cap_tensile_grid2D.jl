@@ -107,7 +107,7 @@ function tensile_box(; with_cap::Bool, solver = :pt, Pf = 0.0, nx = 32, ny = 32,
     update_halo!(@velocity(stokes)...)
 
     local iters
-    kwargs = (verbose = false, iterMax = 50.0e3, nout = 1.0e3, viscosity_cutoff = (-Inf, Inf))
+    kwargs = (verbose = false, iterMax = 50.0e3, nout = 1.0e3, viscosity_cutoff = (-Inf, Inf), allow_unconverged = false)
     for _ in 1:nsteps
         # the single-phase path goes through `compute_τ_nonlinear!`, the multiphase one
         # through `update_stresses_center_vertex_ps!`; both must record the opening
@@ -121,7 +121,7 @@ function tensile_box(; with_cap::Bool, solver = :pt, Pf = 0.0, nx = 32, ny = 32,
             solve_VariationalStokes!(stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, ϕ, rheology, args, dt, igg; kwargs)
         elseif solver === :dyrel
             dyrel = JustRelax2D.DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-6)
-            solve_DYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg; kwargs = (; verbose_PH = false, verbose_DR = false))
+            solve_DYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg; kwargs = (; verbose_PH = false, verbose_DR = false, allow_unconverged = false))
         else
             error("unknown solver $solver")
         end

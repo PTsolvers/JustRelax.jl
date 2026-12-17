@@ -2,7 +2,7 @@
 #
 # `η` and `ηv` are computed at every cell and vertex, including those a `ϕ::RockRatio` masks out
 # of the momentum equations: the 2D vertex stress and the Gershgorin bound read `ηv` at every valid
-# vertex, and the 3D edge stress interpolates the surrounding centers with `harm_clamped`. At a
+# vertex, and the 3D edge stress interpolates the surrounding centers with `harm_inv_clamped`. At a
 # free surface a valid edge routinely has masked-out centers among them, and a harmonic mean is
 # set by its smallest entry, so a stale value at one of those centers would set the interface
 # viscosity.

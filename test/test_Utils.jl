@@ -215,9 +215,15 @@ end
         @test_throws "the norm of Rx includes no entries" free_count_mpi(free, free, "Rx")
 
         # a velocity of 1e-10 m/s sets the continuity scale; only a field at rest falls to the floor
-        @test continuity_velocity_scale(1.0e-10, 1.0e8, 1.0e5, 1.0e22, 1.0e-6) == 1.0e-10
-        @test 0 < continuity_velocity_scale(0.0, 1.0e8, 1.0e5, 1.0e22, 1.0e-6) < 1.0e-16
-        @test_throws "the velocity scale of the residual check is NaN" continuity_velocity_scale(NaN, 1.0, 1.0, 1.0, 1.0e-6)
+        @test continuity_velocity_scale(1.0e-10, 1.0e8, 1.0e5, 10.0, 1.0e22, 1.0e-6) == 1.0e-10
+        @test 0 < continuity_velocity_scale(0.0, 1.0e8, 1.0e5, 10.0, 1.0e22, 1.0e-6) < 1.0e-16
+        # a pressure update of half an ulp, the smallest that changes P = 1, reads below ϵ at any resolution
+        for n in (32, 64, 512, 4096)
+            pt = PTStokesCoeffs((1.0, 1.0), (1 / n, 1 / n))
+            ∇V = eps() / 2 * pt.θ_dτ / pt.r
+            @test ∇V / continuity_velocity_scale(0.0, 1.0, 1.0, n, 1.0, 1.0e-11) < 1.0e-11
+        end
+        @test_throws "the velocity scale of the residual check is NaN" continuity_velocity_scale(NaN, 1.0, 1.0, 10.0, 1.0, 1.0e-6)
         @test_throws "the stress scale of the residual check is NaN" stress_scale(NaN, 1.0, 10.0, 1.0e-6)
         # the inner tolerance follows the momentum error alone, floored at ϵ
         @test dyrel_inner_tolerance((1.0e-3, 2.0e-3), 0.1, 1.0e-8) ≈ 2.0e-4
@@ -247,8 +253,8 @@ end
             # with the units of stress and velocity (stress 1e6, length 1e3, time 3e13)
             for τ in (0.0, 1.0e7), P in (1.0e-3, 1.0e9), ϵ in (1.0e-10, 1.0e-4)
                 @test stress_scale(1.0e6 * τ, 1.0e6 * P, 512.0, ϵ) ≈ 1.0e6 * stress_scale(τ, P, 512.0, ϵ)
-                @test continuity_velocity_scale(1.0e3 / 3.0e13 * τ, 1.0e6 * P, 1.0e3, 1.0e6 * 3.0e13, ϵ) ≈
-                    1.0e3 / 3.0e13 * continuity_velocity_scale(τ, P, 1.0, 1.0, ϵ)
+                @test continuity_velocity_scale(1.0e3 / 3.0e13 * τ, 1.0e6 * P, 1.0e3, 512.0, 1.0e6 * 3.0e13, ϵ) ≈
+                    1.0e3 / 3.0e13 * continuity_velocity_scale(τ, P, 1.0, 512.0, 1.0, ϵ)
             end
             # dyrel_eq_stokesError: APT's error is DYREL's componentwise maximum
             for RP in (0.5, 2.0) # the momentum term wins, then the continuity term
@@ -271,20 +277,39 @@ end
             wP, wV = owned_cells(st.P), map(owned_cells, @residuals(st.R))
             scales(k) = begin
                 st.P .= to_device(k .* reshape(1.0e-10 .* (1:16), 4, 4))
-                st.τ.II .= k * 1.0e-12
+                st.τ.xx .= k * 1.0e-12
                 residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8)
             end
             @test first(scales(1.0e6)) ≈ 1.0e6 * first(scales(1.0))
+            # the stress scale is the largest stored component on the nodes the momentum residual
+            # reads; the center invariant τII is not one of them
+            st.P .= 0.0
+            st.τ.xx .= 0.0
+            st.τ.xy .= to_device(reshape(-(1.0:25.0), 5, 5))
+            st.τ.II .= 1.0e6
+            @test first(residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8)) == 25.0
+            ϕ = RockRatio(backend, (4, 4))
+            ϕ.vertex .= to_device(ifelse.(reshape(1:25, 5, 5) .< 25, 1.0, 0.0))
+            @test first(residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8; ϕ)) == 24.0
+            st.τ.xy .= 0.0
             # valueScale_uniform: a rigid translation sets the velocity scale to its speed
             st.V.Vx .= 2.0
             @test scales(1.0)[2] == 2.0
             # stressScale_floor: a solve that decays to rest keeps the floor of its largest stress
             st.V.Vx .= 0.0
             st.P .= 0.0
-            st.τ.II .= 0.0
+            st.τ.xx .= 0.0
             σ, _, σ_ref = residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8, 3.0)
             @test σ_ref == 3.0
             @test σ == stress_scale(0.0, 3.0, 4.0, 1.0e-8) > 0
+            # stressScale_viscous: a stress-free rigid translation floors the stress scale by
+            # η|V|/dx, and leaves the floor reference and the velocity scale alone
+            st.V.Vx .= 2.0
+            st.viscosity.η .= 3.0
+            σ, V, σ_ref = residual_scales(st, Vi, wP, wV, 1.0, 4.0, 1.0e-8)
+            @test σ == stress_scale(0.0, 3.0 * 2.0 * 4.0, 4.0, 1.0e-8) > 0
+            @test σ_ref == 0.0
+            @test V == 2.0
         end
 
         # 3D case

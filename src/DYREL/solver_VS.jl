@@ -34,6 +34,7 @@ function _solve_VariationalDYREL!(
         free_surface = false,
         surface_pressure = nothing,
         timer = nothing,
+        allow_unconverged = true,
         kwargs...,
     ) where {N}
 
@@ -213,7 +214,7 @@ function _solve_VariationalDYREL!(
                 # over the masked (rock) cells only: void cells carry no meaningful V or P and would
                 # otherwise set the scale. maskV[d] is shaped like the residuals, i.e. the interior of
                 # the velocity arrays.
-                σ_scale, Vspan, σ_ref = residual_scales(stokes, Vi, maskP, maskV, lx, lx_dx, ϵ, σ_ref)
+                σ_scale, Vspan, σ_ref = residual_scales(stokes, Vi, maskP, maskV, lx, lx_dx, ϵ, σ_ref; ϕ)
                 errV = ntuple(d -> masked_rms_mpi(maskRi[d], Ri[d], nV[d]) * lx / σ_scale, dim)
                 RP_rms = masked_rms_mpi(maskPi, stokes.R.RP, nP)
                 errPt = RP_rms * lx / Vspan
@@ -271,7 +272,7 @@ function _solve_VariationalDYREL!(
                         @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args..., air_phase)
 
                         @timed_section timer "stress" begin
-                            # deviatoric stress (2D vertex viscosity ηv, 3D edges via harm_clamped(η)) + separate τII-viscosity
+                            # deviatoric stress (2D vertex viscosity ηv, 3D edges via harm_inv_clamped(η_inv)) + separate τII-viscosity
                             # refresh, then assemble the small pressure correction θc = γ_eff·RP + ΔPψ. `err_vel`
                             # changes only on residual checks, so the loop can only end on one of those or on its
                             # last iteration; the diagnostics are stored there. Two calls with a literal `Val` keep
@@ -327,7 +328,7 @@ function _solve_VariationalDYREL!(
                             )
                         end
                         @timed_section timer "boundary conditions" _flow_bcs!(flow_bcs, @velocity(stokes), true)
-                        @timed_section timer "halo exchange" update_halo_synced!(@velocity(stokes)...)
+                        @timed_section timer "halo exchange" update_velocity_halo_synced!(stokes, dt * free_surface)
 
                         # Residual check
                         if iszero(iter % nout)
@@ -397,9 +398,6 @@ function _solve_VariationalDYREL!(
         end
         (converged || final_check) && break
     end
-    if !converged && igg.me == 0
-        @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax
-    end
 
     # absorb plastic pressure correction into P (mirrors APT: stokes.P .= θ = P + ΔPψ)
     @. stokes.P += stokes.ΔPψ
@@ -428,6 +426,7 @@ function _solve_VariationalDYREL!(
     copy_stress_vertices!(stokes, dim)
 
     solve_end!(timer, solve_section, () -> @synchronize, converged, iter)
+    check_convergence(converged, allow_unconverged, "solve_VariationalDYREL!", iter, (; err), (; ϵ), igg)
 
     return (; err_evo_it, err_evo_V, err_evo_P, err_evo_tot, err, iter, converged)
 

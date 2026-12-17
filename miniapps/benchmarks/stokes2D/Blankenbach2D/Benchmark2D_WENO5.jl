@@ -46,13 +46,13 @@ function copyinn_x!(A, B)
     return @parallel f_x(A, B)
 end
 
-# Initial thermal profile
+# Initial thermal profile, including the x-ghost columns
 @parallel_indices (i, j) function init_T!(T, y)
     depth = -y[j]
 
     dTdZ = (1273 - 273) / 1000.0e3
     offset = 273.0e0
-    T[i + 1, j + 1] = (depth) * dTdZ + offset
+    T[i, j + 1] = (depth) * dTdZ + offset
     return nothing
 end
 
@@ -86,6 +86,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
 
     # Physical properties using GeoParams ----------------
     rheology = init_rheologies()
+    rheology_thermal = init_thermal_rheologies(rheology)
     κ = (rheology[1].Conductivity[1].k / (rheology[1].HeatCapacity[1].Cp * rheology[1].Density[1].ρ0))
     dt = dt_diff = 0.9 * min(di...)^2 / κ / 4.0 # diffusive CFL timestep limiter
     # ----------------------------------------------------
@@ -115,9 +116,9 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
     # TEMPERATURE PROFILE --------------------------------
     thermal = ThermalArrays(backend, ni)
     # initialize thermal profile
-    @parallel (@idx ni) init_T!(thermal.T, xci[2])
-    Ttop = thermal.T[2, end - 1]
-    Tbot = thermal.T[2, 2]
+    @parallel (@idx (nx + 2, ny)) init_T!(thermal.T, xci[2])
+    Tbot = -xvi[2][1] * (1273 - 273) / 1000.0e3 + 273.0e0
+    Ttop = 273.0e0
     thermal_bc = TemperatureBoundaryConditions(;
         no_flux = (left = true, right = true, top = false, bot = false),
         constant_value = (left = false, right = false, top = Ttop, bot = Tbot),
@@ -132,7 +133,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
     # ----------------------------------------------------
 
     # Rayleigh number
-    ΔT = thermal.T[1, 1] - thermal.T[1, end]
+    ΔT = Tbot - Ttop
     Ra = (rheology[1].Density[1].ρ0 * rheology[1].Gravity[1].g * rheology[1].Density[1].α * ΔT * ly^3.0) /
         (κ * rheology[1].CompositeRheology[1].elements[1].η)
     @show Ra
@@ -149,7 +150,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
 
     # PT coefficients for thermal diffusion -------------
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.5 / √2.1
+        backend, rheology_thermal, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.5 / √2.1
     )
 
     # Boundary conditions -------------------------------
@@ -234,7 +235,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
             thermal,
             pt_thermal,
             thermal_bc,
-            rheology,
+            rheology_thermal,
             args,
             dt,
             grid;
@@ -265,8 +266,9 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 1.0e1, figdir = "figs2D", d
         Urms_it = let
             # JustRelax.velocity2vertex!(Vx_v, Vy_v, stokes.V.Vx, stokes.V.Vy; ghost_nodes=true)
             velocity2vertex!(Vx_v, Vy_v, stokes.V.Vx, stokes.V.Vy)
-            @. Vx_v .= hypot.(Vx_v, Vy_v) # we reuse Vx_v to store the velocity magnitude
-            sqrt(sum(Vx_v .^ 2 .* prod(di)) / lx / ly) *
+            @. Vx_v = Vx_v^2 + Vy_v^2 # we reuse Vx_v to store the squared velocity magnitude
+            V2 = @views sum(Vx_v[1:(end - 1), 1:(end - 1)] .+ Vx_v[2:end, 1:(end - 1)] .+ Vx_v[1:(end - 1), 2:end] .+ Vx_v[2:end, 2:end]) / 4
+            sqrt(V2 * prod(di) / lx / ly) *
                 ((ly * rheology[1].Density[1].ρ0 * rheology[1].HeatCapacity[1].Cp) / rheology[1].Conductivity[1].k)
         end
         push!(Urms, Urms_it)

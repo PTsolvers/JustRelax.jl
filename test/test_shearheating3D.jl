@@ -171,6 +171,7 @@ function Shearheating3D(igg; nx = 16, ny = 16, nz = 16)
             igg;
             kwargs = (
                 iterMax = 100.0e3,
+                allow_unconverged = false,
                 nout = 1.0e3,
                 viscosity_cutoff = (1.0e18, 1.0e22),
                 verbose = false,

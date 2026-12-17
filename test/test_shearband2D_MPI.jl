@@ -187,6 +187,7 @@ function main(igg; nx = 64, ny = 64)
             kwargs = (
                 verbose = false,
                 iterMax = 50.0e3,
+                allow_unconverged = false,
                 nout = 1.0e3,
                 viscosity_cutoff = (-Inf, Inf),
             )

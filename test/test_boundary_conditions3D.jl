@@ -17,6 +17,12 @@ else
     CPUBackend
 end
 
+# Index of the value each entry along a direction of length `n` takes: ghost entries copy their
+# neighbor (`mirror`), the interior entry of the opposite side (`wrap`) or the paired face (`face`).
+mirror(n) = [2; 2:(n - 1); n - 1]
+wrap(n) = [n - 1; 2:(n - 1); 2]
+face(n) = [n; 2:n]
+
 @testset "Boundary Conditions 3D" begin
     @testset "TemperatureBoundaryConditions" begin
         thermal_bc = TemperatureBoundaryConditions(
@@ -74,6 +80,43 @@ end
         @test_throws "must use 4 (2D) or 6 (3D) faces" TemperatureBoundaryConditions(;
             no_flux = (left = false, right = false, front = false, back = false, top = false),
         )
+    end
+
+    # edge and corner ghost cells follow from the interior, whatever they held before
+    @testset "edge and corner ghost cells" begin
+        off = (left = false, right = false, front = false, back = false, top = false, bot = false)
+        on = (left = true, right = true, front = true, back = true, top = true, bot = true)
+        T0 = rand(6, 7, 8)
+
+        T = copy(T0)
+        thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = on))
+        @test T == T0[mirror.(size(T))...]
+
+        T = copy(T0)
+        thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = off, periodic = on))
+        @test T == T0[wrap.(size(T))...]
+
+        # each face reflects the temperature about the prescribed value
+        T = copy(T0)
+        thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = off, constant_value = map(_ -> 1.0, on)))
+        odd = [isodd(count((I.I .== 1) .| (I.I .== size(T)))) for I in CartesianIndices(T)]
+        @test T ≈ ifelse.(odd, 2 .- T0[mirror.(size(T))...], T0[mirror.(size(T))...])
+
+        if backend === CPUBackend
+            V0 = rand(6, 8, 9), rand(7, 7, 9), rand(7, 8, 8)
+            V = copy.(V0)
+            flow_bcs!(VelocityBoundaryConditions(; no_slip = off, free_slip = off, periodic = on), V...)
+            @test V[1] == V0[1][face(6), wrap(8), wrap(9)]
+            @test V[2] == V0[2][wrap(7), face(7), wrap(9)]
+            @test V[3] == V0[3][wrap(7), wrap(8), face(8)]
+
+            # along its own direction a component has no ghost cells
+            V = copy.(V0)
+            flow_bcs!(VelocityBoundaryConditions(; no_slip = off, free_slip = on), V...)
+            @test @views V[1][2:(end - 1), :, :] == V0[1][2:(end - 1), mirror(8), mirror(9)]
+            @test @views V[2][:, 2:(end - 1), :] == V0[2][mirror(7), 2:(end - 1), mirror(9)]
+            @test @views V[3][:, :, 2:(end - 1)] == V0[3][mirror(7), mirror(8), 2:(end - 1)]
+        end
     end
 
     @testset "VelocityBoundaryConditions" begin

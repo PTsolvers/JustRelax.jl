@@ -2,8 +2,7 @@
 
 [`AGENTS.md`](../AGENTS.md) is the startup authority for Codex and Claude.
 The local, git-ignored `HANDOFF.md` holds current project continuity; its update contract
-is in `AGENTS.md`. The [implementation plan](../AGENT_GUIDANCE_PLAN.md) records why
-this layout was introduced. Read this file before changing instructions or skills.
+is in `AGENTS.md`. Read this file before changing instructions or skills.
 
 ## Ownership and loading
 

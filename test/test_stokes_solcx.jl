@@ -21,6 +21,15 @@ else
     CPUBackend
 end
 
+using JustPIC
+const backend_JP = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    AMDGPU.ROCBackend
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    CUDA.CUDABackend
+else
+    JustPIC.CPU
+end
+
 include("../miniapps/benchmarks/stokes2D/solcx/SolCx.jl")
 
 function check_convergence_case1()

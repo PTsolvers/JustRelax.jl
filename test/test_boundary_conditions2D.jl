@@ -17,6 +17,12 @@ else
     CPUBackend
 end
 
+# Index of the value each entry along a direction of length `n` takes: ghost entries copy their
+# neighbor (`mirror`), the interior entry of the opposite side (`wrap`) or the paired face (`face`).
+mirror(n) = [2; 2:(n - 1); n - 1]
+wrap(n) = [n - 1; 2:(n - 1); 2]
+face(n) = [n; 2:n]
+
 @testset "Boundary Conditions 2D" begin
     @suppress begin
         @testset "TemperatureBoundaryConditions" begin
@@ -123,6 +129,35 @@ end
                 no_flux = inactive,
                 constant_value = (front = 273.0,),
             )
+        end
+
+        # edge and corner ghost cells follow from the interior, whatever they held before
+        @testset "edge and corner ghost cells" begin
+            off = (left = false, right = false, top = false, bot = false)
+            on = (left = true, right = true, top = true, bot = true)
+            T0 = rand(6, 7)
+
+            T = copy(T0)
+            thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = on))
+            @test T == T0[mirror.(size(T))...]
+
+            T = copy(T0)
+            thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = off, periodic = on))
+            @test T == T0[wrap.(size(T))...]
+
+            # each face reflects the temperature about the prescribed value
+            T = copy(T0)
+            thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = off, constant_value = map(_ -> 1.0, on)))
+            odd = [isodd(count((I.I .== 1) .| (I.I .== size(T)))) for I in CartesianIndices(T)]
+            @test T ≈ ifelse.(odd, 2 .- T0[mirror.(size(T))...], T0[mirror.(size(T))...])
+
+            if backend === CPUBackend
+                V0 = rand(6, 8), rand(7, 7)
+                V = copy.(V0)
+                flow_bcs!(VelocityBoundaryConditions(; no_slip = off, free_slip = off, periodic = on), V...)
+                @test V[1] == V0[1][face(6), wrap(8)]
+                @test V[2] == V0[2][wrap(7), face(7)]
+            end
         end
 
         @testset "VelocityBoundaryConditions" begin

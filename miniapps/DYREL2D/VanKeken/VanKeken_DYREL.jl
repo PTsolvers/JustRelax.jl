@@ -68,8 +68,8 @@ function main2D(
     )
 
     # Physical domain ------------------------------------
-    ly = 1            # domain length in y
-    lx = ly           # domain length in x
+    ly = 1.0          # domain length in y
+    lx = λ            # domain length in x
     ni = nx, ny       # number of cells
     li = lx, ly       # domain length in x- and y-
     di = @. li / ni   # grid step in x- and -y
@@ -133,10 +133,6 @@ function main2D(
     !isdir(data_dir) && mkpath(data_dir)
     # ----------------------------------------------------
 
-    # Buffer arrays to compute velocity rms
-    Vx_v = @zeros(ni .+ 1...)
-    Vy_v = @zeros(ni .+ 1...)
-
     # Time loop
     t, it = 0.0, 0
     tmax = 2.0e3
@@ -183,9 +179,9 @@ function main2D(
 
         # Compute U rms ---------------
         Urms_it = let
-            velocity2vertex!(Vx_v, Vy_v, stokes.V.Vx, stokes.V.Vy)
-            @. Vx_v .= hypot.(Vx_v, Vy_v) # we reuse Vx_v to store the velocity magnitude
-            sum(Vx_v .^ 2) * prod(di) |> sqrt
+            # trapezoidal average on the faces; the wall-normal velocity is zero on the end faces
+            Vx, Vy = @views stokes.V.Vx[:, 2:(end - 1)], stokes.V.Vy[2:(end - 1), :]
+            sqrt((sum(abs2, Vx) + sum(abs2, Vy)) / prod(ni))
         end
         push!(Urms, Urms_it)
         push!(trms, t)

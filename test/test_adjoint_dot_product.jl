@@ -66,6 +66,11 @@ function state_arrays!(out, x)
 end
 state_arrays(x...) = unique(objectid, state_arrays!(Any[], x))
 
+# No abstractly typed field (a `Ref{Any}`, a boxed closure variable) down to the arrays and the
+# state types of JustRelax, whose unused 3D fields are `Union{Nothing, Array}`.
+fully_typed(T) = isconcretetype(T) &&
+    (T <: AbstractArray || parentmodule(T) === JustRelax || all(fully_typed, fieldtypes(T)))
+
 """
     dot_product_test(forward!, reverse!, inputs, outputs, state; masks, h)
 
@@ -332,6 +337,7 @@ end
         foreach(copyto!, seeds, initial)
         adjoint.P .= 0
         scratch = JR2K.implicit_viscosity_scratch(stokes, ϕ)
+        @test fully_typed(typeof(scratch))
         JR2K.enzyme_prepare_variational_implicit_viscosity_τII!(
             scratch, stokes, adjoint, rheology, phase_ratios, ϕ, 1.0, dt, args, cutoff;
             air_phase,
@@ -464,23 +470,14 @@ end
         saved = map(copy, state_arrays(stokes))
         maskP = similar(ϕ.center, Bool)
         @parallel (@idx ni) JR2K.update_valid_c_mask!(maskP, ϕ)
-        stress_law = JR2K.local_tangent(stokes, rheology, phase_ratios, ϕ, 1.0, dt, args)
-        λV = (adjoint.λV.Vx, adjoint.λV.Vy)
-        R = map(
-            (A, S) -> @view(A[2:(size(S, 1) + 1), 2:(size(S, 2) + 1)]),
-            (adjoint.V.Vx, adjoint.V.Vy), (stokes.R.Rx, stokes.R.Ry),
+        residual! = JR2K.AdjointOperator(
+            stokes, adjoint, ρg, dyrel, bcs, phase_ratios, ϕ, rheology, args, grid, dt;
+            maskP, air_phase = air ? 2 : 0, free_surface = true, observation = nothing,
+            viscosity_cutoff = (-Inf, Inf), linear_viscosity = true,
         )
-        function residual!(λV_at, λP_at; seed)
-            JR2K.reset_adjoint_residuals!(adjoint, ni, λV_at, λP_at)
-            JR2K.variational_adjoint_residual!(
-                stokes, adjoint, ρg, dyrel, bcs, phase_ratios, ϕ, rheology, args, grid._di, ni,
-                dt, 1.0, true, air ? 2 : 0, maskP, nothing, (-Inf, Inf); stress_law,
-            )
-            @parallel (@idx ni) JR2K.adjoint_schur_correction!(
-                adjoint.V.Vx, adjoint.V.Vy, adjoint.P, dyrel.γ_eff, dyrel.Dx, dyrel.Dy, ϕ, grid._di.center,
-            )
-            return nothing
-        end
+        @test fully_typed(typeof(residual!))
+        λV = (adjoint.λV.Vx, adjoint.λV.Vy)
+        R = residual!.fields.rV
         periodic = JR2K.periodic_dims(stokes)
         colored, sweeps = JR2K.probed_diagonal(residual!, λV, R, adjoint.λP, periodic)
         single, _ = JR2K.probed_diagonal(residual!, λV, R, adjoint.λP, periodic; period = 100)

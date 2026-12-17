@@ -5,8 +5,8 @@
 #
 #   inner_solve!(solver, problem, sweeps)
 #
-# `problem` holds `residual!`, the unknowns `λVi`, the residual `R` (interior rows), the diagonal
-# `D` and `nout`.
+# `problem` holds `residual!` (the `AdjointOperator`), the unknowns `λVi`, the residual `R`
+# (interior rows), the diagonal `D` and `nout`.
 
 # The Schur-complement (penalty) term of the adjoint momentum residual: r_V += A_pvᵀ γ r_P, with
 # A_pv = −ϕ div the derivative of the continuity residual, so A_pvᵀ is the ϕ-weighted gradient.
@@ -180,11 +180,11 @@ end
 # residual estimate. Returns
 # `(err, iter, converged)` with the seeded residual of the final λ in place.
 function adjoint_fgmres!(
-        outer_error!, error_weights, residual!, rhs, inner, problem, P, λP, dyrel, maskP, η,
+        outer_error!, error_weights, inner, problem, P, λP, dyrel, maskP, η,
         pressure_relaxation, ϵ, sweeps, total_iterMax; restart = 30,
         stall_ratio = 0.5, max_sweeps = 16 * sweeps, verbose = false,
     )
-    (; λVi, R, D) = problem
+    (; residual!, λVi, R, D) = problem
     # with a physical bulk viscosity ηb the Schur complement is softened to harm(η, ηb)
     schur = ifelse.(maskP, inv.(inv.(η) .+ inv.(dyrel.ηb)) .+ dyrel.γ_eff, 0.0)
     newvec() = (map(zero, D)..., zero(λP))
@@ -205,12 +205,12 @@ function adjoint_fgmres!(
     # The pass length grows when a restart cycle stalls (see below), which FGMRES allows.
     pass_sweeps = Ref(sweeps)
     function precondition!(z, v)
-        rhs[] = v
+        set_rhs!(residual!, v)
         foreach(A -> fill!(A, 0), (λVi..., λP))
         inner_solve!(inner, problem, pass_sweeps[])
         @. λP += pressure_relaxation * schur * P
         foreach(copyto!, z, (λVi..., λP))
-        rhs[] = nothing
+        clear_rhs!(residual!)
         return pass_sweeps[]
     end
 

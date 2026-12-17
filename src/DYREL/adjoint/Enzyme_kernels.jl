@@ -374,7 +374,6 @@ iterate their own viscosity on their own stress, so each has its own implicit se
 - `v`: ∂η/∂(τxx, τyy, τxy), `vP`: ∂η/∂P at centers, `v_v`: ∂ηv/∂(τxx, τyy, τxy) and
   `vP_v`: ∂ηv/∂P at vertices, with P the
   pressure interpolated to the vertex;
-- `vertex_args`: the viscosity arguments sampled at the vertices (`sample_vertex_viscosity_args`);
 - `feedback`, `feedback_v`: F = (∂η/∂τ)(∂τ/∂η) at centers and vertices.
 
 `η` and `ηv` receive the implicit viscosity seeds, which the material gradients reuse.
@@ -390,10 +389,9 @@ function implicit_viscosity_scratch(stokes, ::JustRelax.RockRatio)
         ηv_seed = vertex(),
         vP_v = vertex(),
         Pv = vertex(),
-        vertex_args = Ref{Any}(nothing),
         feedback = center(),
         feedback_v = vertex(),
-        feedback_λ = Ref{Any}(nothing),
+        feedback_λ = Ref(convert(eltype(stokes.P), NaN)), # λ_relaxation of the stored tangent
         s = ntuple(_ -> center(), 5),
         s_v = ntuple(_ -> vertex(), 3),
         v = ntuple(_ -> center(), 3),
@@ -474,9 +472,8 @@ function compute_constitutive_tangent!(
         local_viscosity_args; air_phase,
     )
     compute_viscosity_feedback!(scratch.feedback, scratch.v, scratch.s)
-    scratch.vertex_args[] = sample_vertex_viscosity_args(args, stokes)
     vertex_viscosity_tangent!(
-        scratch, stokes, phase_ratios, scratch.vertex_args[], rheology, cutoff,
+        scratch, stokes, phase_ratios, sample_vertex_viscosity_args(args, stokes), rheology, cutoff,
         !isnothing(viscosity_pressure_adjoint(args, stokes, true)); air_phase,
     )
     scratch.feedback_λ[] = λ_relaxation

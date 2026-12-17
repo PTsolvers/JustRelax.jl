@@ -91,6 +91,48 @@ two solves each after a compiling one:
 
 The CPU never stored them; its sweep counts are unchanged (2,179 / 2,480 / 2,179 / 2,480).
 
+## Profile of one adjoint solve on CUDA (2026-12-17)
+
+Andes step 6 (880×264, TITAN X, node20, `15576c84e`), one adjoint solve of 5,189 sweeps under
+`CUDA.@profile` (23.1 s; 22.4 s without the profiler):
+
+| Part | Time | Share | Per sweep |
+|---|---|---|---|
+| stress pullback (frozen tangent) | 9.76 s | 42 % | 1.88 ms |
+| momentum pullback | 5.28 s | 23 % | 1.02 ms |
+| strain-rate and pressure-residual pullback | 1.69 s | 7 % | 0.33 ms |
+| viscosity tangent seeds (centers and vertices) | 1.58 s | 7 % | 0.30 ms |
+| vertex-pressure pullback | 0.65 s | 3 % | 0.13 ms |
+| damped update, Schur correction, residual reset | 1.54 s | 7 % | 0.30 ms |
+| broadcasts and fills of a sweep (masks, buoyancy tangent, zeroing) | 0.95 s | 4 % | 0.18 ms |
+| FGMRES vector algebra and pass bookkeeping | 0.24 s | 1 % | |
+| once per solve (tangent recording, sensitivities) | 0.02 s | 0.1 % | |
+| GPU idle between launches | 1.36 s | 6 % | 0.26 ms |
+
+The probing (70 of the 5,189 sweeps, 1.3 %) is inside the kernel rows. Device memory allocation
+takes 0.07 s (0.3 %; 2,889 allocations, 635 MB) and the host garbage collector no measurable
+time, so the FGMRES vectors and probe arrays are not kept between solves.
+
+The two largest kernels against their primals, 200 launches each on the same state:
+
+| Kernel | Time |
+|---|---|
+| momentum, forward | 0.22 ms |
+| momentum, reverse | 1.01 ms |
+| stress, forward with the rheology | 1.52 ms |
+| stress, frozen tangent, forward | 1.94 ms |
+| stress, frozen tangent, reverse | 1.87 ms |
+| stress, frozen tangent, reverse without the diagnostic outputs | 1.68 ms |
+
+The stress pullback costs 1.2 times the forward stress kernel: with the frozen tangent it is
+bound by the stencil's memory traffic, like the forward kernel, not by the return mapping.
+Without the diagnostic outputs (`ε_pl`, `ε_vol_pl`, `η_vep`, `τII`), which it stores back
+unchanged, it is 0.19 ms faster (5 % of a sweep); the adjoint needs `τII` of them, so less
+than that is reachable. Not removed: it needs a third store mode in the forward stress kernel. The momentum pullback
+costs 4.5 times its primal; its 20 or so scattered additions per point are atomic in the
+single launch (likely the cause, not measured), and the colored launches it replaced were
+slower.
+
 ## Where the time goes
 
 The adjoint's cost is the number of iterations times the cost per iteration.

@@ -1,31 +1,69 @@
 isNotDirichlet(m, inds::Vararg{Int, N}) where {N} = iszero(m[inds...])
 isNotDirichlet(::Nothing, ::Vararg{Int, N}) where {N} = true
 
+# Inverse distance between the cell centers on either side of face `i` of `n` cells, whose
+# neighbor cells are `iL` and `iR`. A boundary face sees a ghost center mirrored across it
+# (`iL == iR`); a periodic seam joins the two boundary cells (`iL = n`, `iR = 1`).
+Base.@propagate_inbounds @inline function _face_inv_spacing(_dc, _dv, i, n, iL, iR)
+    1 < i ≤ n && return JustRelax.getindex_dxi(_dc, i - 1)
+    _dL, _dR = JustRelax.getindex_dxi(_dv, iL), JustRelax.getindex_dxi(_dv, iR)
+    return ifelse(iL == iR, _dL, 2 / (inv(_dL) + inv(_dR)))
+end
+
 ## 3D KERNELS
 
-@parallel_indices (I...) function compute_flux!(
-        qTx::AbstractArray{_T, 3}, qTy, qTz, qTx2, qTy2, qTz2, T, K, θr_dτ, _dx, _dy, _dz
+@parallel_indices (i, j, k) function compute_flux!(
+        qTx::AbstractArray{_T, 3}, qTy, qTz, qTx2, qTy2, qTz2, T, K, θr_dτ, _di, bc_flux, periodic
     ) where {_T}
-    d_xi(A) = _d_xi(A, _dx, I...)
-    d_yi(A) = _d_yi(A, _dy, I...)
-    d_zi(A) = _d_zi(A, _dz, I...)
-    av_xy(A) = _av_xy(A, I...)
-    av_xz(A) = _av_xz(A, I...)
-    av_yz(A) = _av_yz(A, I...)
+    I = (i, j, k)
+    nx, ny, nz = size(θr_dτ)
 
     if all(I .≤ size(qTx))
-        qx = qTx2[I...] = -av_yz(K) * d_xi(T)
-        qTx[I...] = (qTx[I...] * av_yz(θr_dτ) + qx) / (1.0 + av_yz(θr_dτ))
+        if i == 1 && !isa(bc_flux.left, Bool)
+            qTx[I...] = qTx2[I...] = bc_flux.left
+        elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
+            qTx[I...] = qTx2[I...] = bc_flux.right
+        else
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
+            Kx = (K[iL, j, k] + K[iR, j, k]) * 0.5
+            θx = (θr_dτ[iL, j, k] + θr_dτ[iR, j, k]) * 0.5
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
+            qx = qTx2[I...] = -Kx * (T[i + 1, j + 1, k + 1] - T[i, j + 1, k + 1]) * _dx
+            qTx[I...] = (qTx[I...] * θx + qx) / (1.0 + θx)
+        end
     end
 
     if all(I .≤ size(qTy))
-        qy = qTy2[I...] = -av_xz(K) * d_yi(T)
-        qTy[I...] = (qTy[I...] * av_xz(θr_dτ) + qy) / (1.0 + av_xz(θr_dτ))
+        if j == 1 && !isa(bc_flux.front, Bool)
+            qTy[I...] = qTy2[I...] = bc_flux.front
+        elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
+            qTy[I...] = qTy2[I...] = bc_flux.back
+        else
+            jF = _clamped_index(j - 1, ny, periodic.front)
+            jB = _clamped_index(j, ny, periodic.front)
+            Ky = (K[i, jF, k] + K[i, jB, k]) * 0.5
+            θy = (θr_dτ[i, jF, k] + θr_dτ[i, jB, k]) * 0.5
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jF, jB)
+            qy = qTy2[I...] = -Ky * (T[i + 1, j + 1, k + 1] - T[i + 1, j, k + 1]) * _dy
+            qTy[I...] = (qTy[I...] * θy + qy) / (1.0 + θy)
+        end
     end
 
     if all(I .≤ size(qTz))
-        qz = qTz2[I...] = -av_xy(K) * d_zi(T)
-        qTz[I...] = (qTz[I...] * av_xy(θr_dτ) + qz) / (1.0 + av_xy(θr_dτ))
+        if k == 1 && !isa(bc_flux.bot, Bool)
+            qTz[I...] = qTz2[I...] = bc_flux.bot
+        elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
+            qTz[I...] = qTz2[I...] = bc_flux.top
+        else
+            kB = _clamped_index(k - 1, nz, periodic.bot)
+            kT = _clamped_index(k, nz, periodic.bot)
+            Kz = (K[i, j, kB] + K[i, j, kT]) * 0.5
+            θz = (θr_dτ[i, j, kB] + θr_dτ[i, j, kT]) * 0.5
+            _dz = _face_inv_spacing(_di.center[3], _di.vertex[3], k, nz, kB, kT)
+            qz = qTz2[I...] = -Kz * (T[i + 1, j + 1, k + 1] - T[i + 1, j + 1, k]) * _dz
+            qTz[I...] = (qTz[I...] * θz + qz) / (1.0 + θz)
+        end
     end
 
     return nothing
@@ -40,73 +78,90 @@ end
         qTz2,
         T,
         rheology,
-        phase,
+        phase_ratios_qx,
+        phase_ratios_qy,
+        phase_ratios_qz,
         θr_dτ,
-        _dx,
-        _dy,
-        _dz,
+        _di,
         args,
+        bc_flux,
+        periodic,
     ) where {_T}
     I = i, j, k
 
-    @inline d_xi(A) = _d_xi(A, _dx, I...)
-    @inline d_yi(A) = _d_yi(A, _dy, I...)
-    @inline d_zi(A) = _d_zi(A, _dz, I...)
-    @inline av_xy(A) = _av_xy(A, I...)
-    @inline av_xz(A) = _av_xz(A, I...)
-    @inline av_yz(A) = _av_yz(A, I...)
+    @inline get_K(idx, args) = compute_phase(compute_conductivity, rheology, idx, args)
+    nx, ny, nz = size(θr_dτ)
 
-    get_K(idx, args) = compute_phase(compute_conductivity, rheology, idx, args)
+    if all(I .≤ size(qTx))
+        if i == 1 && !isa(bc_flux.left, Bool)
+            qTx[I...] = qTx2[I...] = bc_flux.left
+        elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
+            qTx[I...] = qTx2[I...] = bc_flux.right
+        else
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
+            T_ijk = (T[i, j + 1, k + 1] + T[i + 1, j + 1, k + 1]) * 0.5
 
-    @inbounds if all(I .≤ size(qTx))
-        T_ijk = (T[(I .+ 1)...] + T[i, j + 1, k + 1]) * 0.5
-        args_ijk = (; T = T_ijk, P = av_yz(args.P))
-        K =
-            (
-            get_K(getindex_phase(phase, i, j + 1, k), args_ijk) +
-                get_K(getindex_phase(phase, i, j, k + 1), args_ijk) +
-                get_K(getindex_phase(phase, i, j + 1, k + 1), args_ijk) +
-                get_K(getindex_phase(phase, i, j, k), args_ijk)
-        ) * 0.25
+            args_L = (; getindex_NamedTuple(args, size(θr_dτ), iL, j, k)..., T = T_ijk)
+            args_R = (; getindex_NamedTuple(args, size(θr_dτ), iR, j, k)..., T = T_ijk)
+            phase_L, phase_R = phase_at_face(phase_ratios_qx, nx, 1, (i, j, k), (iL, j, k), (iR, j, k))
+            K = (get_K(phase_L, args_L) + get_K(phase_R, args_R)) * 0.5
+            θx = (θr_dτ[iL, j, k] + θr_dτ[iR, j, k]) * 0.5
 
-        qx = qTx2[I...] = -K * d_xi(T)
-        qTx[I...] = (qTx[I...] * av_yz(θr_dτ) + qx) / (1.0 + av_yz(θr_dτ))
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
+            qx = qTx2[I...] = -K * (T[i + 1, j + 1, k + 1] - T[i, j + 1, k + 1]) * _dx
+            qTx[I...] = (qTx[I...] * θx + qx) / (1.0 + θx)
+        end
     end
 
-    @inbounds if all(I .≤ size(qTy))
-        T_ijk = (T[(I .+ 1)...] + T[i + 1, j, k + 1]) * 0.5
-        args_ijk = (; T = T_ijk, P = av_xz(args.P))
-        K =
-            (
-            get_K(getindex_phase(phase, i + 1, j, k), args_ijk) +
-                get_K(getindex_phase(phase, i, j, k + 1), args_ijk) +
-                get_K(getindex_phase(phase, i + 1, j, k + 1), args_ijk) +
-                get_K(getindex_phase(phase, i, j, k), args_ijk)
-        ) * 0.25
+    if all(I .≤ size(qTy))
+        if j == 1 && !isa(bc_flux.front, Bool)
+            qTy[I...] = qTy2[I...] = bc_flux.front
+        elseif j == size(qTy, 2) && !isa(bc_flux.back, Bool)
+            qTy[I...] = qTy2[I...] = bc_flux.back
+        else
+            jF = _clamped_index(j - 1, ny, periodic.front)
+            jB = _clamped_index(j, ny, periodic.front)
+            T_ijk = (T[i + 1, j, k + 1] + T[i + 1, j + 1, k + 1]) * 0.5
 
-        qy = qTy2[I...] = -K * d_yi(T)
-        qTy[I...] = (qTy[I...] * av_xz(θr_dτ) + qy) / (1.0 + av_xz(θr_dτ))
+            args_F = (; getindex_NamedTuple(args, size(θr_dτ), i, jF, k)..., T = T_ijk)
+            args_B = (; getindex_NamedTuple(args, size(θr_dτ), i, jB, k)..., T = T_ijk)
+            phase_F, phase_B = phase_at_face(phase_ratios_qy, ny, 2, (i, j, k), (i, jF, k), (i, jB, k))
+            K = (get_K(phase_F, args_F) + get_K(phase_B, args_B)) * 0.5
+            θy = (θr_dτ[i, jF, k] + θr_dτ[i, jB, k]) * 0.5
+
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jF, jB)
+            qy = qTy2[I...] = -K * (T[i + 1, j + 1, k + 1] - T[i + 1, j, k + 1]) * _dy
+            qTy[I...] = (qTy[I...] * θy + qy) / (1.0 + θy)
+        end
     end
 
-    @inbounds if all(I .≤ size(qTz))
-        T_ijk = (T[(I .+ 1)...] + T[i + 1, j + 1, k]) * 0.5
-        args_ijk = (; T = T_ijk, P = av_xy(args.P))
-        K =
-            (
-            get_K(getindex_phase(phase, i + 1, j + 1, k), args_ijk) +
-                get_K(getindex_phase(phase, i, j + 1, k), args_ijk) +
-                get_K(getindex_phase(phase, i + 1, j, k), args_ijk) +
-                get_K(getindex_phase(phase, i, j, k), args_ijk)
-        ) * 0.25
+    if all(I .≤ size(qTz))
+        if k == 1 && !isa(bc_flux.bot, Bool)
+            qTz[I...] = qTz2[I...] = bc_flux.bot
+        elseif k == size(qTz, 3) && !isa(bc_flux.top, Bool)
+            qTz[I...] = qTz2[I...] = bc_flux.top
+        else
+            kB = _clamped_index(k - 1, nz, periodic.bot)
+            kT = _clamped_index(k, nz, periodic.bot)
+            T_ijk = (T[i + 1, j + 1, k] + T[i + 1, j + 1, k + 1]) * 0.5
 
-        qz = qTz2[I...] = -K * d_zi(T)
-        qTz[I...] = (qTz[I...] * av_xy(θr_dτ) + qz) / (1.0 + av_xy(θr_dτ))
+            args_B = (; getindex_NamedTuple(args, size(θr_dτ), i, j, kB)..., T = T_ijk)
+            args_T = (; getindex_NamedTuple(args, size(θr_dτ), i, j, kT)..., T = T_ijk)
+            phase_B, phase_T = phase_at_face(phase_ratios_qz, nz, 3, (i, j, k), (i, j, kB), (i, j, kT))
+            K = (get_K(phase_B, args_B) + get_K(phase_T, args_T)) * 0.5
+            θz = (θr_dτ[i, j, kB] + θr_dτ[i, j, kT]) * 0.5
+
+            _dz = _face_inv_spacing(_di.center[3], _di.vertex[3], k, nz, kB, kT)
+            qz = qTz2[I...] = -K * (T[i + 1, j + 1, k + 1] - T[i + 1, j + 1, k]) * _dz
+            qTz[I...] = (qTz[I...] * θz + qz) / (1.0 + θz)
+        end
     end
 
     return nothing
 end
 
-@parallel_indices (I...) function update_T!(
+@parallel_indices (i, j, k) function update_T!(
         T::AbstractArray{_T, 3},
         Told,
         qTx,
@@ -118,26 +173,31 @@ end
         dτ_ρ,
         dirichlet,
         _dt,
-        _dx,
-        _dy,
-        _dz,
+        _di,
     ) where {_T}
-    av(A) = _av(A, I...)
-    d_xa(A) = _d_xa(A, _dx, I...)
-    d_ya(A) = _d_ya(A, _dy, I...)
-    d_za(A) = _d_za(A, _dz, I...)
+    I = (i, j, k)
+    _dx, _dy, _dz = @dxi(_di, I...)
 
     I1 = I .+ 1
-    T[I1...] =
-        (
-        av(dτ_ρ) * (
-            -(d_xa(qTx) + d_ya(qTy) + d_za(qTz)) +
-                Told[I1...] * av(ρCp) * _dt +
-                av(H) +
-                av(shear_heating)
-        ) + T[I1...]
-    ) / (one(_T) + av(dτ_ρ) * av(ρCp) * _dt)
-    apply_dirichlet!(T, dirichlet, I1...)
+
+    if isdirichlet(dirichlet, I1...)
+        apply_dirichlet!(T, dirichlet, I1...)
+
+    else
+        T[I1...] =
+            (
+            dτ_ρ[I...] * (
+                -(
+                    (qTx[i + 1, j, k] - qTx[I...]) * _dx +
+                        (qTy[i, j + 1, k] - qTy[I...]) * _dy +
+                        (qTz[i, j, k + 1] - qTz[I...]) * _dz
+                ) +
+                    Told[I1...] * ρCp[I...] * _dt +
+                    H[I...] +
+                    shear_heating[I...]
+            ) + T[I1...]
+        ) / (one(_T) + dτ_ρ[I...] * ρCp[I...] * _dt)
+    end
 
     return nothing
 end
@@ -156,35 +216,38 @@ end
         dτ_ρ,
         dirichlet,
         _dt,
-        _dx,
-        _dy,
-        _dz,
+        _di,
         args,
     ) where {_T}
-    av(A) = _av(A, i, j, k)
-    d_xa(A) = _d_xa(A, _dx, i, j, k)
-    d_ya(A) = _d_ya(A, _dy, i, j, k)
-    d_za(A) = _d_za(A, _dz, i, j, k)
+    _dx, _dy, _dz = @dxi(_di, i, j, k)
 
     I1 = i + 1, j + 1, k + 1
 
-    T_ijk = T[I1...]
-    args_ijk = (; T = T_ijk, P = av(args.P))
-    phase_ijk = getindex_phase(phase, i, j, k)
-    ρCp = compute_ρCp(rheology, phase_ijk, args_ijk)
+    if isdirichlet(dirichlet, I1...)
+        apply_dirichlet!(T, dirichlet, I1...)
 
-    T[I1...] =
-        (
-        av(dτ_ρ) * (
-            -(d_xa(qTx) + d_ya(qTy) + d_za(qTz)) +
-                Told[I1...] * ρCp * _dt +
-                av(H) +
-                av(shear_heating) +
-                adiabatic[i, j, k] * T_ijk
-        ) + T_ijk
-    ) / (one(_T) + av(dτ_ρ) * ρCp * _dt)
-    apply_dirichlet!(T, dirichlet, I1...)
+    else
+        T_ijk = T[I1...]
+        args_ijk = (; getindex_NamedTuple(args, size(dτ_ρ), i, j, k)..., T = T_ijk)
+        phase_ijk = getindex_phase(phase, i, j, k)
+        ρCp = compute_ρCp(rheology, phase_ijk, args_ijk)
 
+        T[I1...] =
+            (
+            dτ_ρ[i, j, k] * (
+                -(
+                    (qTx[i + 1, j, k] - qTx[i, j, k]) * _dx +
+                        (qTy[i, j + 1, k] - qTy[i, j, k]) * _dy +
+                        (qTz[i, j, k + 1] - qTz[i, j, k]) * _dz
+                ) +
+                    Told[I1...] * ρCp * _dt +
+                    compute_radioactive_heating(rheology, phase_ijk) +
+                    H[i, j, k] +
+                    shear_heating[i, j, k] +
+                    adiabatic[i, j, k] * T_ijk
+            ) + T_ijk
+        ) / (one(_T) + dτ_ρ[i, j, k] * ρCp * _dt)
+    end
     return nothing
 end
 
@@ -200,21 +263,21 @@ end
         ρCp,
         dirichlet,
         _dt,
-        _dx,
-        _dy,
-        _dz,
+        _di,
     ) where {_T}
-    d_xa(A) = _d_xa(A, _dx, i, j, k)
-    d_ya(A) = _d_ya(A, _dy, i, j, k)
-    d_za(A) = _d_za(A, _dz, i, j, k)
-    av(A) = _av(A, i, j, k)
+    _dx, _dy, _dz = @dxi(_di, i, j, k)
 
     I1 = i + 1, j + 1, k + 1
 
     ResT[i, j, k] = if isNotDirichlet(dirichlet.mask, I1...)
-        -av(ρCp) * (T[I1...] - Told[I1...]) * _dt - (d_xa(qTx2) + d_ya(qTy2) + d_za(qTz2)) +
-            av(H) +
-            av(shear_heating)
+        -ρCp[i, j, k] * (T[I1...] - Told[I1...]) * _dt -
+            (
+            (qTx2[i + 1, j, k] - qTx2[i, j, k]) * _dx +
+                (qTy2[i, j + 1, k] - qTy2[i, j, k]) * _dy +
+                (qTz2[i, j, k + 1] - qTz2[i, j, k]) * _dz
+        ) +
+            H[i, j, k] +
+            shear_heating[i, j, k]
     else
         zero(_T)
     end
@@ -236,26 +299,27 @@ end
         phase,
         dirichlet,
         _dt,
-        _dx,
-        _dy,
-        _dz,
+        _di,
         args,
+        formulation,
     ) where {_T}
-    d_xa(A) = _d_xa(A, _dx, i, j, k)
-    d_ya(A) = _d_ya(A, _dy, i, j, k)
-    d_za(A) = _d_za(A, _dz, i, j, k)
-    av(A) = _av(A, i, j, k)
+    _dx, _dy, _dz = @dxi(_di, i, j, k)
 
     I = i + 1, j + 1, k + 1
     T_ijk = T[I...]
-    args_ijk = (; T = T_ijk, P = av(args.P))
+    args_ijk = (; getindex_NamedTuple(args, size(ResT), i, j, k)..., T = T_ijk)
     phase_ijk = getindex_phase(phase, i, j, k)
 
     ResT[i, j, k] = if isNotDirichlet(dirichlet.mask, I...)
-        -compute_ρCp(rheology, phase_ijk, args_ijk) * (T_ijk - Told[I...]) * _dt -
-            (d_xa(qTx2) + d_ya(qTy2) + d_za(qTz2)) +
-            av(H) +
-            av(shear_heating) +
+        -energy_change(formulation, rheology, phase_ijk, args_ijk, Told[I...]) * _dt -
+            (
+            (qTx2[i + 1, j, k] - qTx2[i, j, k]) * _dx +
+                (qTy2[i, j + 1, k] - qTy2[i, j, k]) * _dy +
+                (qTz2[i, j, k + 1] - qTz2[i, j, k]) * _dz
+        ) +
+            compute_radioactive_heating(rheology, phase_ijk) +
+            H[i, j, k] +
+            shear_heating[i, j, k] +
             adiabatic[i, j, k] * T_ijk
     else
         zero(_T)
@@ -263,72 +327,88 @@ end
     return nothing
 end
 
-## 2D KERNELS
-
-@parallel_indices (i, j) function compute_flux!(
-        qTx::AbstractArray{_T, 2}, qTy, qTx2, qTy2, T, K, θr_dτ, _dx, _dy
+@parallel_indices (i, j, k) function update_T!(
+        T::AbstractArray{_T, 3},
+        qTx,
+        qTy,
+        qTz,
+        H,
+        shear_heating,
+        adiabatic,
+        rheology,
+        phase,
+        dτ_ρ,
+        dirichlet,
+        _dt,
+        _di,
+        ΔE,
+        c,
+        ::Val{true},
     ) where {_T}
-    nx = size(θr_dτ, 1)
+    _dx, _dy, _dz = @dxi(_di, i, j, k)
 
-    d_xi(A) = _d_xi(A, _dx, i, j)
-    d_yi(A) = _d_yi(A, _dy, i, j)
-    av_xa(A) = (A[clamp(i - 1, 1, nx), j + 1] + A[clamp(i - 1, 1, nx), j]) * 0.5
-    av_ya(A) = (A[clamp(i, 1, nx), j] + A[clamp(i - 1, 1, nx), j]) * 0.5
+    I1 = i + 1, j + 1, k + 1
 
-    @inbounds if all((i, j) .≤ size(qTx))
-        qx = qTx2[i, j] = -av_xa(K) * d_xi(T)
-        qTx[i, j] = (qTx[i, j] * av_xa(θr_dτ) + qx) / (1.0 + av_xa(θr_dτ))
-    end
+    if isdirichlet(dirichlet, I1...)
+        apply_dirichlet!(T, dirichlet, I1...)
 
-    @inbounds if all((i, j) .≤ size(qTy))
-        qy = qTy2[i, j] = -av_ya(K) * d_yi(T)
-        qTy[i, j] = (qTy[i, j] * av_ya(θr_dτ) + qy) / (1.0 + av_ya(θr_dτ))
+    else
+        T_ijk = T[I1...]
+        phase_ijk = getindex_phase(phase, i, j, k)
+
+        R = -ΔE[i, j, k] * _dt -
+            (
+            (qTx[i + 1, j, k] - qTx[i, j, k]) * _dx +
+                (qTy[i, j + 1, k] - qTy[i, j, k]) * _dy +
+                (qTz[i, j, k + 1] - qTz[i, j, k]) * _dz
+        ) +
+            compute_radioactive_heating(rheology, phase_ijk) +
+            H[i, j, k] +
+            shear_heating[i, j, k] +
+            adiabatic[i, j, k] * T_ijk
+        T[I1...] = T_ijk + dτ_ρ[i, j, k] * R / (one(_T) + dτ_ρ[i, j, k] * c[i, j, k] * _dt)
     end
     return nothing
 end
 
-@parallel_indices (i, j) function compute_flux!(
-        qTx::AbstractArray{_T, 2}, qTy, qTx2, qTy2, T, rheology, phase, θr_dτ, _dx, _dy, args
-    ) where {_T}
-    nx = size(θr_dτ, 1)
+## 2D KERNELS
 
-    d_xi(A) = _d_xi(A, _dx, i, j)
-    d_yi(A) = _d_yi(A, _dy, i, j)
-    av_xa(A) = (A[clamp(i - 1, 1, nx), j + 1] + A[clamp(i - 1, 1, nx), j]) * 0.5
-    av_ya(A) = (A[clamp(i, 1, nx), j] + A[clamp(i - 1, 1, nx), j]) * 0.5
+@parallel_indices (i, j) function compute_flux!(
+        qTx::AbstractArray{_T, 2}, qTy, qTx2, qTy2, T, K, θr_dτ, _di, bc_flux, periodic
+    ) where {_T}
+    nx, ny = size(θr_dτ)
 
     if all((i, j) .≤ size(qTx))
-        ii, jj = clamp(i - 1, 1, nx), j + 1
-        phase_ij = getindex_phase(phase, ii, jj)
-        args_ij = ntuple_idx(args, ii, jj)
-        K1 = compute_phase(compute_conductivity, rheology, phase_ij, args_ij)
-
-        ii, jj = clamp(i - 1, 1, nx), j
-        phase_ij = getindex_phase(phase, ii, jj)
-        args_ij = ntuple_idx(args, ii, jj)
-        K2 = compute_phase(compute_conductivity, rheology, phase_ij, args_ij)
-        K = (K1 + K2) * 0.5
-
-        qx = qTx2[i, j] = -K * d_xi(T)
-        qTx[i, j] = (qTx[i, j] * av_xa(θr_dτ) + qx) / (1.0 + av_xa(θr_dτ))
+        if i == 1 && !isa(bc_flux.left, Bool)
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
+        elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
+        else
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
+            Kx = (K[iL, j] + K[iR, j]) * 0.5
+            θx = (θr_dτ[iL, j] + θr_dτ[iR, j]) * 0.5
+            qx = qTx2[i, j] = -Kx * (T[i + 1, j + 1] - T[i, j + 1]) * _dx
+            qTx[i, j] = (qTx[i, j] * θx + qx) / (1.0 + θx)
+        end
     end
 
     if all((i, j) .≤ size(qTy))
-        ii, jj = min(i, nx), j
-        phase_ij = getindex_phase(phase, ii, jj)
-        args_ij = ntuple_idx(args, ii, jj)
-        K1 = compute_phase(compute_conductivity, rheology, phase_ij, args_ij)
-
-        ii, jj = max(i - 1, 1), j
-        phase_ij = getindex_phase(phase, ii, jj)
-        args_ij = ntuple_idx(args, ii, jj)
-        K2 = compute_phase(compute_conductivity, rheology, phase_ij, args_ij)
-        K = (K1 + K2) * 0.5
-
-        qy = qTy2[i, j] = -K * d_yi(T)
-        qTy[i, j] = (qTy[i, j] * av_ya(θr_dτ) + qy) / (1.0 + av_ya(θr_dτ))
+        if j == 1 && !isa(bc_flux.bot, Bool)
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
+        elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
+        else
+            jB = _clamped_index(j - 1, ny, periodic.bot)
+            jT = _clamped_index(j, ny, periodic.bot)
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jB, jT)
+            Ky = (K[i, jB] + K[i, jT]) * 0.5
+            θy = (θr_dτ[i, jB] + θr_dτ[i, jT]) * 0.5
+            qy = qTy2[i, j] = -Ky * (T[i + 1, j + 1] - T[i + 1, j]) * _dy
+            qTy[i, j] = (qTy[i, j] * θy + qy) / (1.0 + θy)
+        end
     end
-
     return nothing
 end
 
@@ -338,50 +418,66 @@ end
         qTx2,
         qTy2,
         T,
-        rheology::NTuple{N, AbstractMaterialParamsStruct},
-        phase_ratios::CellArray{C1, C2, C3, C4},
+        rheology,
+        phase_ratios_qx,
+        phase_ratios_qy,
         θr_dτ,
-        _dx,
-        _dy,
+        _di,
         args,
-    ) where {_T, N, C1, C2, C3, C4}
-    nx = size(θr_dτ, 1)
+        bc_flux,
+        periodic,
+    ) where {_T}
 
-    d_xi(A) = _d_xi(A, _dx, i, j)
-    d_yi(A) = _d_yi(A, _dy, i, j)
-    av_xa(A) = (A[clamp(i - 1, 1, nx), j + 1] + A[clamp(i - 1, 1, nx), j]) * 0.5
-    av_ya(A) = (A[clamp(i, 1, nx), j] + A[clamp(i - 1, 1, nx), j]) * 0.5
-    compute_K(phase, args) = fn_ratio(compute_conductivity, rheology, phase, args)
+    nx, ny = size(θr_dτ)
 
-    @inbounds if all((i, j) .≤ size(qTx))
-        ii, jj = clamp(i - 1, 1, nx), j + 1
-        phase_ij = getindex_phase(phase_ratios, ii, jj)
-        args_ij = ntuple_idx(args, ii, jj)
-        K1 = compute_K(phase_ij, args_ij)
+    if all((i, j) .≤ size(qTx))
+        if i == 1 && !isa(bc_flux.left, Bool)
+            qTx[i, j] = qTx2[i, j] = bc_flux.left
+        elseif i == size(qTx, 1) && !isa(bc_flux.right, Bool)
+            qTx[i, j] = qTx2[i, j] = bc_flux.right
+        else
+            iL = _clamped_index(i - 1, nx, periodic.left)
+            iR = _clamped_index(i, nx, periodic.left)
+            T_ij = (T[i, j + 1] + T[i + 1, j + 1]) * 0.5
 
-        ii, jj = clamp(i - 1, 1, nx), j
-        phase_ij = getindex_phase(phase_ratios, ii, jj)
-        K2 = compute_K(phase_ij, args_ij)
-        K = (K1 + K2) * 0.5
+            phase_L, phase_R = phase_at_face(phase_ratios_qx, nx, 1, (i, j), (iL, j), (iR, j))
+            args_ij = (; getindex_NamedTuple(args, size(θr_dτ), iL, j)..., T = T_ij)
+            K1 = compute_phase(compute_conductivity, rheology, phase_L, args_ij)
 
-        qx = qTx2[i, j] = -K * d_xi(T)
-        qTx[i, j] = (qTx[i, j] * av_xa(θr_dτ) + qx) / (1.0 + av_xa(θr_dτ))
+            args_ij = (; getindex_NamedTuple(args, size(θr_dτ), iR, j)..., T = T_ij)
+            K2 = compute_phase(compute_conductivity, rheology, phase_R, args_ij)
+            K = (K1 + K2) * 0.5
+            θx = (θr_dτ[iL, j] + θr_dτ[iR, j]) * 0.5
+
+            _dx = _face_inv_spacing(_di.center[1], _di.vertex[1], i, nx, iL, iR)
+            qx = qTx2[i, j] = -K * (T[i + 1, j + 1] - T[i, j + 1]) * _dx
+            qTx[i, j] = (qTx[i, j] * θx + qx) / (1.0 + θx)
+        end
     end
 
-    @inbounds if all((i, j) .≤ size(qTy))
-        ii, jj = min(i, nx), j
-        phase_ij = getindex_phase(phase_ratios, ii, jj)
-        args_ij = ntuple_idx(args, ii, jj)
-        K1 = compute_K(phase_ij, args_ij)
+    if all((i, j) .≤ size(qTy))
+        if j == 1 && !isa(bc_flux.bot, Bool)
+            qTy[i, j] = qTy2[i, j] = bc_flux.bot
+        elseif j == size(qTy, 2) && !isa(bc_flux.top, Bool)
+            qTy[i, j] = qTy2[i, j] = bc_flux.top
+        else
+            jB = _clamped_index(j - 1, ny, periodic.bot)
+            jT = _clamped_index(j, ny, periodic.bot)
+            T_ij = (T[i + 1, j] + T[i + 1, j + 1]) * 0.5
 
-        ii, jj = clamp(i - 1, 1, nx), j
-        phase_ij = getindex_phase(phase_ratios, ii, jj)
-        args_ij = ntuple_idx(args, ii, jj)
-        K2 = compute_K(phase_ij, args_ij)
-        K = (K1 + K2) * 0.5
+            phase_B, phase_T = phase_at_face(phase_ratios_qy, ny, 2, (i, j), (i, jB), (i, jT))
+            args_ij = (; getindex_NamedTuple(args, size(θr_dτ), i, jB)..., T = T_ij)
+            K1 = compute_phase(compute_conductivity, rheology, phase_B, args_ij)
 
-        qy = qTy2[i, j] = -K * d_yi(T)
-        qTy[i, j] = (qTy[i, j] * av_ya(θr_dτ) + qy) / (1.0 + av_ya(θr_dτ))
+            args_ij = (; getindex_NamedTuple(args, size(θr_dτ), i, jT)..., T = T_ij)
+            K2 = compute_phase(compute_conductivity, rheology, phase_T, args_ij)
+            K = (K1 + K2) * 0.5
+            θy = (θr_dτ[i, jB] + θr_dτ[i, jT]) * 0.5
+
+            _dy = _face_inv_spacing(_di.center[2], _di.vertex[2], j, ny, jB, jT)
+            qy = qTy2[i, j] = -K * (T[i + 1, j + 1] - T[i + 1, j]) * _dy
+            qTy[i, j] = (qTy[i, j] * θy + qy) / (1.0 + θy)
+        end
     end
 
     return nothing
@@ -398,36 +494,25 @@ end
         dτ_ρ,
         dirichlet,
         _dt,
-        _dx,
-        _dy,
+        _di_vertex,
     ) where {_T}
-    nx, ny = size(ρCp)
-
-    d_xa(A) = _d_xa(A, _dx, i, j)
-    d_ya(A) = _d_ya(A, _dy, i, j)
-    #! format: off
-    function av(A)
-        (
-            A[clamp(i - 1, 1, nx), clamp(j - 1, 1, ny)] +
-            A[clamp(i - 1, 1, nx), j] +
-            A[i, clamp(j - 1, 1, ny)] +
-            A[i, j]
-        ) * 0.25
-    end
-    #! format: on
-
+    _dx, _dy = @dxi(_di_vertex, i, j)
     I1 = i + 1, j + 1
-    T[I1...] =
-        (
-        av(dτ_ρ) * (
-            -(d_xa(qTx) + d_ya(qTy)) +
-                Told[I1...] * av(ρCp) * _dt +
-                av(H) +
-                av(shear_heating)
-        ) + T[I1...]
-    ) / (one(_T) + av(dτ_ρ) * av(ρCp) * _dt)
 
-    apply_dirichlet!(T, dirichlet, I1...)
+    if isdirichlet(dirichlet, I1...)
+        apply_dirichlet!(T, dirichlet, I1...)
+
+    else
+        T[I1...] =
+            (
+            dτ_ρ[i, j] * (
+                -((qTx[i + 1, j] - qTx[i, j]) * _dx + (qTy[i, j + 1] - qTy[i, j]) * _dy) +
+                    Told[I1...] * ρCp[i, j] * _dt +
+                    H[i, j] +
+                    shear_heating[i, j]
+            ) + T[I1...]
+        ) / (one(_T) + dτ_ρ[i, j] * ρCp[i, j] * _dt)
+    end
 
     return nothing
 end
@@ -445,45 +530,37 @@ end
         dτ_ρ,
         dirichlet,
         _dt,
-        _dx,
-        _dy,
+        _di_vertex,
         args::NamedTuple,
     ) where {_T}
-    nx, ny = size(args.P)
-
-    i0 = clamp(i - 1, 1, nx)
-    i1 = clamp(i, 1, nx)
-    j0 = clamp(j - 1, 1, ny)
-    j1 = clamp(j, 1, ny)
-
-    d_xa(A) = _d_xa(A, _dx, i, j)
-    d_ya(A) = _d_ya(A, _dy, i, j)
-    av(A) = (A[i0, j0] + A[i0, j1] + A[i1, j0] + A[i1, j1]) * 0.25
-
-    T_ij = T[i + 1, j + 1]
-    args_ij = (; T = T_ij, P = av(args.P))
-
-    ρCp =
-        (
-        compute_ρCp(rheology, getindex_phase(phase, i0, j0), args_ij) +
-            compute_ρCp(rheology, getindex_phase(phase, i0, j1), args_ij) +
-            compute_ρCp(rheology, getindex_phase(phase, i1, j0), args_ij) +
-            compute_ρCp(rheology, getindex_phase(phase, i1, j1), args_ij)
-    ) * 0.25
 
     I1 = i + 1, j + 1
-    T[I1...] =
-        (
-        av(dτ_ρ) * (
-            -(d_xa(qTx) + d_ya(qTy)) +
-                Told[I1...] * ρCp * _dt +
-                av(H) +
-                av(shear_heating) +
-                adiabatic[i, j] * T[I1...]
-        ) + T[I1...]
-    ) / (one(_T) + av(dτ_ρ) * ρCp * _dt)
 
-    apply_dirichlet!(T, dirichlet, I1...)
+    if isdirichlet(dirichlet, I1...)
+        apply_dirichlet!(T, dirichlet, I1...)
+
+    else
+
+        _dx = @dx(_di_vertex, i)
+        _dy = @dy(_di_vertex, j)
+
+        T_ij = T[i + 1, j + 1]
+        args_ij = (; getindex_NamedTuple(args, size(dτ_ρ), i, j)..., T = T_ij)
+        phase_ij = getindex_phase(phase, i, j)
+        ρCp = compute_ρCp(rheology, phase_ij, args_ij)
+
+        T[I1...] =
+            (
+            dτ_ρ[i, j] * (
+                -((qTx[i + 1, j] - qTx[i, j]) * _dx + (qTy[i, j + 1] - qTy[i, j]) * _dy) +
+                    Told[I1...] * ρCp * _dt +
+                    compute_radioactive_heating(rheology, phase_ij) +
+                    H[i, j] +
+                    shear_heating[i, j] +
+                    adiabatic[i, j] * T[I1...]
+            ) + T[I1...]
+        ) / (one(_T) + dτ_ρ[i, j] * ρCp * _dt)
+    end
 
     return nothing
 end
@@ -499,29 +576,16 @@ end
         ρCp,
         dirichlet,
         _dt,
-        _dx,
-        _dy,
+        _di_vertex,
     ) where {_T}
-    nx, ny = size(ρCp)
-
-    d_xa(A) = _d_xa(A, _dx, i, j)
-    d_ya(A) = _d_ya(A, _dy, i, j)
-    #! format: off
-    function av(A)
-        (
-            A[clamp(i - 1, 1, nx), clamp(j - 1, 1, ny)] +
-            A[clamp(i - 1, 1, nx), clamp(j, 1, ny)] +
-            A[clamp(i, 1, nx), clamp(j - 1, 1, ny)] +
-            A[clamp(i, 1, nx), clamp(j, 1, ny)]
-        ) * 0.25
-    end
-    #! format: on
+    _dx, _dy = @dxi(_di_vertex, i, j)
 
     I1 = i + 1, j + 1
     ResT[i, j] = if isNotDirichlet(dirichlet.mask, I1...)
-        -av(ρCp) * (T[I1...] - Told[I1...]) * _dt - (d_xa(qTx2) + d_ya(qTy2)) +
-            av(H) +
-            av(shear_heating)
+        -ρCp[i, j] * (T[I1...] - Told[I1...]) * _dt -
+            ((qTx2[i + 1, j] - qTx2[i, j]) * _dx + (qTy2[i, j + 1] - qTy2[i, j]) * _dy) +
+            H[i, j] +
+            shear_heating[i, j]
     else
         zero(_T)
     end
@@ -542,40 +606,69 @@ end
         phase,
         dirichlet,
         _dt,
-        _dx,
-        _dy,
+        _di_vertex,
         args,
+        formulation,
     ) where {_T}
-    nx, ny = size(args.P)
-
-    i0 = clamp(i - 1, 1, nx)
-    i1 = clamp(i, 1, nx)
-    j0 = clamp(j - 1, 1, ny)
-    j1 = clamp(j, 1, ny)
-
-    d_xa(A) = _d_xa(A, _dx, i, j)
-    d_ya(A) = _d_ya(A, _dy, i, j)
-    av(A) = (A[i0, j0] + A[i0, j1] + A[i1, j0] + A[i1, j1]) * 0.25
+    _dx = @dx(_di_vertex, i)
+    _dy = @dy(_di_vertex, j)
 
     T_ij = T[i + 1, j + 1]
-    args_ij = (; T = T_ij, P = av(args.P))
-
-    ρCp =
-        (
-        compute_ρCp(rheology, getindex_phase(phase, i0, j0), args_ij) +
-            compute_ρCp(rheology, getindex_phase(phase, i0, j1), args_ij) +
-            compute_ρCp(rheology, getindex_phase(phase, i1, j0), args_ij) +
-            compute_ρCp(rheology, getindex_phase(phase, i1, j1), args_ij)
-    ) * 0.25
+    args_ij = (; getindex_NamedTuple(args, size(ResT), i, j)..., T = T_ij)
+    phase_ij = getindex_phase(phase, i, j)
 
     I1 = i + 1, j + 1
     ResT[i, j] = if isNotDirichlet(dirichlet.mask, I1...)
-        -ρCp * (T[I1...] - Told[I1...]) * _dt - (d_xa(qTx2) + d_ya(qTy2)) +
-            av(H) +
-            av(shear_heating) +
+        -energy_change(formulation, rheology, phase_ij, args_ij, Told[I1...]) * _dt -
+            ((qTx2[i + 1, j] - qTx2[i, j]) * _dx + (qTy2[i, j + 1] - qTy2[i, j]) * _dy) +
+            compute_radioactive_heating(rheology, phase_ij) +
+            H[i, j] +
+            shear_heating[i, j] +
             adiabatic[i, j] * T[I1...]
     else
         zero(_T)
+    end
+
+    return nothing
+end
+
+@parallel_indices (i, j) function update_T!(
+        T::AbstractArray{_T, 2},
+        qTx,
+        qTy,
+        H,
+        shear_heating,
+        adiabatic,
+        rheology,
+        phase,
+        dτ_ρ,
+        dirichlet,
+        _dt,
+        _di_vertex,
+        ΔE,
+        c,
+        ::Val{true},
+    ) where {_T}
+
+    I1 = i + 1, j + 1
+
+    if isdirichlet(dirichlet, I1...)
+        apply_dirichlet!(T, dirichlet, I1...)
+
+    else
+        _dx = @dx(_di_vertex, i)
+        _dy = @dy(_di_vertex, j)
+
+        T_ij = T[I1...]
+        phase_ij = getindex_phase(phase, i, j)
+
+        R = -ΔE[i, j] * _dt -
+            ((qTx[i + 1, j] - qTx[i, j]) * _dx + (qTy[i, j + 1] - qTy[i, j]) * _dy) +
+            compute_radioactive_heating(rheology, phase_ij) +
+            H[i, j] +
+            shear_heating[i, j] +
+            adiabatic[i, j] * T_ij
+        T[I1...] = T_ij + dτ_ρ[i, j] * R / (one(_T) + dτ_ρ[i, j] * c[i, j] * _dt)
     end
 
     return nothing
@@ -586,8 +679,28 @@ end
     return nothing
 end
 
+@parallel_indices (I...) function update_ΔE!(ΔE, T, Told, rheology, phase, args)
+    I1 = I .+ 1
+    args_I = (; getindex_NamedTuple(args, size(ΔE), I...)..., T = T[I1...], Told = Told[I1...])
+    ΔE[I...] = compute_phase(enthalpy_change, rheology, getindex_phase(phase, I...), args_I)
+    return nothing
+end
+
+"""
+    update_T(::Nothing, b_width, thermal, ρCp, pt_thermal, dirichlet, _dt, _di, ni)
+    update_T(::Nothing, b_width, thermal, rheology, phase, pt_thermal, dirichlet, _dt, _di, ni, args)
+    update_T(::Nothing, b_width, thermal, rheology, phase, pt_thermal, dirichlet, _dt, _di, ni, args, formulation)
+
+Launch the pseudo-transient temperature update kernel over the active thermal
+domain.
+
+These wrappers select the appropriate kernel overload depending on whether the
+solver works with precomputed `ρCp` fields or rheology-derived properties. In the
+enthalpy formulation, the kernel reads `thermal.ΔE` and `thermal.capacity`, which
+`update_pt_thermal_arrays!` wrote at the current iterate.
+"""
 function update_T(::Nothing, b_width, thermal, ρCp, pt_thermal, dirichlet, _dt, _di, ni)
-    return @parallel update_range(ni...) update_T!(
+    return @parallel (@idx ni...) update_T!(
         thermal.T,
         thermal.Told,
         @qT(thermal)...,
@@ -597,14 +710,15 @@ function update_T(::Nothing, b_width, thermal, ρCp, pt_thermal, dirichlet, _dt,
         pt_thermal.dτ_ρ,
         dirichlet,
         _dt,
-        _di...,
+        _di,
     )
 end
 
 function update_T(
-        ::Nothing, b_width, thermal, rheology, phase, pt_thermal, dirichlet, _dt, _di, ni, args
+        ::Nothing, b_width, thermal, rheology, phase, pt_thermal, dirichlet, _dt, _di, ni, args,
+        ::Val{false} = Val(false),
     )
-    return @parallel update_range(ni...) update_T!(
+    return @parallel (@idx ni...) update_T!(
         thermal.T,
         thermal.Told,
         @qT(thermal)...,
@@ -616,103 +730,96 @@ function update_T(
         pt_thermal.dτ_ρ,
         dirichlet,
         _dt,
-        _di...,
+        _di,
         args,
     )
 end
 
-@parallel_indices (i, j, k) function adiabatic_heating(
-        A, Vx, Vy, Vz, P, rheology, phases, _dx, _dy, _dz
+# The enthalpy update reads ΔE and the capacity written by `update_pt_thermal_arrays!`.
+function update_T(
+        ::Nothing, b_width, thermal, rheology, phase, pt_thermal, dirichlet, _dt, _di, ni, args,
+        formulation::Val{true},
     )
-    I = i, j, k
-    I1 = i1, j1, k1 = I .+ 1
-    @inbounds begin
-        α =
-            (
-            compute_α(rheology, getindex_phase(phases, I...)) +
-                compute_α(rheology, getindex_phase(phases, i, j1, k)) +
-                compute_α(rheology, getindex_phase(phases, i1, j, k)) +
-                compute_α(rheology, getindex_phase(phases, i1, j1, k)) +
-                compute_α(rheology, getindex_phase(phases, i, j1, k1)) +
-                compute_α(rheology, getindex_phase(phases, i1, j, k1)) +
-                compute_α(rheology, getindex_phase(phases, i1, j1, k1)) +
-                compute_α(rheology, getindex_phase(phases, I1...))
-        ) * 0.125
-        # cache P around T node
-        P111 = P[I...]
-        P112 = P[i, j, k1]
-        P121 = P[i, j1, k]
-        P122 = P[i, j1, k1]
-        P211 = P[i1, j, k]
-        P212 = P[i1, j, k1]
-        P221 = P[i1, j1, k]
-        P222 = P[i1, j1, k1]
-        # P averages
-        Px_L = (P111 + P121 + P112 + P122) * 0.25
-        Px_R = (P211 + P221 + P212 + P222) * 0.25
-        Py_F = (P111 + P211 + P112 + P212) * 0.25
-        Py_B = (P121 + P221 + P122 + P222) * 0.25
-        Pz_B = (P111 + P211 + P121 + P221) * 0.25
-        Pz_T = (P112 + P212 + P122 + P222) * 0.25
-        # Vx average
-        Vx_av =
-            0.25 *
-            (Vx[I1...] + Vx[i1, j1, k1 + 1] + Vx[i1, j1 + 1, k1] + Vx[i1, j1 + 1, k1 + 1])
-        # Vy average
-        Vy_av =
-            0.25 *
-            (Vy[I1...] + Vy[i1 + 1, j1, k1] + Vy[i1, j1, k1 + 1] + Vy[i1 + 1, j1, k1 + 1])
-        # Vz average
-        Vz_av =
-            0.25 *
-            (Vz[I1...] + Vz[i1 + 1, j1, k1] + Vz[i1, j1 + 1, k1] + Vz[i1 + 1, j1 + 1, k1])
-        dPdx = Vx_av * (Px_R - Px_L) * _dx
-        dPdy = Vy_av * (Py_B - Py_F) * _dy
-        dPdz = Vz_av * (Pz_T - Pz_B) * _dz
-        A[I...] = (dPdx + dPdy + dPdz) * α
+    return @parallel (@idx ni...) update_T!(
+        thermal.T,
+        @qT(thermal)...,
+        thermal.H,
+        thermal.shear_heating,
+        thermal.adiabatic,
+        rheology,
+        phase,
+        pt_thermal.dτ_ρ,
+        dirichlet,
+        _dt,
+        _di,
+        thermal.ΔE,
+        thermal.capacity,
+        formulation,
+    )
+end
+
+# u ∂P/∂x along dimension `d` at a cell center: the mean of the two face velocities times the
+# three-point derivative of P, which is exact for a quadratic P on a nonuniform grid. `dc` holds
+# the center-to-center spacings; its last entry is the spacing across a periodic seam. At the
+# boundary of the local array the derivative wraps across the seam if `periodic`, and is
+# one-sided, exact only for a linear P, otherwise.
+@inline function advected_pressure(
+        d::Int, V, P, dc, periodic::Bool, I::NTuple{N, Integer}
+    ) where {N}
+    e = ntuple(n -> Int(n == d), Val(N))
+    # velocities have ghost layers in the transverse directions only
+    Iv = I .+ 1 .- e
+    u = (V[Iv...] + V[(Iv .+ e)...]) * 0.5
+    i, n = I[d], size(P, d)
+    Pc = P[I...]
+    if !periodic
+        i == 1 && return u * (P[(I .+ e)...] - Pc) / JustRelax.getindex_dxi(dc, 1)
+        i == n && return u * (Pc - P[(I .- e)...]) / JustRelax.getindex_dxi(dc, n - 1)
     end
+    iL, iR = i == 1 ? n : i - 1, i == n ? 1 : i + 1
+    hL, hR = JustRelax.getindex_dxi(dc, iL), JustRelax.getindex_dxi(dc, i)
+    ΔPL, ΔPR = Pc - P[Base.setindex(I, iL, d)...], P[Base.setindex(I, iR, d)...] - Pc
+    return u * (hL^2 * ΔPR + hR^2 * ΔPL) / (hL * hR * (hL + hR))
+end
+
+@parallel_indices (I...) function adiabatic_heating(
+        A, V::NTuple{N}, P, P0, rheology, phases, _dt, dci, periodic
+    ) where {N}
+    α = compute_α(rheology, getindex_phase(phases, I...))
+    u∇P = sum(ntuple(d -> advected_pressure(d, V[d], P, dci[d], periodic[d], I), Val(N)))
+    A[I...] = ((P[I...] - P0[I...]) * _dt + u∇P) * α
     return nothing
 end
 
-@parallel_indices (i, j) function adiabatic_heating(
-        A, Vx, Vy, P, rheology, phases, _dx, _dy
-    )
-    I = i, j
-    I1 = i1, j1 = I .+ 1
-    @inbounds begin
-        α =
-            (
-            compute_α(rheology, getindex_phase(phases, I...)) +
-                compute_α(rheology, getindex_phase(phases, i, j1)) +
-                compute_α(rheology, getindex_phase(phases, i1, j)) +
-                compute_α(rheology, getindex_phase(phases, I1...))
-        ) * 0.25
-        # cache P around T node
-        P11 = P[I...]
-        P12 = P[i, j1]
-        P21 = P[i1, j]
-        P22 = P[i1, j1]
-        # P averages
-        Px_L = (P11 + P12) * 0.5
-        Px_R = (P21 + P22) * 0.5
-        Py_T = (P12 + P22) * 0.5
-        Py_B = (P11 + P21) * 0.5
-        # Vx average
-        Vx_av = (Vx[I1...] + Vx[i1, j1 + 1]) * 0.5
-        # Vy average
-        Vy_av = (Vy[I1...] + Vy[i1 + 1, j1]) * 0.5
-        dPdx = (Px_R - Px_L) * _dx
-        dPdy = (Py_T - Py_B) * _dy
-        A[i1, j] = (Vx_av * dPdx + Vy_av * dPdy) * α
-    end
-    return nothing
-end
+"""
+    adiabatic_heating!(thermal, stokes, rheology, phases, _dt, dci, periodic)
 
-function adiabatic_heating!(thermal, stokes, rheology, phases, di)
-    idx = @idx (size(stokes.P) .- 1)
-    _di = inv.(di)
+Fill `thermal.adiabatic` with `α DP/Dt = α ((P - P0) / Δt + u·∇P)` at the cell centers.
+
+The heat equation multiplies this field by `T`, giving the adiabatic heating `α T DP/Dt`.
+`P0` must be the pressure of the previous time step in the same cell, as the Stokes solvers
+leave it in `stokes.P0`; the advective part `u·∇P` is computed here, so a script must not
+also advect `stokes.P`. `P` must be initialized, for example to the lithostatic pressure,
+because a pressure that jumps from zero in the first step heats strongly.
+
+# Arguments
+- `thermal`: `ThermalArrays`; `thermal.adiabatic` is written, of size `ni`.
+- `stokes`: `StokesArrays` with the pressures `P`, `P0` at the cell centers and the
+  velocity on the staggered faces. With `nothing`, `thermal.adiabatic` is left unchanged.
+- `rheology`: material parameters, from which the thermal expansivity `α` is computed.
+- `phases`: phase ratios at the cell centers, or `nothing` for a single phase.
+- `_dt`: inverse time step `1 / Δt`.
+- `dci`: center-to-center spacings, one per dimension (`grid.di.center`); the last entry of a
+  vector is the spacing across a periodic seam. The pressure gradient uses three-point
+  differences, which are exact for a quadratic pressure.
+- `periodic`: one `Bool` per dimension. At the boundary of the local array the gradient
+  wraps across the seam in periodic directions, and is one-sided, exact only for a linear
+  pressure, in the others.
+"""
+function adiabatic_heating!(thermal, stokes, rheology, phases, _dt, dci, periodic)
+    idx = @idx size(stokes.P)
     return @parallel idx adiabatic_heating(
-        thermal.adiabatic, @velocity(stokes)..., stokes.P, rheology, phases, _di...
+        thermal.adiabatic, @velocity(stokes), stokes.P, stokes.P0, rheology, phases, _dt, dci, periodic
     )
 end
 

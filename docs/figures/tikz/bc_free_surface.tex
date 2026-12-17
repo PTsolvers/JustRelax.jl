@@ -1,0 +1,41 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+\usepackage[T1]{fontenc}
+\usetikzlibrary{patterns}
+
+\tikzset{
+  rock/.style  = {fill = jrred, fill opacity = 0.3, draw = none},
+  air/.style   = {fill = jrblue, fill opacity = 0.12, draw = none},
+  surf/.style  = {draw = jrred, line width = 1.2pt},
+  wall/.style  = {draw = jrtext, line width = 2pt},
+  lbl/.style   = {font = \small, text = jrtext, align = center},
+}
+% #1: style of the top boundary, #2: its label
+\newcommand{\panel}[3]{%
+  \node[font = \small] at (2, 3.95) {#1};
+  \fill[air] (0, 0) rectangle (4, 3);
+  \fill[rock] (0, 0) -- (0, 1.7) .. controls (1.2, 1.7) and (1.6, 2.2) .. (2.2, 2.2)
+    .. controls (2.8, 2.2) and (3.1, 1.75) .. (4, 1.75) -- (4, 0) -- cycle;
+  \draw[surf] (0, 1.7) .. controls (1.2, 1.7) and (1.6, 2.2) .. (2.2, 2.2)
+    .. controls (2.8, 2.2) and (3.1, 1.75) .. (4, 1.75);
+  \draw[wall] (0, 3) -- (0, 0) -- (4, 0) -- (4, 3);
+  \draw[#2] (0, 3) -- (4, 3);
+  \node[lbl, above] at (2, 3.05) {#3};
+  \node[lbl] at (2, 2.6) {sticky air: low $\eta$, low $\rho$};
+  \node[lbl] at (2, 0.8) {rock};
+}
+
+\begin{document}
+\begin{tikzpicture}
+  \begin{scope}
+    \panel{closed top}{wall}{free slip, \texttt{free\_surface = false}}
+    \node[lbl, anchor = north] at (2, -0.2)
+      {pressure level set by\\the initial pressure guess};
+  \end{scope}
+  \begin{scope}[xshift = 6cm]
+    \panel{stress-free top}{wall, dashed, draw = jrgreen}{free slip, \texttt{free\_surface = true}}
+    \node[lbl, anchor = north] at (2, -0.2)
+      {pressure pinned at the top of the air:\\$P = \tau_n + \rho g\,(\Delta z/2 + \Delta t\, V_n)$ in the top cells};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

@@ -1,6 +1,6 @@
 # Constitutive equation
 
-In the more general case, JustRelax.jl implements a elasto-visco-elastoplastic rheology. Where the constitutive equation is:
+In the most general case, JustRelax.jl implements a visco-elasto-plastic rheology: viscous, elastic and plastic elements act in series, so their strain rates add:
 
 $\begin{align}
 \boldsymbol{\dot\varepsilon} =
@@ -17,7 +17,11 @@ $\begin{align}
 \frac{1}{2G} \frac{D\boldsymbol{\tau}}{Dt}  + \dot\lambda\frac{\partial Q}{\partial \boldsymbol{\tau}_{II}}
 \end{align}$
 
-where $\eta_{\text{eff}}$ is the effective viscosity, $G$ is the elastic shear modulus, $\dot\lambda$ is the plastic multiplier, and $Q$ is the plastic flow potential is:
+![Viscous dashpot with effective viscosity eta_eff, elastic spring with shear modulus G, and plastic slider with yield function F and plastic multiplier lambda-dot in parallel with a regularization dashpot eta_reg, all in series under the deviatoric stress tau](../assets/rheology_series.svg)
+
+*Visco-elasto-plastic rheology as viscous, elastic and plastic elements in series.*
+
+where $\eta_{\text{eff}}$ is the effective viscosity, $G$ is the elastic shear modulus, $\dot\lambda$ is the plastic multiplier, and $Q$ is the plastic flow potential:
 
 $\begin{align}
 Q = \boldsymbol{\tau}_{II} - p\sin{\psi}
@@ -81,7 +85,7 @@ $\begin{align}
 
 ## Plastic formulation
 
-JustRelax.jl implements the regularised plasticity model from [Duretz et al 2021](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2021GC009675). In this formulation, the yield function is given by
+JustRelax.jl implements the regularized plasticity model from [Duretz et al 2021](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2021GC009675). In this formulation, the yield function is given by
 
 $\begin{align}
 F = \tau_{II} - \left( P \sin{\phi} + C \cos{\phi} + \dot\lambda \eta_{\text{reg}}\right) \geq 0
@@ -93,11 +97,40 @@ $\begin{align}
 \dot\lambda = \frac{F^{\text{trial}}}{\eta + \eta_{\text{reg}} + K \Delta t \sin{\psi}\sin{\phi}}
 \end{align}$
 
-Note that since we are using an iterative method to solve the APT Stokes equation, the non-linearities are dealt by the iterative scheme. Othwersie, one would need to solve a non-linear problem to compute $\dot\lambda$, which requires to compute $\frac{\partial F}{\partial \dot\lambda}$
+For this yield function, the pseudo-transient iterations resolve the non-linearity of $\dot\lambda$, so no local Newton solve with $\frac{\partial F}{\partial \dot\lambda}$ is needed.
 
-# Selecting the constitutive model in JustRelax.jl
+### Tensile cap
 
-All the local calculations corresponding to the effective rheology are implemented in GeoParams.jl. The composite rheology is implemented using the `CompositeRheology` object. An example of how to set up the a visco-elasto-viscoplastic rheology is shown below:
+`DruckerPragerCap` (Popov et al., 2025) bounds the Drucker–Prager cone on its tensile side with a circular cap through the tensile strength $p_T < 0$:
+
+$\begin{align}
+F =
+\begin{cases}
+\tau_{II} - P \sin{\phi} - C \cos{\phi} & \text{shear branch} \\
+a \left( \sqrt{\tau_{II}^2 + (P - p_y)^2} - R_y \right) & \text{tensile cap}
+\end{cases}
+\end{align}$
+
+where $a = \sqrt{1 + \sin^2{\phi}}$, and the center $p_y$ and radius $R_y = p_y - p_T$ make the cap meet the cone tangentially at $(p_d, \tau_d)$. The cap applies to stress states on the tensile side of the line from $(p_y, 0)$ through $(p_d, \tau_d)$. Its local Newton return map is described in [Tensile cap plasticity](@ref).
+
+![Yield surface in the pressure and second stress invariant plane: the Drucker-Prager shear branch for pressures above p_d, a circular tensile cap from the tensile strength p_T at zero stress to the delimiter point (p_d, tau_d), and the dashed cone that the cap replaces](../assets/yield_surface.svg)
+
+*Drucker–Prager yield surface with tensile cap for $\phi = 30^\circ$, $C = 10$ MPa and $p_T = -4$ MPa.*
+
+### Fluid pressure
+
+A prescribed fluid (pore) pressure $P_f$ lowers the pressure seen by the yield function and the flow potential to the effective pressure $P - P_f$, for example $F = \tau_{II} - \left( (P - P_f) \sin{\phi} + C \cos{\phi} \right)$. Pass it as a cell-centered field `Pf` in the `args` NamedTuple given to the solver:
+
+```julia
+Pf = @zeros(ni...)   # same size as stokes.P
+args = (; T = thermal.Tc, P = stokes.P, dt, Pf)
+```
+
+All Stokes solvers (`solve!`, `solve_VariationalStokes!`, `solve_DYREL!`, `solve_VariationalDYREL!`) read it. Momentum and continuity use the total pressure $P$. Without a `Pf` entry, $P_f = 0$.
+
+## Selecting the constitutive model in JustRelax.jl
+
+All the local calculations corresponding to the effective rheology are implemented in GeoParams.jl. The composite rheology is implemented using the `CompositeRheology` object. An example of how to set up a visco-elasto-viscoplastic rheology is shown below:
 
 ```julia
 # elasticity
@@ -157,7 +190,7 @@ The effective viscosity is computed internally during the Stokes solver. However
 
 ```julia
 # Rheology
-args             = (T=T, P=P, dt = dt) # or (T=thermal.Tc, P=stokes.P, dt=dt)
+args             = (T=T, P=P, dt = dt)
 viscosity_cutoff = (1e18, 1e23)
 compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff)
 ```
@@ -173,7 +206,7 @@ The elastic stress rotation is done on the particles.
 pτ = StressParticles(particles)
 ```
 
-2. Since JustPIC.jl requires the fields to be defined at the cell vertices, we need to allocate a couple of buffer arrays where we will interpolate the normal compononents of the stress tensor:
+2. Since JustPIC.jl requires the fields to be defined at the cell vertices, we need to allocate a couple of buffer arrays where we will interpolate the normal components of the stress tensor:
 ```julia
 τxx_v = @zeros(ni.+1...)
 τyy_v = @zeros(ni.+1...)
@@ -182,16 +215,16 @@ pτ = StressParticles(particles)
 3. During time stepping:
 ```julia
 # 1. interpolate stress back to the grid
-stress2grid!(stokes, pτ, xvi, xci, particles)
+stress2grid!(stokes, pτ, particles)
 # 2. solve Stokes equations....
 #
 # 3. rotate stresses
-rotate_stress!(pτ, stokes, particles, xci, xvi, dt)
+rotate_stress!(pτ, stokes, particles, dt)
 # 4. advection step
     # advect particles in space
-advection!(particles, RungeKutta2(), @velocity(stokes), grid_vxi, dt)
+advection!(particles, RungeKutta2(), @velocity(stokes), dt)
     # advect particles in memory
-move_particles!(particles, xvi, particle_args)
+move_particles!(particles, particle_args)
     # check if we need to inject particles
     # need stresses on the vertices for injection purposes
 center2vertex!(τxx_v, stokes.τ.xx)
@@ -200,8 +233,7 @@ inject_particles_phase!(
         particles,
         pPhases,
         pτ,
-        (τxx_v, τyy_v, stokes.τ.xy, stokes.ω.xy),
-        xvi
+        (τxx_v, τyy_v, stokes.τ.xy, stokes.ω.xy)
 )
 ```
 

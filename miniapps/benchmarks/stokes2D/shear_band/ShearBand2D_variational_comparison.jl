@@ -1,14 +1,14 @@
-using GeoParams, CairoMakie, CellArrays
+using GeoParams, CairoMakie
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
 @init_parallel_stencil(Threads, Float64, 2)
 
-const backend = CPUBackend
+const backend = JustRelax.CPUBackend
 
-using JustPIC, JustPIC._2D
-import JustPIC._2D.GridGeometryUtils as GGU
+using JustPIC
+import JustPIC.GridGeometryUtils as GGU
 
-const backend_JP = JustPIC.CPUBackend
+const backend_JP = JustPIC.CPU
 
 # HELPER FUNCTIONS ----------------------------------- ----------------------------
 solution(ε, t, G, η) = 2 * ε * η * (1 - exp(-G * t / η))
@@ -140,8 +140,8 @@ function main(igg; nx = 64, ny = 64, figdir = "model_figs")
     ρg_vel = @zeros(ni...), @zeros(ni...)
     ρg_displ = @zeros(ni...), @zeros(ni...)
 
-    args_vel = (; T = @zeros(ni...), P = stokes_vel.P, dt = dt, perturbation_C = perturbation_C)
-    args_displ = (; T = @zeros(ni...), P = stokes_displ.P, dt = dt, perturbation_C = perturbation_C)
+    args_vel = (; T = @zeros(ni .+ 2...), P = stokes_vel.P, dt = dt, perturbation_C = perturbation_C)
+    args_displ = (; T = @zeros(ni .+ 2...), P = stokes_displ.P, dt = dt, perturbation_C = perturbation_C)
 
     # Rheology
     compute_viscosity!(

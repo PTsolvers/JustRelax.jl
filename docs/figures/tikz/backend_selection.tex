@@ -1,0 +1,35 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+
+\tikzset{
+  head/.style = {draw = #1, line width = 1.2pt, rounded corners = 3pt, align = center,
+    minimum width = 4.8cm, minimum height = 1.0cm, font = \small},
+  cell/.style = {draw = jrtext, line width = 0.6pt, rounded corners = 3pt, align = left,
+    minimum width = 4.8cm, minimum height = 1.0cm, font = \scriptsize\ttfamily, inner sep = 4pt},
+  rowlab/.style = {align = right, anchor = east, font = \small},
+}
+
+\begin{document}
+\begin{tikzpicture}[x = 5.1cm, y = -1.35cm]
+  % backend columns: header, packages to load, JustRelax and JustPIC backend tags
+  \foreach \c/\name/\col/\pkg/\jr/\jp in {
+      0/CPU/jrgreen/using JustRelax/CPUBackend/JustPIC.CPU,
+      1/Nvidia GPU/jrblue/{using CUDA, JustRelax}/JustRelax.CUDABackend/CUDA.CUDABackend,
+      2/AMD GPU/jrred/{using AMDGPU, JustRelax}/AMDGPUBackend/AMDGPU.ROCBackend} {
+    \node[head = \col] at (\c, 0) {\name};
+    \node[cell] (load\c) at (\c, 1) {\pkg};
+    \node[cell] at (\c, 2) {backend\_JR = \jr\\backend\_JP = \jp};
+  }
+  % dimension rows: submodule and ParallelStencil environment of the script's own kernels
+  \foreach \c/\ps in {0/Threads, 1/CUDA, 2/AMDGPU} \foreach \r/\d in {3.3/2, 4.4/3} {
+    \node[cell] at (\c, \r) {using JustRelax.JustRelax\d D\\@init\_parallel\_stencil(\\\quad\ps, Float64, \d)};
+  }
+  \node[rowlab] at (-0.53, 1) {load};
+  \node[rowlab, align = right] at (-0.53, 2) {backend\\tags};
+  \node[rowlab, draw = jrpurple, line width = 1.2pt, rounded corners = 3pt, minimum width = 0.9cm,
+    minimum height = 1.0cm, align = center] at (-0.53, 3.3) {2D};
+  \node[rowlab, draw = jrpurple, line width = 1.2pt, rounded corners = 3pt, minimum width = 0.9cm,
+    minimum height = 1.0cm, align = center] at (-0.53, 4.4) {3D};
+  \draw[jrtext, dashed, line width = 0.6pt] (-0.75, 2.65) -- (2.5, 2.65);
+\end{tikzpicture}
+\end{document}

@@ -34,7 +34,7 @@ function solViEl(;
         ly = 1.0e0,
         rc = 0.01,
         εbg = 1.0e0,
-        init_MPI = true,
+        init_MPI = !JustRelax.MPI.Initialized(),
         finalize_MPI = false,
     )
     ## Spatial domain: This object represents a rectangular domain decomposed into a Cartesian product of cells
@@ -55,14 +55,16 @@ function solViEl(;
 
     ## Allocate arrays needed for every Stokes problem
     # general stokes arrays
-    stokes = StokesArrays(ni, ViscoElastic)
+    stokes = StokesArrays(backend, ni)
     # general numerical coeffs for PT stokes
     pt_stokes = PTStokesCoeffs(li, di)
 
     ## Setup-specific parameters and fields
     η0 = 1.0e0  # matrix viscosity
     ηi = 1.0e-1 # inclusion viscosity
-    η = solvi_viscosity(xci, ni, li, rc, η0, ηi) # viscosity field
+    η0 = solvi_viscosity(xci, ni, li, rc, η0, ηi) # viscosity field
+    (; η) = stokes.viscosity
+    η .= η0
     ξ = 1.0 # Maxwell relaxation time
     G = 1.0 # elastic shear modulus
     dt = 0.25
@@ -72,7 +74,7 @@ function solViEl(;
     ρg = @zeros(ni...), @zeros(ni...)
 
     ## Boundary conditions
-    pureshear_bc!(stokes, xci, xvi, εbg)
+    pureshear_bc!(stokes, xci, xvi, εbg, backend)
     flow_bcs = VelocityBoundaryConditions(;
         free_slip = (left = true, right = true, top = true, bot = true)
     )
@@ -85,18 +87,19 @@ function solViEl(;
         iters = solve!(
             stokes,
             pt_stokes,
-            di,
+            grid,
             flow_bcs,
             ρg,
-            η,
-            Gc,
             Kb,
+            Gc,
             dt,
             igg;
-            iterMax = 100.0e3,
-            nout = 1.0e3,
-            b_width = (4, 4, 1),
-            verbose = true,
+            kwargs = (;
+                iterMax = 100.0e3,
+                nout = 1.0e3,
+                b_width = (4, 4, 1),
+                verbose = true,
+            )
         )
         t += Δt
     end
@@ -118,7 +121,7 @@ function multiple_solViEl(; Δη = 1.0e-3, lx = 1.0e1, ly = 1.0e1, rc = 1.0e0, �
             ly = ly,
             rc = rc,
             εbg = εbg,
-            init_MPI = true,
+            init_MPI = !JustRelax.MPI.Initialized(),
             finalize_MPI = false,
         )
         L2_vxi, L2_vyi, L2_pi = Li_error(geometry, stokes, Δη, εbg, rc; order = 2)

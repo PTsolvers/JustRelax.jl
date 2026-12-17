@@ -1,3 +1,15 @@
+"""
+    JustRelax.DataIO
+
+Checkpointing and output writing.
+
+`checkpointing_hdf5`/`load_checkpoint_hdf5` and `checkpointing_jld2`/`load_checkpoint_jld2`
+save and restore the model state, while `save_vtk`, `save_particles`, and
+`save_marker_chain` write fields, particles, and marker chains for ParaView. Every routine
+moves the data to the CPU before writing, whatever backend the fields live on. The
+submodule is loaded together with JustRelax; its names are reached as `JustRelax.DataIO.f`
+or by `using JustRelax.DataIO`.
+"""
 module DataIO
 
 using WriteVTK
@@ -8,6 +20,7 @@ using StaticArrays
 
 import ..JustRelax: Geometry
 import ..JustRelax: IGG
+import ..JustRelax: ImplicitGlobalGrid
 
 include("H5.jl")
 
@@ -25,7 +38,7 @@ export checkpointing_jld2, load_checkpoint_jld2
 
 include("VTK.jl")
 
-export VTKDataSeries, append!, save_vtk, save_marker_chain, save_particles
+export VTKDataSeries, save_vtk, save_pvtk, save_marker_chain, save_particles
 
 export metadata
 
@@ -41,10 +54,16 @@ function metadata(src, dst, files...)
         mkpath(dst)
     end
     for f in vcat(collect(files), ["Manifest.toml", "Project.toml"])
-        !isfile(joinpath(f)) && continue
+        srcfile = if isfile(joinpath(src, f))
+            joinpath(src, f)
+        elseif isfile(joinpath(src, "test", f))
+            joinpath(src, "test", f)
+        else
+            continue
+        end
         newfile = joinpath(dst, basename(f))
         isfile(newfile) && rm(newfile)
-        cp(joinpath(src, f), newfile)
+        cp(srcfile, newfile, force = true)
     end
     return
 end

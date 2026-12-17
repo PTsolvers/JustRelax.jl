@@ -33,6 +33,8 @@ Adapt.@adapt_structure ConstantArray
 
 Base.getindex(A::ConstantArray, ::Vararg{Int, N}) where {N} = A.val
 Base.setindex!(::ConstantArray, ::Any, ::Vararg{Int, N}) where {N} = nothing
+# Broadcast as the scalar it holds, so whole-array masking works on any backend.
+Base.broadcastable(A::ConstantArray) = A.val
 function Base.show(io::IO, ::MIME"text/plain", A::ConstantArray{T}) where {T}
     println(io, "ConstantArray{$T}:")
     return println(io, "  ", A.val)
@@ -66,6 +68,19 @@ function Base.getindex(
         ::ConstantDirichletBoundaryCondition{Nothing, Nothing}, ::Vararg{Int, N}
     ) where {N}
     return 0
+end
+
+
+@inline function isdirichlet(
+        bc::AbstractDirichletBoundaryCondition, inds::Vararg{Int, N}
+    ) where {N}
+    return bc.mask.mask[inds...] != 0
+end
+
+@inline function isdirichlet(
+        ::AbstractDirichletBoundaryCondition{Nothing, Nothing}, ::Vararg{Int, N}
+    ) where {N}
+    return false
 end
 
 @inline function apply_dirichlet!(A::AbstractArray, bc::AbstractDirichletBoundaryCondition)
@@ -115,6 +130,7 @@ end
     return A[inds...]
 end
 
+@inline Dirichlet(bc::AbstractDirichletBoundaryCondition) = bc
 @inline Dirichlet(x::NamedTuple) = Dirichlet(; x...)
 @inline Dirichlet(; constant = nothing, mask = nothing) = Dirichlet(constant, mask)
 @inline Dirichlet(::Nothing, mask::Nothing) = DirichletBoundaryCondition()

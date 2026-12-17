@@ -64,70 +64,117 @@ end
     return nothing
 end
 
-# From cell vertices to cell center
-
-temperature2center!(thermal) = temperature2center!(backend(thermal), thermal)
-function temperature2center!(::CPUBackendTrait, thermal::JustRelax.ThermalArrays)
-    return _temperature2center!(thermal)
-end
-
-function _temperature2center!(thermal::JustRelax.ThermalArrays)
-    @parallel (@idx size(thermal.Tc)...) temperature2center_kernel!(thermal.Tc, thermal.T)
-    return nothing
-end
-
-@parallel_indices (i, j) function temperature2center_kernel!(
-        T_center::T, T_vertex::T
-    ) where {T <: AbstractArray{_T, 2} where {_T <: Real}}
-    T_center[i, j] =
-        (
-        T_vertex[i + 1, j] +
-            T_vertex[i + 2, j] +
-            T_vertex[i + 1, j + 1] +
-            T_vertex[i + 2, j + 1]
-    ) * 0.25
-    return nothing
-end
-
-@parallel_indices (i, j, k) function temperature2center_kernel!(
-        T_center::T, T_vertex::T
-    ) where {T <: AbstractArray{_T, 3} where {_T <: Real}}
-    @inline av_T() = _av(T_vertex, i, j, k)
-
-    T_center[i, j, k] = av_T()
-
-    return nothing
-end
-
 """
-    vertex2center!(center, vertex)
+    vertex2center!(center, vertex; ghost_x = false, ghost_y = false, ghost_z = false,
+                   periodic_x = false, periodic_y = false, periodic_z = false)
 
 Interpolates the values at the `vertex` onto `center` points.
-"""
 
-function vertex2center!(center, vertex)
-    @parallel vertex2center_kernel!(center, vertex)
+`center` may carry a ring of ghost nodes that `vertex` does not; each `ghost_*` keyword
+shifts the write index by one along that dimension, so the interpolated block lands in the
+interior of `center` instead of overwriting its ghost nodes. `periodic_*` marks periodic
+dimensions. At a periodic seam, the upper vertex wraps to the first vertex. This works
+with both duplicated seam vertices (`size(vertex, d) == size(center, d) + 1`) and unique periodic
+vertices (`size(vertex, d) == size(center, d)`). `ghost_z` is ignored in 2D.
+"""
+function vertex2center!(
+        center,
+        vertex;
+        ghost_x::Bool = false,
+        ghost_y::Bool = false,
+        ghost_z::Bool = false,
+        periodic_x::Bool = false,
+        periodic_y::Bool = false,
+        periodic_z::Bool = false,
+    )
+    N = ndims(vertex)
+    ndims(center) == N || throw(ArgumentError("center and vertex must have the same dimensionality"))
+    ghosts = ghost_x, ghost_y, ghost_z
+    periodic = periodic_x, periodic_y, periodic_z
+    ni = ntuple(Val(N)) do d
+        ncenter = size(center, d) - ghosts[d]
+        nvertex = size(vertex, d)
+        periodic[d] && nvertex == ncenter ? nvertex : nvertex - 1
+    end
+    all(>(0), ni) || throw(ArgumentError("center interior must be non-empty"))
+    all(d -> ni[d] + ghosts[d] ≤ size(center, d), 1:N) ||
+        throw(ArgumentError("center is too small for vertex interpolation"))
+
+    @parallel (@idx ni) vertex2center_kernel!(
+        center, vertex, ghost_x, ghost_y, ghost_z, periodic_x, periodic_y, periodic_z, ni...
+    )
     return nothing
 end
 
-@parallel function vertex2center_kernel!(center, vertex)
-    @all(center) = @av(vertex)
+@parallel_indices (i, j) function vertex2center_kernel!(
+        center::AbstractArray{T, 2}, vertex::AbstractArray{T, 2},
+        ghost_x, ghost_y, ::Bool, periodic_x, periodic_y, ::Bool, nx, ny,
+    ) where {T}
+    i_next = periodic_x && i == nx ? 1 : i + 1
+    j_next = periodic_y && j == ny ? 1 : j + 1
+    center[i + ghost_x, j + ghost_y] = 0.25 * (
+        vertex[i, j] + vertex[i_next, j] + vertex[i, j_next] + vertex[i_next, j_next]
+    )
+    return nothing
+end
+
+@parallel_indices (i, j, k) function vertex2center_kernel!(
+        center::AbstractArray{T, 3}, vertex::AbstractArray{T, 3},
+        ghost_x, ghost_y, ghost_z, periodic_x, periodic_y, periodic_z, nx, ny, nz,
+    ) where {T}
+    i_next = periodic_x && i == nx ? 1 : i + 1
+    j_next = periodic_y && j == ny ? 1 : j + 1
+    k_next = periodic_z && k == nz ? 1 : k + 1
+    center[i + ghost_x, j + ghost_y, k + ghost_z] = 0.125 * (
+        vertex[i, j, k] + vertex[i_next, j, k] + vertex[i, j_next, k] + vertex[i_next, j_next, k] +
+            vertex[i, j, k_next] + vertex[i_next, j, k_next] + vertex[i, j_next, k_next] + vertex[i_next, j_next, k_next]
+    )
     return nothing
 end
 
 """
     center2vertex!(vertex, center)
+    center2vertex!(vertex_yz, vertex_xz, vertex_xy, center_yz, center_xz, center_xy)
 
-Interpolates the values at the `center` onto `vertex` points.
+Interpolates the values at the cell `center`(s) onto `vertex` points. The 6-argument
+method interpolates the three shear-stress/strain-rate components of a 3D
+`SymmetricTensor` onto their respective face vertices.
 """
-
 function center2vertex!(vertex, center)
     @parallel center2vertex_kernel!(vertex, center)
+    @views vertex[1, :] .= vertex[2, :]
+    @views vertex[end, :] .= vertex[end - 1, :]
+    @views vertex[:, 1] .= vertex[:, 2]
+    @views vertex[:, end] .= vertex[:, end - 1]
+
     return nothing
 end
 
 @parallel function center2vertex_kernel!(vertex, center)
     @inn(vertex) = @av(center)
+    return nothing
+end
+
+function center2vertex_harm!(vertex, center)
+    ni = size(vertex)
+    @parallel (@idx ni) center2vertex_kernel_harm!(vertex, center)
+
+    return nothing
+end
+
+@parallel_indices (i, j) function center2vertex_kernel_harm!(vertex::T, center::T) where {T <: AbstractArray{N, 2}} where {N}
+    nx, ny = size(center)
+    il = max(i - 1, 1)  # left``
+    ir = min(i, nx)   # right
+    jb = max(j - 1, 1)  # bottom
+    jt = min(j, ny)   # top
+
+    vertex[i, j] = 4 / (
+        1 / center[il, jb] +
+            1 / center[ir, jb] +
+            1 / center[il, jt] +
+            1 / center[ir, jt]
+    )
     return nothing
 end
 
@@ -223,12 +270,11 @@ end
 # 2D
 
 """
-    velocity2vertex(Vx, Vy)
+    velocity2vertex!(Vx_v, Vy_v, Vx, Vy)
 
-Interpolate the velocity field `Vx`, `Vy` from a staggered grid with ghost nodes
-onto the grid vertices.
+In-place interpolation of the velocity field `Vx`, `Vy` from a staggered grid with ghost
+nodes onto the pre-allocated `Vx_v`, `Vy_v` 2D arrays located at the grid vertices.
 """
-
 function velocity2vertex!(Vx_v, Vy_v, Vx, Vy)
     @assert size(Vx_v) == size(Vy_v)
     # interpolate to cell vertices
@@ -243,12 +289,12 @@ end
 end
 
 """
-    velocity2center(Vx_c, Vy_c, Vz_c, Vx, Vy, Vz)
+    velocity2center!(Vx_c, Vy_c, Vz_c, Vx, Vy, Vz)
 
-Interpolate the velocity field `Vx`, `Vy`, `Vz` from a staggered grid with ghost nodes
-onto the grid centers.
+In-place interpolation of the velocity field `Vx`, `Vy`, `Vz` from a staggered grid with
+ghost nodes onto the pre-allocated `Vx_c`, `Vy_c`, `Vz_c` 3D arrays located at the cell
+centers.
 """
-
 function velocity2center!(Vx_c, Vy_c, Vz_c, Vx, Vy, Vz)
     @assert size(Vx_c) == size(Vy_c) == size(Vz_c)
     # interpolate to cell vertices
@@ -264,12 +310,11 @@ end
 end
 
 """
-    velocity2center(Vx_c, Vy_c, Vx, Vy)
+    velocity2center!(Vx_c, Vy_c, Vx, Vy)
 
-Interpolate the velocity field `Vx`, `Vy` from a staggered grid with ghost nodes
-onto the grid centers.
+In-place interpolation of the velocity field `Vx`, `Vy` from a staggered grid with ghost
+nodes onto the pre-allocated `Vx_c`, `Vy_c` 2D arrays located at the cell centers.
 """
-
 function velocity2center!(Vx_c, Vy_c, Vx, Vy)
     @assert size(Vx_c) == size(Vy_c)
     # interpolate to cell vertices
@@ -283,11 +328,16 @@ end
     return nothing
 end
 
+"""
+    shear2center!(A::SymmetricTensor)
+
+Interpolate the shear components of `A` onto the cell centers, in place.
+"""
 function shear2center!(A::JustRelax.SymmetricTensor)
     return shear2center!(backend(A), A)
 end
 
-function shear2center!(::CPUBackendTrait, A::JustRelax.SymmetricTensor)
+function shear2center!(::ModuleTrait, A::JustRelax.SymmetricTensor)
     _shear2center!(A)
     return nothing
 end

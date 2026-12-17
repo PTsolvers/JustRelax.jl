@@ -31,16 +31,8 @@ end
                 Az[i, end, j] = Az[i, end - 1, j]
             end
         end
-        # free slip in the front and back XY planes
+        # free slip in the top and bottom XY planes
         if bc.top
-            if i ≤ size(Ax, 1) && j ≤ size(Ax, 2)
-                Ax[i, j, 1] = Ax[i, j, 2]
-            end
-            if i ≤ size(Ay, 1) && j ≤ size(Ay, 2)
-                Ay[i, j, 1] = Ay[i, j, 2]
-            end
-        end
-        if bc.bot
             if i ≤ size(Ax, 1) && j ≤ size(Ax, 2)
                 Ax[i, j, end] = Ax[i, j, end - 1]
             end
@@ -48,7 +40,15 @@ end
                 Ay[i, j, end] = Ay[i, j, end - 1]
             end
         end
-        # free slip in the front and back YZ planes
+        if bc.bot
+            if i ≤ size(Ax, 1) && j ≤ size(Ax, 2)
+                Ax[i, j, 1] = Ax[i, j, 2]
+            end
+            if i ≤ size(Ay, 1) && j ≤ size(Ay, 2)
+                Ay[i, j, 1] = Ay[i, j, 2]
+            end
+        end
+        # free slip in the left and right YZ planes
         if bc.left
             if i ≤ size(Ay, 2) && j ≤ size(Ay, 3)
                 Ay[1, i, j] = Ay[2, i, j]
@@ -98,6 +98,20 @@ end
             bc.front && (T[i, 1, j] = T[i, 2, j])
             bc.back && (T[i, end, j] = T[i, end - 1, j])
         end
+    end
+    return nothing
+end
+
+# Shear stress vanishes on free-slip walls.
+@parallel_indices (i) function free_slip_shear_stress!(τxy::AbstractArray{<:Any, 2}, bc)
+    nx, ny = size(τxy)
+    if i ≤ ny
+        bc.left && (τxy[1, i] = zero(eltype(τxy)))
+        bc.right && (τxy[nx, i] = zero(eltype(τxy)))
+    end
+    if i ≤ nx
+        bc.bot && (τxy[i, 1] = zero(eltype(τxy)))
+        bc.top && (τxy[i, ny] = zero(eltype(τxy)))
     end
     return nothing
 end

@@ -1,12 +1,4 @@
 using MuladdMacro
-# check if index is on the boundary, if yes take value on the opposite for periodic, if not, don't change the value
-# @inline limit_periodic(a, n) = a > n ? n : (a < 1 ? 1 : a)
-@inline function limit_periodic(a, n)
-    a > n && return n
-    a < 1 && return 1
-    return a
-end
-
 ## Betas
 @inline function weno_betas(u1, u2, u3, u4, u5, weno)
     β0 = @muladd weno.c1 * (u1 - 2 * u2 + u3)^2 + weno.c2 * (u1 - 4 * u2 + 3 * u3)^2
@@ -16,7 +8,7 @@ end
 end
 
 ## Upwind alphas
-@inline function weno_alphas_upwind(::JustRelax.WENO5, ::Type{Any}, β0, β1, β2)
+@inline function weno_alphas_upwind(::JustRelax.WENO5, ::Any, β0, β1, β2)
     return error("Unknown method for the WENO Scheme")
 end
 
@@ -151,7 +143,8 @@ end
 end
 
 
-@inline function weno_rhs(vx, vy, weno, _dx, _dy, nx, ny, i, j)
+@inline function weno_rhs(vx, vy, weno, _di, nx, ny, i, j)
+    _dx, _dy = @dxi(_di, i, j)
     iS, iN = clamp(i - 1, 1, nx), clamp(i + 1, 1, nx)
     jW, jE = clamp(j - 1, 1, ny), clamp(j + 1, 1, ny)
 
@@ -176,7 +169,7 @@ end
 
 ## WENO-5 ADVECTION
 """
-    WENO_advection!(u, Vxi, weno, di, ni, dt)
+    WENO_advection!(u, Vxi, weno, di, dt)
 
 Perform the advection step of the Weighted Essentially Non-Oscillatory (WENO) scheme for the solution of hyperbolic partial differential equations.
 
@@ -185,7 +178,6 @@ Perform the advection step of the Weighted Essentially Non-Oscillatory (WENO) sc
 - `Vxi`: velocity field.
 - `weno`: structure containing the WENO scheme parameters and temporary variables.
 - `di`: grid spacing.
-- `ni`: number of grid points.
 - `dt`: time step.
 
 # Description
@@ -208,13 +200,13 @@ function WENO_advection!(u, Vxi, weno, di, dt)
 end
 
 @parallel_indices (i, j) function weno_step1!(weno, u, Vxi, _di, ni, dt)
-    rᵢ = weno_rhs(Vxi..., weno, _di..., ni..., i, j)
+    rᵢ = weno_rhs(Vxi..., weno, _di, ni..., i, j)
     @inbounds weno.ut[i, j] = muladd(-dt, rᵢ, u[i, j])
     return nothing
 end
 
 @parallel_indices (i, j) function weno_step2!(weno, u, Vxi, _di, ni, dt)
-    rᵢ = weno_rhs(Vxi..., weno, _di..., ni..., i, j)
+    rᵢ = weno_rhs(Vxi..., weno, _di, ni..., i, j)
     @inbounds weno.ut[i, j] = @muladd 0.75 * u[i, j] + 0.25 * weno.ut[i, j] - 0.25 * dt * rᵢ
     return nothing
 end
@@ -222,7 +214,7 @@ end
 @parallel_indices (i, j) function weno_step3!(
         u, weno, Vxi, _di, ni, dt, one_third, two_thirds
     )
-    rᵢ = weno_rhs(Vxi..., weno, _di..., ni..., i, j)
+    rᵢ = weno_rhs(Vxi..., weno, _di, ni..., i, j)
     @inbounds u[i, j] = @muladd one_third * u[i, j] + two_thirds * weno.ut[i, j] -
         two_thirds * dt * rᵢ
     return nothing

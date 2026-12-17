@@ -3,7 +3,7 @@ push!(LOAD_PATH, "..")
     using AMDGPU
 
 elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
-    using CUDA
+    import CUDA
 end
 
 const CSCS_CI = haskey(ENV, "JULIA_CSCS_CI") ? parse(Bool, ENV["JULIA_CSCS_CI"]) : false
@@ -13,25 +13,25 @@ using GeoParams, CellArrays
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
 
-const backend_JR = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     @init_parallel_stencil(AMDGPU, Float64, 2)
-    AMDGPUBackend
+    JustRelax.AMDGPUBackend
 elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
     @init_parallel_stencil(CUDA, Float64, 2)
-    CUDABackend
+    JustRelax.CUDABackend
 else
     @init_parallel_stencil(Threads, Float64, 2)
-    CPUBackend
+    JustRelax.CPUBackend
 end
 
-using JustPIC, JustPIC._2D
+using JustPIC
 
-const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
-    JustPIC.AMDGPUBackend
+const backend_JP = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    AMDGPU.ROCBackend
 elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
-    CUDABackend
+    CUDA.CUDABackend
 else
-    JustPIC.CPUBackend
+    JustPIC.CPU
 end
 
 # HELPER FUNCTIONS ---------------------------------------------------------------
@@ -64,25 +64,25 @@ end
 function main(igg; nx = 64, ny = 64)
 
     # Physical domain ------------------------------------
-    ly = 1.0e0          # domain length in y
-    lx = ly           # domain length in x
-    ni = nx, ny       # number of cells
-    li = lx, ly       # domain length in x- and y-
+    ly = 1.0e0                    # domain length in y
+    lx = ly                       # domain length in x
+    ni = nx, ny                   # number of cells
+    li = lx, ly                   # domain length in x- and y-
     di = @. li / (nx_g(), ny_g()) # grid step in x- and -y
-    origin = 0.0, 0.0     # origin coordinates
+    origin = 0.0, 0.0             # origin coordinates
     grid = Geometry(ni, li; origin = origin)
-    (; xci, xvi) = grid # nodes at the center and vertices of the cells
+    (; xci, xvi) = grid           # nodes at the center and vertices of the cells
     dt = Inf
 
     # Physical properties using GeoParams ----------------
-    τ_y = 1.6           # yield stress. If do_DP=true, τ_y stand for the cohesion: c*cos(ϕ)
-    ϕ = 30            # friction angle
-    C = τ_y           # Cohesion
-    η0 = 1.0           # viscosity
-    G0 = 1.0           # elastic shear modulus
+    τ_y = 1.6              # yield stress. If do_DP=true, τ_y stand for the cohesion: c*cos(ϕ)
+    ϕ = 30                 # friction angle
+    C = τ_y                # Cohesion
+    η0 = 1.0               # viscosity
+    G0 = 1.0               # elastic shear modulus
     Gi = G0 / (6.0 - 4.0)  # elastic shear modulus perturbation
-    εbg = 1.0           # background strain-rate
-    η_reg = 8.0e-3          # regularisation "viscosity"
+    εbg = 1.0              # background strain-rate
+    η_reg = 8.0e-3         # regularisation "viscosity"
     dt = η0 / G0 / 4.0     # assumes Maxwell time of 4
     el_bg = ConstantElasticity(; G = G0, Kb = 4)
     el_inc = ConstantElasticity(; G = Gi, Kb = 4)
@@ -115,17 +115,17 @@ function main(igg; nx = 64, ny = 64)
 
     # Initialize phase ratios -------------------------------
     radius = 0.1
-    phase_ratios = PhaseRatios(backend, length(rheology), ni)
+    phase_ratios = PhaseRatios(backend_JP, length(rheology), ni)
     init_phases!(phase_ratios, xci, xvi, radius)
 
     # STOKES ---------------------------------------------
     # Allocate arrays needed for every Stokes problem
-    stokes = StokesArrays(backend_JR, ni)
+    stokes = StokesArrays(backend, ni)
     pt_stokes = PTStokesCoeffs(li, di; ϵ_rel = 1.0e-6, CFL = 0.75 / √2.1)
 
     # Buoyancy forces
     ρg = @zeros(ni...), @zeros(ni...)
-    args = (; T = @zeros(ni...), P = stokes.P, dt = dt)
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = dt)
 
     # Rheology
     compute_viscosity!(
@@ -137,8 +137,8 @@ function main(igg; nx = 64, ny = 64)
         free_slip = (left = true, right = true, top = true, bot = true),
         no_slip = (left = false, right = false, top = false, bot = false),
     )
-    stokes.V.Vx .= PTArray(backend_JR)([ x * εbg for x in xvi[1], _ in 1:(ny + 2)])
-    stokes.V.Vy .= PTArray(backend_JR)([-y * εbg for _ in 1:(nx + 2), y in xvi[2]])
+    stokes.V.Vx .= PTArray(backend)([ x * εbg for x in xvi[1], _ in 1:(ny + 2)])
+    stokes.V.Vy .= PTArray(backend)([-y * εbg for _ in 1:(nx + 2), y in xvi[2]])
     flow_bcs!(stokes, flow_bcs) # apply boundary conditions
     update_halo!(@velocity(stokes)...)
 
@@ -176,7 +176,7 @@ function main(igg; nx = 64, ny = 64)
         solve!(
             stokes,
             pt_stokes,
-            di,
+            grid,
             flow_bcs,
             ρg,
             phase_ratios,
@@ -230,29 +230,24 @@ end
 let
     if CSCS_CI != true
         @suppress begin
-            if backend_JR == CPUBackend
-                N = 30
-                nx = N * 2  # if only 2 CPU/GPU are used nx = 67 - 2 with N =128
-                ny = N * 2
-                igg = if !(JustRelax.MPI.Initialized())
-                    IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
-                else
-                    igg
-                end
+            if backend == CPUBackend
+                N = 32
+                nx = N  # if only 2 CPU/GPU are used nx = 67 - 2 with N =128
+                ny = N
+                init_mpi = JustRelax.MPI.Initialized() ? false : true
+                igg = IGG(init_global_grid(nx, ny, 1; init_MPI = init_mpi)...)
                 main(igg; nx = nx, ny = ny)
             else
                 println("This test is only for CPU CI yet")
             end
         end
     else
-        N = 30
-        nx = N * 2  # if only 2 CPU/GPU are used nx = 67 - 2 with N =128
-        ny = N * 2
-        igg = if !(JustRelax.MPI.Initialized())
-            IGG(init_global_grid(nx, ny, 1; init_MPI = true, select_device = false)...)
-        else
-            igg
-        end
+        N = 32
+        nx = N   # if only 2 CPU/GPU are used nx = 67 - 2 with N =128
+        ny = N
+        init_mpi = JustRelax.MPI.Initialized() ? false : true
+        igg = IGG(init_global_grid(nx, ny, 1; init_MPI = init_mpi, select_device = false)...)
+
         main(igg; nx = nx, ny = ny)
     end
 end

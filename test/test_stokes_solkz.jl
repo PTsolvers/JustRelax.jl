@@ -3,7 +3,7 @@ push!(LOAD_PATH, "..")
 @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     using AMDGPU
 elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
-    using CUDA
+    import CUDA
 end
 
 using Test, Suppressor
@@ -24,10 +24,11 @@ end
 include("../miniapps/benchmarks/stokes2D/solkz/SolKz.jl")
 
 function check_convergence_case1()
-    nx = 64
-    ny = 64
+    nx = 32
+    ny = 32
     init_MPI = JustRelax.MPI.Initialized() ? false : true
-    _, _, iters, _ = solKz(; nx = nx, ny = ny, init_MPI = init_MPI, finalize_MPI = false)
+
+    _, _, iters, _ = solKz(; nx = nx, ny = ny, init_MPI = init_MPI, finalize_MPI = true)
 
     tol = 1.0e-8
     passed = iters.err_evo1[end] < tol

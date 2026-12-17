@@ -1,4 +1,5 @@
 using Adapt, MuladdMacro
+import ForwardDiff
 
 include("types/constructors/stokes.jl")
 export StokesArrays, PTStokesCoeffs
@@ -24,12 +25,15 @@ export @allocate,
     @normal,
     @stress_center,
     @strain_center,
+    @strain_increment,
     @tensor_center,
+    @tensor_vertex,
     @shear_center,
     @qT,
     @qT2,
     @residuals,
     compute_dt,
+    compute_lithostatic_pressure!,
     multi_copy!,
     take
 
@@ -46,7 +50,8 @@ export AbstractBoundaryConditions,
     VelocityBoundaryConditions,
     flow_bcs!,
     thermal_bcs!,
-    pureshear_bc!
+    pureshear_bc!,
+    simpleshear_bc!
 
 include("MiniKernels.jl")
 
@@ -60,32 +65,38 @@ include("rheology/BuoyancyForces.jl")
 export compute_ρg!
 
 include("rheology/Viscosity.jl")
+include("rheology/Viscosity_VS.jl")
 export compute_viscosity!, compute_viscosity_εII!, compute_viscosity_τII!
 
 include("rheology/Melting.jl")
-export compute_melt_fraction!
+export compute_melt_fraction!, compute_melt_fraction_derivative!
+
+include("rheology/Solubility.jl")
+export compute_dissolved_volatiles!
 
 include("particles/subgrid_diffusion.jl")
 export subgrid_characteristic_time!
 
 include("Interpolations.jl")
 export vertex2center!,
-    center2vertex!, temperature2center!, velocity2vertex!, velocity2center!, shear2center!
+    center2vertex!, velocity2vertex!, velocity2center!, shear2center!
 
 include("advection/weno5.jl")
 export WENO_advection!
 
 include("phases/topography_correction.jl")
-export update_phases_given_markerchain!
+export update_phases_given_markerchain!, update_phases_given_markersurface!
 
 # Stokes
 
 include("rheology/GeoParams.jl")
 
 include("rheology/StressUpdate.jl")
+include("rheology/CapReturnMapping.jl")
+export compute_yieldfunction_phase, compute_plastic_gradients_phase
 
 include("stokes/StressKernels.jl")
-export tensor_invariant!, accumulate_tensor!
+export tensor_invariant!, accumulate_tensor!, accumulate_vol!
 
 include("stokes/PrincipalStresses.jl")
 export compute_principal_stresses, compute_principal_stresses!, PrincipalStress
@@ -103,6 +114,8 @@ include("variational_stokes/PressureKernels.jl")
 
 include("variational_stokes/MiniKernels.jl")
 
+include("variational_stokes/SurfacePressure.jl")
+
 include("variational_stokes/StressKernels.jl")
 
 include("variational_stokes/VelocityKernels.jl")
@@ -113,7 +126,30 @@ export StressParticles
 include("stress_rotation/stress_rotation_particles.jl")
 export rotate_stress!, stress2grid!
 
+## DYREL solver
+
+include("DYREL/constructors.jl")
+include("DYREL/pressure_kernels.jl")
+include("DYREL/stress_kernels.jl")
+include("DYREL/velocity_kernels.jl")
+include("DYREL/velocity_kernels_VS.jl")
+include("DYREL/Gershgorin.jl")
+include("DYREL/Gershgorin_VS.jl")
+
 # thermal diffusion
 
 include("thermal_diffusion/DiffusionPT.jl")
 export PTThermalCoeffs, heatdiffusion_PT!, compute_shear_heating!
+
+# Solver entry points forward their keywords to the backend-trait methods as a
+# single `kwargs` NamedTuple. Callers may pass the options either as plain
+# keywords or pre-bundled as `kwargs = (; ...)`; both normalize to the same
+# NamedTuple here.
+function flatten_solver_kwargs(kwargs)
+    options = (; kwargs...)
+    haskey(options, :kwargs) || return options
+    bundle = options.kwargs
+    bundle isa NamedTuple ||
+        throw(ArgumentError("`kwargs` must be a NamedTuple, got $(typeof(bundle))"))
+    return merge(bundle, Base.structdiff(options, (; kwargs = bundle)))
+end

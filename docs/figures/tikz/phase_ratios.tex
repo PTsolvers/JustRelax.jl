@@ -1,0 +1,53 @@
+\documentclass[tikz, border = 4pt]{standalone}
+\input{jrstyle}
+
+% Interface between the two phases, y = f(x).
+\tikzset{declare function = {f(\x) = 2.1 + 0.55 * sin(65 * \x - 40);}}
+
+\begin{document}
+\begin{tikzpicture}
+  % Sampling region of one node per location: particles within half a cell of the
+  % node, weighted by bilinear distance.
+  \fill[jrgreen, opacity = 0.15] (0, 0) rectangle (2, 2);
+  \draw[jrgreen, dashed] (0, 0) rectangle (2, 2);
+  \fill[jrpurple, opacity = 0.15] (3, 1) rectangle (5, 3);
+  \draw[jrpurple, dashed] (3, 1) rectangle (5, 3);
+  \fill[jrred, opacity = 0.15] (1, 2) rectangle (3, 4);
+  \draw[jrred, dashed] (1, 2) rectangle (3, 4);
+
+  % 3 x 2 cells of size 2
+  \draw[cell] (0, 0) grid[step = 2] (6, 4);
+  \draw[jrtext, line width = 1.2pt, domain = 0:6, samples = 60] plot (\x, {f(\x)});
+
+  % particles: filled below the interface (phase 1), open above (phase 2)
+  \pgfmathsetseed{7}
+  \foreach \i in {0, ..., 11} \foreach \j in {0, ..., 7} {
+    \pgfmathsetmacro{\px}{0.25 + 0.5 * \i + 0.17 * rand}
+    \pgfmathsetmacro{\py}{0.25 + 0.5 * \j + 0.17 * rand}
+    \pgfmathsetmacro{\below}{\py < f(\px) ? 1 : 0}
+    \ifdim\below pt > 0.5pt
+      \fill[jrtext] (\px, \py) circle (0.055);
+    \else
+      \draw[jrtext, line width = 0.5pt] (\px, \py) circle (0.055);
+    \fi
+  }
+
+  % staggered nodes
+  \foreach \x in {0, 2, 4, 6} \foreach \y in {1, 3} \draw[vx] (\x - 0.22, \y) -- (\x + 0.22, \y);
+  \foreach \x in {1, 3, 5} \foreach \y in {0, 2, 4} \draw[vy] (\x, \y - 0.22) -- (\x, \y + 0.22);
+  \foreach \x in {0, 2, 4, 6} \foreach \y in {0, 2, 4} \node[vertex node] at (\x, \y) {};
+  \foreach \x in {1, 3, 5} \foreach \y in {1, 3} \node[center node] at (\x, \y) {};
+
+  % legend
+  \begin{scope}[shift = {(7.0, 3.7)}, every node/.style = {right, font = \small, text = jrtext}]
+    \fill[jrtext] (0, 0) circle (0.055); \node at (0.3, 0) {phase 1 particle};
+    \draw[jrtext, line width = 0.5pt] (0, -0.55) circle (0.055); \node at (0.3, -0.55) {phase 2 particle};
+    \node[center node] at (0, -1.3) {}; \node at (0.3, -1.3) {\texttt{center}};
+    \node[vertex node] at (0, -1.85) {}; \node at (0.3, -1.85) {\texttt{vertex}};
+    \draw[vx] (-0.15, -2.4) -- (0.15, -2.4); \node at (0.3, -2.4) {\texttt{Vx}};
+    \draw[vy] (-0.15, -2.95) -- (0.15, -2.95); \node at (0.3, -2.95) {\texttt{Vy}};
+    \draw[jrtext, dashed] (-0.15, -3.65) rectangle (0.15, -3.35);
+    \node[font = \scriptsize, align = left] at (0.3, -3.5) {particles sampled\\by one node};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

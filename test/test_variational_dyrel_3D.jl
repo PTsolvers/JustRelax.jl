@@ -53,13 +53,13 @@ end
 end
 
 
-function variational_setup3D(ni; G = 0.2, Kb = Inf, heterogeneous = false)
+function variational_setup3D(ni; G = 0.2, Kb = Inf, heterogeneous = false, plasticity = ())
     grid = Geometry(ni, (1.0, 1.3, 0.9))
     elasticity = ConstantElasticity(; G, Kb)
     rheology = (
         SetMaterialParams(;
             Phase = 1, Density = ConstantDensity(; ρ = 0.0), Gravity = ConstantGravity(; g = 0.0),
-            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), elasticity)), Elasticity = elasticity,
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), elasticity, plasticity...)), Elasticity = elasticity,
         ),
     )
     if heterogeneous
@@ -184,6 +184,42 @@ end
         @test all(isfinite, Array(stokes.P))
         @test all(iszero, Array(stokes.P)[:, :, 7:end])
         @test maximum(abs, Array(stokes.V.Vz)) > 0
+    finally
+        finalize_global_grid(; finalize_MPI = false)
+    end
+end
+
+@testset "Variational DYREL 3D tensile cap under a free surface" begin
+    ni = (8, 8, 8)
+    igg = IGG(init_global_grid(ni...; init_MPI = !JustRelax.MPI.Initialized())...)
+    try
+        cap = DruckerPragerCap(; C = 1.6, ϕ = 30.0, η_vp = 1.0e-2, Ψ = 0.0, pT = -0.4)
+        grid, rheology, phases, stokes, ϕ, bcs = variational_setup3D(ni; G = 1.0, Kb = 5.0, plasticity = (cap,))
+        for f in fieldnames(typeof(ϕ))
+            a = getfield(ϕ, f)
+            a[:, :, 7:end] .= 0.0
+            a[:, :, 6] .= 0.25
+        end
+        # horizontal extension opens the rock in tension
+        stokes.V.Vx .= PTArray(backend)([x for x in grid.xvi[1], _ in 1:(ni[2] + 2), _ in 1:(ni[3] + 2)])
+        flow_bcs!(stokes, bcs)
+        g = ntuple(_ -> @zeros(ni...), Val(3))
+        dt = 0.125
+        args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
+        dyrel = DYREL(backend, stokes, rheology, phases, ϕ, grid.di, dt; ϵ = 1.0e-6)
+        iters = 0
+        for _ in 1:6
+            out = solve_VariationalDYREL!(
+                stokes, g, dyrel, bcs, phases, ϕ, rheology, args, grid, dt, igg;
+                nout = 20, linear_viscosity = true, verbose_PH = false, verbose_DR = false
+            )
+            @test out.converged
+            iters += out.iter
+        end
+        @test maximum(Array(stokes.ε_vol_pl)) > 0
+        @test minimum(Array(stokes.P)) > -0.45
+        # with the cap evaluated at the pressure of the previous pass this takes about 12000
+        @test iters < 4000
     finally
         finalize_global_grid(; finalize_MPI = false)
     end

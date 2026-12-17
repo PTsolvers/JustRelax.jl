@@ -247,6 +247,20 @@ end
         end
     end
 
+    @testset "Only the cap reads the trial pressure" begin
+        cap, _ = cap_material_ve()
+        dp_mat, _ = dp_material()
+        for JR in (JustRelax.JustRelax2D, JustRelax.JustRelax3D), mode in (Val(:full), Val(:trial))
+            N = JR === JustRelax.JustRelax2D ? 3 : 6
+            strain = ntuple(i -> i == N ? 4.0 : 0.0, N)
+            old = ntuple(_ -> 0.0, N)
+            P, P_trial = 2.0, -1.0
+            stress(material, P, P_trial) = JR._compute_local_stress(strain, old, 1.0, P, 1.0, 4.0, 0.0, 1.0, material, 1.0, 0.0, 0.0, mode, P_trial)
+            @test isequal(stress(cap, P, P_trial), stress(cap, P_trial, P_trial))
+            @test isequal(stress(dp_mat, P, P_trial), stress(dp_mat, P, P))
+        end
+    end
+
     @testset "Invariance under rotation of the strain tensor" begin
         material, _ = cap_material_ve()
         old2 = ntuple(_ -> 0.0, 3)

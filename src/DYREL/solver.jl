@@ -214,6 +214,7 @@ function _solve_DYREL!(
     # read (alongside the separately-differenced P) by the momentum kernel. Reuses the dyrel.P_num
     # scratch — P_num is no longer materialized separately.
     θc = dyrel.P_num
+    P_trial = trial_pressure_buffer(stokes.P, rheology)
     anderson = iszero(anderson_PH) ? nothing : anderson_history(stokes.P, anderson_PH)
     itAA, err_PH_prev = 0, Inf
 
@@ -340,10 +341,11 @@ function _solve_DYREL!(
                             # `err_vel` changes only on residual checks, so the loop can only end on one of those or on
                             # its last iteration; the diagnostics are stored there.
                             # Two calls with a literal `Val` keep the keyword call statically dispatched.
+                            trial_pressure!(P_trial, stokes, dyrel.γ_eff, flow_bcs, dim)
                             if iszero(iter % nout) || itPT > iterMax_DR
-                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(true))
+                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; P_trial, η_inv, diagnostics = Val(true))
                             else
-                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(false))
+                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; P_trial, η_inv, diagnostics = Val(false))
                             end
                         end
                         @timed_section timer "halo exchange" update_stress_halo!(stokes, dim, linear_viscosity)

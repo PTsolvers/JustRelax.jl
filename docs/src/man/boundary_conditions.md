@@ -214,6 +214,10 @@ Also for the displacement formulation it is important that the displacement is c
 displacement2velocity!(stokes, dt) # convert displacement to velocity
 update_halo!(@velocity(stokes)...)
 ```
+All Stokes solvers accept `DisplacementBoundaryConditions`. They start from `stokes.U`, the displacement
+increment of one time step, and return it updated, with `stokes.V = stokes.U / dt`. Set the prescribed
+boundary values in `stokes.U`: a value written only to `stokes.V` is overwritten. The solution is that of
+`VelocityBoundaryConditions` with the same wall velocity.
 
 ### Prescribed velocities inside the domain
 

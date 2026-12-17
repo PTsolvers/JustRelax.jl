@@ -141,6 +141,7 @@ function ShearBand2D_DPCap_DYREL()
 
     t, it = 0.0, 0
     local iters
+    total_iter = 0
 
     # ~25 Maxwell-time steps are needed before τII reaches the yield envelope
     while it < 10
@@ -168,6 +169,7 @@ function ShearBand2D_DPCap_DYREL()
                 viscosity_cutoff = (-Inf, Inf),
             )
         )
+        total_iter += iters.iter
         tensor_invariant!(stokes.ε)
         tensor_invariant!(stokes.ε_pl)
         tensor_invariant!(stokes.τ)
@@ -179,7 +181,7 @@ function ShearBand2D_DPCap_DYREL()
     finalize_global_grid(; finalize_MPI = true)
 
     return (;
-        iters,
+        iters, total_iter,
         τII_max = maximum(Array(stokes.τ.II)),
         ε_pl_max = maximum(Array(stokes.ε_pl.II)),
         Pmin = minimum(Array(stokes.P)),
@@ -195,6 +197,8 @@ end
 
         # Outer (Powell–Hestenes) loop reached the requested tolerance
         @test out.iters.converged
+        # with the cap evaluated at the pressure of the previous pass this takes about 14000
+        @test out.total_iter < 4000
         @test isfinite(out.τII_max)
         @test out.τII_max < 2.0
         @test out.ε_pl_max > 0.0

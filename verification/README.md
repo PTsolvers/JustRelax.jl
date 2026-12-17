@@ -424,7 +424,9 @@ ghost values, and the 2D/3D kernels beyond the operators listed above.
 | `resU_eq`, `stepU_fixed_iff` | The displacement continuity residual is `dt` times the velocity one, and the fixed points of the pressure update solve the velocity continuity equation for any positive `K`, `dt` and `r η / θ_dτ`. |
 | `stress_increment_eq`, `plastic_correction_eq`, `plastic_correction_missing_dt` | The increment and rate forms of the stress update are equal; the plastic correction needs its factor `dt`. |
 | `momentum_step`, `iterate_eq` | `compute_V!` followed by `velocity2displacement!` is the displacement momentum step, and `U = dt V` holds at every iteration. |
+| `preconditioned_residual`, `damped_update`, `rayleigh_scale`, `gershgorin_scale`, `powell_hestenes` | The DYREL solvers (`src/DYREL/`) take the same iterates, damping and pseudo-time steps in both forms, so they iterate on `V` and convert `U` on entry and on return. |
 | `scaled_norm`, `uniform_residual` | `norm · √N` is `N` times the root mean square. |
 
 The body force of a cut cell is covered by `JustRelax/Hydrostatic.lean`. The theorems do not bound
-the number of iterations. `test/test_variational_displacement2D.jl` compares both solvers.
+the number of iterations. `test/test_variational_displacement2D.jl` and
+`test/test_dyrel_displacement{2,3}D.jl` compare both forms.

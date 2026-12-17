@@ -192,6 +192,57 @@ theorem iterate_eq {ι : Type*} (dt : K) (fV fU : (ι → K) → ι → K)
 
 end Momentum
 
+section DynamicRelaxation
+
+variable {K : Type*} [Field K]
+
+/-! ### Dynamic relaxation
+
+For the DYREL solvers the displacement form changes nothing but the unit of the unknown. With
+`U = dt V` the operator is `A / dt` and so is its diagonal `D`; every quantity of the damped
+update then carries one factor `dt`, and the ratios that select `dτ`, `α` and `β` carry none. The
+solvers therefore iterate on `V` and convert `U` on entry and on return. -/
+
+/-- The preconditioned residual `(f - A V) / D` of the displacement form is `dt` times the one of
+the velocity form. -/
+theorem preconditioned_residual {ι : Type*} (s : Finset ι) {dt : K} (hdt : dt ≠ 0)
+    (A V : ι → K) (f D : K) :
+    (f - ∑ j ∈ s, A j / dt * (dt * V j)) / (D / dt) = dt * ((f - ∑ j ∈ s, A j * V j) / D) := by
+  have h : ∀ j ∈ s, A j / dt * (dt * V j) = A j * V j := fun j _ => by field_simp
+  rw [Finset.sum_congr rfl h, div_div_eq_mul_div, mul_comm, mul_div_assoc]
+
+/-- `damped_update_V`, `w ← α w + r` and `V ← V + β dτ w`, keeps `(w, V)` scaled by `dt`. -/
+theorem damped_update (dt α βdτ w r V : K) :
+    α * (dt * w) + dt * r = dt * (α * w + r) ∧
+      dt * V + βdτ * (dt * (α * w + r)) = dt * (V + βdτ * (α * w + r)) := by
+  constructor <;> ring
+
+/-- The Rayleigh quotient that sets the damping (`masked_λminV`) is the same in both forms. -/
+theorem rayleigh_scale {ι : Type*} (s : Finset ι) {dt : K} (hdt : dt ≠ 0) (dv r r0 : ι → K) :
+    (∑ i ∈ s, dt * dv i * (dt * r i - dt * r0 i)) / ∑ i ∈ s, (dt * dv i) ^ 2 =
+      (∑ i ∈ s, dv i * (r i - r0 i)) / ∑ i ∈ s, dv i ^ 2 := by
+  have hn : ∀ i ∈ s, dt * dv i * (dt * r i - dt * r0 i) = dt ^ 2 * (dv i * (r i - r0 i)) :=
+    fun i _ => by ring
+  have hd : ∀ i ∈ s, (dt * dv i) ^ 2 = dt ^ 2 * dv i ^ 2 := fun i _ => by ring
+  rw [Finset.sum_congr rfl hn, Finset.sum_congr rfl hd, ← Finset.mul_sum, ← Finset.mul_sum,
+    mul_div_mul_left _ _ (pow_ne_zero 2 hdt)]
+
+/-- The preconditioned row sum that bounds the largest eigenvalue, hence `dτ`, is the same in both
+forms. -/
+theorem gershgorin_scale {ι : Type*} (s : Finset ι) {dt : ℝ} (hdt : 0 < dt) (A : ι → ℝ) (D : ℝ) :
+    (∑ j ∈ s, |A j / dt|) / (D / dt) = (∑ j ∈ s, |A j|) / D := by
+  have h : ∀ j ∈ s, |A j / dt| = |A j| * dt⁻¹ := fun j _ => by
+    rw [abs_div, abs_of_pos hdt, div_eq_mul_inv]
+  rw [Finset.sum_congr rfl h, ← Finset.sum_mul, ← div_eq_mul_inv, div_div_div_cancel_right₀ hdt.ne']
+
+/-- Powell–Hestenes update: with the gain `γ / dt` on the strain residual `dt RP`, both forms give
+the same pressure. -/
+theorem powell_hestenes {dt : K} (hdt : dt ≠ 0) (P γ RP : K) :
+    P + γ / dt * (dt * RP) = P + γ * RP := by
+  field_simp
+
+end DynamicRelaxation
+
 section Norms
 
 /-! ### Residual norms -/

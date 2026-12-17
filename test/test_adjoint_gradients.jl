@@ -269,70 +269,16 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         @test Array(local_result.stokes_ad.solver.dyrel.γ_eff) != Array(baseline.dyrel.γ_eff)
     end
 
-    # The inner solver changes only the inner velocity iteration: same gradient, same forward
-    # state. BiCGStab is the default; dynamic relaxation is the alternative.
-    @testset "inner solvers, $field" for field in (:Vy, :P)
+    # The FGMRES restart length changes the iteration, not the result. The sweeps of the
+    # probed diagonal count in `sweeps`.
+    @testset "restart length, $field" for field in (:Vy, :P)
         observation = (; field, center = (0.5, 0.75), half_width = (0.1, 0.1))
         baseline = @suppress sinking_block(igg; observation, adjoint = true)
-        relaxation = @suppress sinking_block(
-            igg; observation, adjoint = true,
-            adjoint_kwargs = (; inner_solver = :dr),
-        )
-        @test relaxation.J == baseline.J
-        @test relaxation.η == baseline.η
-        @test relaxation.gradient ≈ baseline.gradient rtol = 1.0e-6
-        @test_throws ArgumentError @suppress sinking_block(
-            igg; observation, adjoint = true,
-            adjoint_kwargs = (; inner_solver = :unknown),
-        )
-        # recycled deflation changes the iteration, not the result
-        deflated = @suppress sinking_block(
-            igg; observation, adjoint = true, adjoint_kwargs = (; outer_solver = :ph, deflation = 4),
-        )
-        @test deflated.gradient ≈ baseline.gradient rtol = 1.0e-6
-        # so does the FGMRES restart length
         short = @suppress sinking_block(igg; observation, adjoint = true, adjoint_kwargs = (; restart = 5))
+        @test short.J == baseline.J
+        @test short.η == baseline.η
         @test short.gradient ≈ baseline.gradient rtol = 1.0e-6
-        # and the BiCGStab scaling: the forward Gershgorin bound instead of the probed diagonal
-        # (the default), whose 50 probing sweeps count in `sweeps`
-        gershgorin = @suppress sinking_block(
-            igg; observation, adjoint = true, adjoint_kwargs = (; diagonal = :gershgorin),
-        )
-        @test gershgorin.gradient ≈ baseline.gradient rtol = 1.0e-6
         @test baseline.result.adjoint.sweeps ≥ 50
-        # DR on the probed diagonal, with its step from the power-iteration λmax
-        dr_probed = @suppress sinking_block(
-            igg; observation, adjoint = true, adjoint_kwargs = (; diagonal = :probed, inner_solver = :dr),
-        )
-        @test dr_probed.gradient ≈ baseline.gradient rtol = 1.0e-6
-        @test_throws ArgumentError @suppress sinking_block(
-            igg; observation, adjoint = true, adjoint_kwargs = (; diagonal = :unknown),
-        )
-        @test_throws ArgumentError @suppress sinking_block(
-            igg; observation, adjoint = true,
-            adjoint_kwargs = (; outer_solver = :ph, deflation = 4, inner_solver = :dr),
-        )
-    end
-
-    # The default FGMRES on the full adjoint system reaches the same gradient as the
-    # Powell–Hestenes loop, also with the nonlinear viscosity seed
-    @testset "outer solvers, $field" for field in (:Vy, :P)
-        observation = (; field, center = (0.5, 0.75), half_width = (0.1, 0.1))
-        fgmres = (; outer_solver = :fgmres)
-        for activation_volume in (nothing, 8.3145)
-            baseline = @suppress sinking_block(
-                igg; observation, adjoint = true, activation_volume, adjoint_kwargs = (; outer_solver = :ph),
-            )
-            krylov = @suppress sinking_block(igg; observation, adjoint = true, activation_volume)
-            @test krylov.J == baseline.J
-            @test krylov.gradient ≈ baseline.gradient rtol = 1.0e-6
-        end
-        @test_throws ArgumentError @suppress sinking_block(
-            igg; observation, adjoint = true, adjoint_kwargs = (; outer_solver = :unknown),
-        )
-        @test_throws ArgumentError @suppress sinking_block(
-            igg; observation, adjoint = true, adjoint_kwargs = (; fgmres..., deflation = 4),
-        )
     end
 
     # τII in the block depends on its viscosity directly, which the adjoint adds as an
@@ -366,12 +312,6 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
             @suppress(sinking_block(igg; observation, ρ_block, activation_volume)).J
         end
         @test solution.gradient ≈ fd rtol = 1.0e-6
-        # the nonlinear-viscosity path of dynamic relaxation (tangent amplification)
-        relaxation = @suppress sinking_block(
-            igg; observation, adjoint = true, activation_volume,
-            adjoint_kwargs = (; inner_solver = :dr),
-        )
-        @test relaxation.gradient ≈ fd rtol = 1.0e-6
     end
 
     # a looser adjoint tolerance changes the gradient, not the forward solution
@@ -387,12 +327,11 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
     end
 
     @testset "adjoint solver options" begin
-        forward = (; iterMax_DR = 10, nout = 100, rel_drop = 1.0e-2, verbose_PH = true)
+        forward = (; total_iterMax = 10, nout = 100, verbose_PH = true)
         options(adjoint_kwargs) = JustRelax2D.adjoint_solver_options(forward, adjoint_kwargs)
         @test options((;)) == forward
         @test options((; nout = 10, ϵ = 1.0e-6)) == (; forward..., nout = 10, ϵ = 1.0e-6)
-        @test options((; iterMax = 5)).iterMax_DR == 5
-        @test options((; rel_drop = 0.1)).rel_drop == 0.1
+        @test_throws ArgumentError options((; outer_solver = :ph))
         @test_throws ArgumentError options((; viscosity_cutoff = (1, 2)))
         @test_throws ArgumentError options([:nout => 10])
     end
@@ -450,12 +389,6 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
             @suppress plastic_shear(igg; observation, C_matrix, λ_relaxation, cells).J
         end
         @test solution.gradient ≈ fd rtol = 1.0e-6
-        # the plastic tangent is not symmetric
-        relaxation = @suppress plastic_shear(
-            igg; observation, λ_relaxation, adjoint = true, cells,
-            adjoint_kwargs = (; inner_solver = :dr),
-        )
-        @test relaxation.gradient ≈ fd rtol = 1.0e-6
     end
     finalize_global_grid(; finalize_MPI = false)
 end

@@ -5,8 +5,8 @@ Profiled 2026-10-23 on branch `cs-adjoint2026` (CPU, macOS arm64). Ordered by pr
 
 ## Efficiency baseline (2026-12-08)
 
-Default `adjoint_kwargs` (FGMRES, 300-sweep BiCGStab preconditioner passes, local penalty
-factor 20). Sweep ratio = adjoint sweeps / forward iterations; efficiency = (forward +
+The default of that date (FGMRES, 300-sweep BiCGStab passes on the Gershgorin diagonal, local
+penalty factor 20); the inner solver has since changed, see the next section. Sweep ratio = adjoint sweeps / forward iterations; efficiency = (forward +
 adjoint wall time) / forward wall time (Ghelichkhan et al., 2024). Medians over the measured
 steps, without the first, compiling adjoint step. Decades: orders of magnitude each solve
 reduced its error.
@@ -46,10 +46,35 @@ converge in the forward.
   The sweep counts match: the tangent changes the cost of a sweep, not the iteration. The
   42× is above the ≈ 4× of the 2026-12-08 baseline (64×128, colored launches, CUDA 6.4), so
   the 19× gain is against today's code without the frozen tangent, not that older state.
-- With `inner_solver = :dr` in the FGMRES pass, Dora Maira gave sweep ratio 0.09 and
+- With dynamic relaxation in the FGMRES pass, Dora Maira gave sweep ratio 0.09 and
   efficiency 1.29 (steps 2–4: 2,426 / 2,426 / 5,153 sweeps), about the same as BiCGStab.
   Random particle initialization makes the forward differ between runs, so solver
   comparisons need frozen states.
+
+## Inner solver choice (2026-12-17)
+
+The pass is dynamic relaxation on the probed diagonal, restarted from rest in every pass;
+BiCGStab, Chebyshev and the Gershgorin diagonal were removed. Andes step 6 (880×264, frozen
+state, forward 9,090 iterations, ϵ = 1e-4, TITAN X, node20, `coupled_2026-12-17`), measured
+with scratch overrides on the code before the removal:
+
+| Pass | Diagonal | Adjoint sweeps | Adjoint time |
+|---|---|---|---|
+| dynamic relaxation, from rest (now the only path) | probed | 5,223 | 26.2 s |
+| dynamic relaxation, momentum kept | probed | 5,526 | 25.5 s |
+| BiCGStab | probed | 8,233 | 40.9 s |
+| dynamic relaxation | Gershgorin | 17,577 | 84.1 s |
+| BiCGStab | Gershgorin | 18,486 | – |
+| Chebyshev, κ = 10 / 30 / 100 | probed | 99,920 / 63,920 / 43,929 | – |
+
+- CPU, `AdjointEfficiency2D.jl` (linear block / shear band / associated DP at 64², non-associated
+  at 16²), adjoint sweeps: 2,179 / 2,480 / 2,179 / 2,480 now, against 2,173 / 3,082 / 2,173 /
+  2,779 with BiCGStab on the probed diagonal. Sweep ratios 0.73 / 0.49 / 0.34 / 1.24.
+- One Krylov solver on velocity and pressure together (right-preconditioned BiCGStab, no
+  pass) did not converge on Andes with penalty factor 1, 5 or 20 (error ≥ 0.1 after 60,000
+  sweeps) and failed on the linear block on CPU. Not pursued.
+- Dynamic relaxation needs no inner products inside a pass (BiCGStab: five per two sweeps)
+  and no work vectors beyond the forward's.
 
 ## Where the time goes
 

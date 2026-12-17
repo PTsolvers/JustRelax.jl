@@ -422,10 +422,7 @@ function _solve_VariationalDYREL!(
             maskV, maskP, air_phase, free_surface, observation, gradients, viscosity_cutoff,
             linear_viscosity,
             adjoint_solver_options(
-                (;
-                    pressure_relaxation, iterMax_PH, iterMax_DR, total_iterMax, nout,
-                    rel_drop = 0.1, verbose_PH, verbose_DR,
-                ),
+                (; pressure_relaxation, total_iterMax, nout, verbose_PH),
                 adjoint_kwargs,
             )...,
         )

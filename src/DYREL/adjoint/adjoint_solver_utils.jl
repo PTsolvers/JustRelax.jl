@@ -1,5 +1,5 @@
-# Setup and residual utilities of the adjoint solve. The inner velocity solvers (damped dynamic
-# relaxation and BiCGStab) are in `adjoint_inner_solvers.jl`.
+# Setup and residual utilities of the adjoint solve. The inner velocity solver (damped dynamic
+# relaxation) and the FGMRES are in `adjoint_inner_solvers.jl`.
 function initialize_adjoint_iteration!(adjoint, ni)
     @parallel (@idx ni .+ 2) _initialize_adjoint_iteration!(
         adjoint.P,
@@ -15,10 +15,8 @@ function initialize_adjoint_iteration!(adjoint, ni)
 end
 
 const ADJOINT_SOLVER_OPTIONS = (
-    :ϵ, :rel_drop, :iterMax, :iterMax_PH, :iterMax_DR, :total_iterMax, :nout,
-    :verbose_PH, :verbose_DR, :pressure_relaxation, :penalty_scaling, :penalty_factor,
-    :inner_solver, :deflation, :outer_solver, :precond_sweeps,
-    :restart, :diagonal,
+    :ϵ, :total_iterMax, :nout, :verbose_PH, :pressure_relaxation, :penalty_scaling,
+    :penalty_factor, :precond_sweeps, :restart,
 )
 
 # Iteration controls of the adjoint solve: those of the forward solve, overridden by
@@ -30,20 +28,13 @@ function adjoint_solver_options(forward::NamedTuple, adjoint_kwargs)
     isempty(unknown) || throw(
         ArgumentError("unknown adjoint solver option(s) $unknown; supported: $ADJOINT_SOLVER_OPTIONS")
     )
-    iterMax_DR = get(adjoint_kwargs, :iterMax_DR, get(adjoint_kwargs, :iterMax, forward.iterMax_DR))
-    return merge(forward, Base.structdiff(adjoint_kwargs, NamedTuple{(:iterMax,)}), (; iterMax_DR))
+    return merge(forward, adjoint_kwargs)
 end
 
 # The local numerical penalty leaves the physical bulk viscosity and the constitutive tangent
-# unchanged. `:global` inherits the forward operator exactly.
-function adjoint_penalty_factor(scaling, factor, default = 320.0)
-    scaling in (:global, :local) ||
-        throw(ArgumentError("penalty_scaling must be :global or :local"))
-    if scaling === :global
-        isnothing(factor) || throw(ArgumentError("penalty_factor requires penalty_scaling = :local"))
-        return nothing
-    end
-    factor = something(factor, default)
+# unchanged.
+function adjoint_penalty_factor(scaling, factor)
+    scaling === :local || throw(ArgumentError("penalty_scaling must be :local"))
     factor isa Real && isfinite(factor) && factor > 0 ||
         throw(ArgumentError("penalty_factor must be finite and positive"))
     return factor
@@ -65,19 +56,12 @@ end
     return nothing
 end
 
-function configure_adjoint_penalty!(dyrel, stokes, phases, rock, rheology, grid, dt, ρg, free_surface, factor)
-    isnothing(factor) && return nothing
+function configure_adjoint_penalty!(dyrel, stokes, rock, factor)
     @parallel (@idx size(stokes.P)) local_adjoint_penalty!(
         dyrel.γ_eff, stokes.viscosity.η, dyrel.ηb, rock, factor,
     )
     sum_mpi(x -> !(isfinite(x) && x ≥ 0), dyrel.γ_eff) == 0 ||
         throw(ArgumentError("local adjoint penalty must be finite and nonnegative"))
-    Gershgorin_Stokes2D_SchurComplement!(
-        dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy,
-        stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phases, rock, rheology, grid.di, dt,
-        free_surface ? ρg[end] : nothing,
-    )
-    update_dτV_α_β!(dyrel)
     return nothing
 end
 

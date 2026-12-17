@@ -3,7 +3,7 @@
 #
 #   julia --project=miniapps --startup-file=no miniapps/Adjoint2D/benchmark/AdjointEfficiency2D.jl
 #
-# An optional argument sets `adjoint_kwargs` for every case, e.g. "(; diagonal = :probed)".
+# An optional argument sets `adjoint_kwargs` for every case, e.g. "(; restart = 60)".
 #
 # The backend is the `isCUDA` switch of helpers.jl. The non-associated case selects its own
 # backend from `JULIA_JUSTRELAX_BACKEND`, so set both to the same backend.

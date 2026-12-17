@@ -17,30 +17,20 @@ Every adjoint solve starts from `stokes_ad.λV = 0`, `stokes_ad.λP = 0`, and ke
 iteration state in `stokes_ad`; the forward DYREL state is not modified.
 
 `kwargs` are the forward solve's iteration controls merged with `adjoint_kwargs` of
-`solve_VariationalDYREL!` (`adjoint_solver_options`): any of `ϵ`, `rel_drop`, `iterMax_PH`,
-`iterMax_DR` (or `iterMax`), `total_iterMax`, `nout`, `verbose_PH`, `verbose_DR`,
-`pressure_relaxation`, `penalty_scaling`, `penalty_factor`, `inner_solver`, `deflation`,
-`outer_solver`, `precond_sweeps`, `restart` and `diagonal`. Options not given are those of the
-forward solve, except `rel_drop` (default `0.1`); `ϵ` defaults to the `ϵ` of `dyrel`.
+`solve_VariationalDYREL!` (`adjoint_solver_options`): any of `ϵ`, `total_iterMax`, `nout`,
+`verbose_PH`, `pressure_relaxation`, `penalty_scaling`, `penalty_factor`, `precond_sweeps` and
+`restart`. Options not given are those of the forward solve; `ϵ` defaults to the `ϵ` of `dyrel`.
 
-- `outer_solver = :fgmres` (default) solves the full adjoint system with restarted flexible GMRES,
-  restarted every `restart` Krylov steps (default `30`; `verbose_PH` logs each cycle) and
-  preconditioned by one pressure pass of `precond_sweeps` inner sweeps (default `300`) with a
-  Schur-scaled pressure step. A cycle that does not halve the error doubles the pass length, up
-  to 16 times `precond_sweeps`. `outer_solver = :ph` uses the Powell–Hestenes loop.
-- `penalty_scaling = :local` (default) rebuilds the adjoint penalty and preconditioner from the
-  local converged viscosity, with `penalty_factor = 20.0` for `:fgmres` and `320.0` for `:ph`;
-  `:global` inherits the forward penalty and takes no `penalty_factor`.
-- `inner_solver = :bicgstab` (default) solves the velocity system of each pressure pass with
-  BiCGStab, scaled by the diagonal of the adjoint operator, probed once per solve by about 50
-  reverse sweeps (`diagonal = :probed`, the default with `:bicgstab`), or by the forward
-  Gershgorin bound (`diagonal = :gershgorin`). `inner_solver = :dr` uses damped dynamic
-  relaxation, by default on the Gershgorin bound; with `diagonal = :probed` it scales by the
-  probed diagonal and takes its step from λmax of the scaled adjoint operator, estimated by 20
-  power-iteration sweeps.
-- `deflation = k` (`:ph` only) lets BiCGStab deflate the last `k` solution increments of the
-  pressure passes, for a few very slow modes, e.g. a stiff body enclosed by a weak layer.
-  Default: `0`.
+- The full adjoint system is solved with restarted flexible GMRES, restarted every `restart`
+  Krylov steps (default `30`; `verbose_PH` logs each cycle) and preconditioned by one pressure
+  pass of `precond_sweeps` inner sweeps (default `300`) with a Schur-scaled pressure step. A
+  cycle that does not halve the error doubles the pass length, up to 16 times `precond_sweeps`.
+- The adjoint penalty is rebuilt from the local converged viscosity, scaled by `penalty_factor`
+  (default `20.0`); `penalty_scaling` must be `:local`.
+- Each pressure pass iterates on its velocity system with damped dynamic relaxation, the
+  iteration of the forward solver. It is scaled by the diagonal of the adjoint operator, probed
+  once per solve by about 50 reverse sweeps, and takes its step from λmax of the scaled operator,
+  estimated by 20 power-iteration sweeps.
 
 Returns `(; stokes_ad, sweeps, time, time_sensitivities, err0, err, ϵ, converged)`: the
 adjoint operator applications (`sweeps`), the wall time of the solve and of the sensitivity
@@ -65,35 +55,23 @@ function solve_VariationalDYREL_adjoint!(
         air_phase::Integer = 0,
         pressure_relaxation,
         free_surface,
-        iterMax_PH,
-        iterMax_DR,
         total_iterMax,
         nout,
-        rel_drop,
         verbose_PH,
-        verbose_DR,
         observation,
         gradients = (;),
         viscosity_cutoff = (-Inf, Inf),
         linear_viscosity = false,
         ϵ = nothing,
         penalty_scaling = :local,
-        penalty_factor = nothing,
-        inner_solver = :bicgstab,
-        deflation = 0,
-        outer_solver = :fgmres,
+        penalty_factor = 20.0,
         precond_sweeps = 300,
         restart = 30,
-        diagonal = inner_solver === :bicgstab ? :probed : :gershgorin,
         kwargs...,
     ) where {N}
     t0 = time_ns()
-    outer_solver in (:ph, :fgmres) || throw(ArgumentError("outer_solver must be :ph or :fgmres"))
-    outer_solver === :fgmres && !iszero(deflation) &&
-        throw(ArgumentError("deflation requires outer_solver = :ph"))
-    # FGMRES preconditions the pressure step by the Schur scaling, so it wants a small penalty;
-    # the PH loop steps pressure by γ itself and needs a large one
-    factor = adjoint_penalty_factor(penalty_scaling, penalty_factor, outer_solver === :fgmres ? 20.0 : 320.0)
+    # FGMRES preconditions the pressure step by the Schur scaling, so it wants a small penalty
+    factor = adjoint_penalty_factor(penalty_scaling, penalty_factor)
     dim = Val(N)
     # Differentiate the unrelaxed plastic multiplier: at convergence λ equals its trial value,
     # and holding the relaxed history constant would scale the plastic tangent by the relaxation.
@@ -126,9 +104,7 @@ function solve_VariationalDYREL_adjoint!(
 
     # the adjoint iterates with its own DYREL state; the forward one is left untouched
     dyrel = adjoint_dyrel!(stokes_ad, dyrel)
-    configure_adjoint_penalty!(
-        dyrel, stokes, phase_ratios, ϕ, rheology, grid, dt, ρg, free_surface, factor,
-    )
+    configure_adjoint_penalty!(dyrel, stokes, ϕ, factor)
     stokes_ad.viscosity.η .= 0
     stokes_ad.viscosity.ηv .= 0
     constitutive_scratch = linear_viscosity ? nothing : implicit_viscosity_scratch(stokes, ϕ)
@@ -218,27 +194,14 @@ function solve_VariationalDYREL_adjoint!(
 
     ## 4. Inner velocity solver
 
-    inner = adjoint_inner_solver(
-        inner_solver, deflation, stokes_ad, dyrel, maskV, maskRi, periodic,
-        constitutive_scratch, ϕ, ni,
-    )
-    diagonal in (:gershgorin, :probed) || throw(ArgumentError("diagonal must be :gershgorin or :probed"))
-    # the inner preconditioner: the forward Gershgorin bound, or the diagonal of the adjoint
-    # operator itself, probed by reverse sweeps with the frozen tangent (DR also takes its
-    # step from λmax of the operator, estimated by power iteration)
-    D, probe_sweeps = if diagonal === :probed
-        D, sweeps = probed_diagonal(residual!, λV, rV, stokes_ad.λP, periodic)
-        inner, step_sweeps = use_probed_diagonal(inner, residual!, D, λV, rV, stokes_ad.λP)
-        D, sweeps + step_sweeps
-    else
-        (dyrel.Dx, dyrel.Dy), 0
-    end
-    inner_problem = (;
-        residual!, momentum_error, λVi, R = rV, D,
-        iterMax = iterMax_DR, total_iterMax, nout, verbose = verbose_DR && igg.me == 0,
-    )
+    # the diagonal of the adjoint operator, probed by reverse sweeps with the frozen tangent,
+    # scales the relaxation, whose step comes from λmax of the scaled operator
+    inner = AdjointDR(stokes_ad, dyrel, maskV, maskRi, periodic, ϕ, ni)
+    D, probe_sweeps = probed_diagonal(residual!, λV, rV, stokes_ad.λP, periodic)
+    probe_sweeps += probed_step!(inner, residual!, D, λV, rV, stokes_ad.λP)
+    inner_problem = (; residual!, λVi, R = rV, D, nout)
 
-    ## 5. Powell–Hestenes iteration
+    ## 5. FGMRES iteration
 
     # The full convergence measure at the current λ; leaves the seeded residual of λ in place.
     # The first call, at the starting λ, gives the initial error of the solve statistics.
@@ -263,46 +226,16 @@ function solve_VariationalDYREL_adjoint!(
     end
 
     ϵ = something(ϵ, dyrel.ϵ)
-    err = 2 * ϵ
-    errV_min = Inf
-    iter = 0
-    converged = false
-    if outer_solver === :fgmres
-        # weights that turn the squared residual into the squared convergence measure
-        error_weights = () -> (
-            map(n -> inv(n * momentum_reference[]^2), nV)...,
-            (lx / maximum(map(masked_value_scale, maskV, λVi)))^2 / nP,
-        )
-        err, iter, converged = adjoint_fgmres!(
-            outer_error!, error_weights, residual!, rhs, inner, inner_problem, stokes_ad.P, stokes_ad.λP, dyrel,
-            maskP, stokes.viscosity.η_vep, pressure_relaxation, ϵ, precond_sweeps, total_iterMax;
-            restart, verbose = verbose_PH && igg.me == 0,
-        )
-    end
-    for itPH in 1:(outer_solver === :ph ? Int(iterMax_PH) : 0)
-        err, errV = outer_error!(itPH, iter)
-        # A pressure-only objective has no initial momentum residual: its first outer pass
-        # transfers the pressure seed into λP. Do not accept that pre-update state as converged.
-        pending_pressure_seed = isone(itPH) && observation.field === :P
-        if err < ϵ && !pending_pressure_seed
-            converged = true
-            break
-        end
-        # the iteration budget is checked here, after the full criterion of the last pass
-        iter ≥ total_iterMax && break
-
-        # As in the forward solver, the inner tolerance follows the momentum error, not the
-        # continuity error, which only the λP update reduces. Its floor is below ϵ because the
-        # inner (Schur) residual becomes the momentum residual after the λP update.
-        errV > errV_min * 1.05 && (rel_drop = max(rel_drop * 0.1, 1.0e-3))
-        errV_min = min(errV_min, errV)
-
-        err, iter = inner_solve!(inner, inner_problem, err, max(errV * rel_drop, ϵ / 2), iter)
-
-        # stokes_ad.P is masked, so eliminated cells keep λP = 0
-        @. stokes_ad.λP += pressure_relaxation * dyrel.γ_eff * stokes_ad.P
-        after_pressure_update!(inner)
-    end
+    # weights that turn the squared residual into the squared convergence measure
+    error_weights = () -> (
+        map(n -> inv(n * momentum_reference[]^2), nV)...,
+        (lx / maximum(map(masked_value_scale, maskV, λVi)))^2 / nP,
+    )
+    err, iter, converged = adjoint_fgmres!(
+        outer_error!, error_weights, residual!, rhs, inner, inner_problem, stokes_ad.P, stokes_ad.λP, dyrel,
+        maskP, stokes.viscosity.η_vep, pressure_relaxation, ϵ, precond_sweeps, total_iterMax;
+        restart, verbose = verbose_PH && igg.me == 0,
+    )
     # do not calculate or return sensitivities from an unconverged adjoint state
     converged || error(
         "Variational DYREL adjoint did not converge " *

@@ -271,71 +271,45 @@ compare the adjoint with the forward:
 `miniapps/Adjoint2D/benchmark/AdjointEfficiency2D.jl` prints both, per time step, for the
 in-repository adjoint benchmarks.
 
-### Krylov inner solver for the adjoint
+### Adjoint solver
 
-The adjoint is a linear system, so its velocity solve does not need dynamic relaxation. By
-default each pressure pass of the adjoint solves its velocity system with BiCGStab,
-preconditioned by the diagonal of the adjoint operator. That diagonal is probed once per solve:
-about 50 reverse sweeps apply the operator to unit vectors five rows apart, which do not share a
-stencil. It differs from the forward DYREL diagonal, a Gershgorin bound on the secant viscosity,
-where the adjoint's consistent tangent is softer, as in yielded cells; on an Andes subduction
-state it saved 17 % of the adjoint sweeps. `adjoint_kwargs = (; diagonal = :gershgorin)` uses
-the forward diagonal instead. Damped dynamic relaxation remains available, with the forward
-diagonal:
+The adjoint is a linear system with a fixed operator, so the Powell–Hestenes passes of the
+forward solver can be combined by a Krylov method: restarted flexible GMRES on the full adjoint
+system, preconditioned by one pass. A pass is `precond_sweeps` sweeps (default `300`) of damped
+dynamic relaxation on the adjoint velocity, the iteration of the forward solver, followed by a
+pressure correction.
 
-```julia
-adjoint_kwargs = (; inner_solver = :dr)
-```
-
-BiCGStab needs no damping or eigenvalue estimates and does not require a symmetric Jacobian,
-so it also suits nonlinear viscosity and non-associated plasticity, where the relaxation can
-need many more iterations than the forward solve. The pressure passes, the stopping criterion
-and the sensitivities are unchanged. `iterMax_DR` and `total_iterMax` count reverse sweeps,
-two per BiCGStab iteration. The adjoint inner tolerance `rel_drop` defaults to `0.1`,
-whatever the forward solve uses.
-
-A few very slow modes can cost BiCGStab most of its sweeps, for example the rigid motions of a
-stiff body that a weak layer separates from its surroundings. Such modes dominate what an
-inexact velocity solve leaves behind, so the solver can recycle its own work to remove them:
-
-```julia
-adjoint_kwargs = (; outer_solver = :ph, deflation = 16)  # deflation needs the PH loop
-```
-
-keeps the solution increments of the last 16 pressure passes and deflates them from the
-BiCGStab iteration. This needs no extra reverse sweeps, but each sweep then costs 16 more dot
-products and vector updates, and the vectors use the memory of 32 velocity fields. The
-default is `deflation = 0`.
+The relaxation is scaled by the diagonal of the adjoint operator. That diagonal is probed once
+per solve: about 50 reverse sweeps apply the operator to unit vectors five rows apart, which do
+not share a stencil. Its pseudo-time step comes from the largest eigenvalue of the scaled
+operator, estimated by 20 power-iteration sweeps; the damping is re-estimated every `nout`
+sweeps as in the forward solver. The probed diagonal differs from the forward DYREL diagonal, a
+Gershgorin bound on the secant viscosity, where the adjoint's consistent tangent is softer, as
+in yielded cells: on an Andes subduction state it took a third of the sweeps of the Gershgorin
+diagonal. `total_iterMax` counts reverse sweeps.
 
 ### Local penalty for the adjoint
 
 The adjoint uses its own numerical penalty, set through `adjoint_kwargs`:
 
 ```julia
-adjoint_kwargs = (; penalty_scaling = :local)   # the default: penalty_factor = 20.0 with FGMRES
-adjoint_kwargs = (; penalty_scaling = :global)  # the forward penalty
+adjoint_kwargs = (; penalty_factor = 20.0)   # the default
 # Include this keyword in solve_VariationalDYREL!(...; adjoint = true, ...).
 ```
 
-With the default `:local`, the numerical scale is `penalty_factor * η` at each cell, where
-`η` is the converged forward viscosity. The factor defaults to `20.0` with the default
-`outer_solver = :fgmres` and to `320.0` with `outer_solver = :ph`. It must be finite
-and positive and can only be specified with `:local`. `penalty_scaling = :global` inherits
-the converged forward penalty unchanged.
+The numerical scale is `penalty_factor * η` at each cell, where `η` is the converged forward
+viscosity. The factor must be finite and positive.
 
 For incompressible full-rock cells the effective penalty is `penalty_factor * η / 2`.
 For finite bulk viscosity it retains the forward solver's harmonic combination with `Kb * dt`;
 the variational solver also retains the rock-fraction weighting and eliminated cells.
-The adjoint rebuilds its diagonal preconditioner, eigenvalue bounds and pseudo-time steps,
-including free-surface stabilization and the nonlinear constitutive tangent correction.
+The probed diagonal and eigenvalue include the penalty, the free-surface stabilization and the
+constitutive tangent.
 The physical viscosity, bulk viscosity and forward DYREL state are unchanged.
 
-With the Powell–Hestenes loop the penalty also sets the pressure step, so a small factor
-(about 20) is fastest in connected weak zones with large viscosity contrasts, while a pressure
-objective inside an enclosed weak region favors a large factor or the global penalty. FGMRES
-scales the pressure step by the cellwise Schur complement instead, and the default factor
-converged in every tested case (Andes subduction, Dora Maira collision, plastic shear); a
-factor of 1 was cheaper on Andes but stalled with plasticity.
+The adjoint FGMRES scales the pressure step by the cellwise Schur complement, and the default
+factor converged in every tested case (Andes subduction, Dora Maira collision, plastic shear);
+a factor of 1 was cheaper on Andes but stalled with plasticity.
 The penalty stays fixed during each adjoint solve.
 
 Each FGMRES step is preconditioned by one pressure pass of `precond_sweeps` inner sweeps
@@ -343,6 +317,7 @@ Each FGMRES step is preconditioned by one pressure pass of `precond_sweeps` inne
 domain and the restarted iteration stalls, so a restart cycle (`restart = 30` steps) that does not halve the
 error doubles the pass length, up to `16 * precond_sweeps`. Solves that converge at the
 initial length are unaffected.
+
 ## Reference
 
 Duretz, T., de Montserrat, A., Sevilla, R., Räss, L., Utkin, I., and Spang, A.

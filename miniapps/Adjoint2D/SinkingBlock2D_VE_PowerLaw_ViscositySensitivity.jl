@@ -248,10 +248,6 @@ function sinking_block2D_VE_powerlaw_viscosity_sensitivity(
             # defaults, and options not listed are taken from the forward call above
             adjoint_kwargs = (;
                 ϵ = solver_ϵ,
-                rel_drop = 0.1,
-                inner_solver = :bicgstab, # or :dr
-                # inner_solver = :dr, # or :dr
-                deflation = 0,            # BiCGStab only: number of recycled vectors
             ),
         )
         solve_VariationalDYREL!(

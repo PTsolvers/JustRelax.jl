@@ -326,14 +326,7 @@ solve, and return the `LocalTangent` that the stress pullback of every sweep use
 `rheology`. The forward fields are left unchanged.
 """
 function local_tangent(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt, args; air_phase::Integer = 0)
-    out_center = (
-        stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c, stokes.ε_pl.xx, stokes.ε_pl.yy, nothing,
-        stokes.τ.II, stokes.λ, stokes.ΔPψ, stokes.viscosity.η_vep, stokes.ε_vol_pl,
-    )
-    out_vertex = (
-        stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy, nothing, nothing, stokes.ε_pl.xy,
-        nothing, stokes.λv, nothing, nothing, nothing,
-    )
+    out_center, out_vertex = stress_outputs(stokes)
     J_center = similar(stokes.P, 25, size(stokes.P)...)
     J_vertex = similar(stokes.τ.xx_v, 15, size(stokes.τ.xx_v)...)
     # The recorder writes zeros to the outputs, restored afterwards: passing the output arrays
@@ -347,6 +340,18 @@ function local_tangent(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, 
     foreach(copyto!, outputs, saved)
     return LocalTangent(nothing, out_center, out_vertex, J_center, J_vertex)
 end
+
+# The arrays the stress kernel writes, in the order of the outputs of `compute_local_stress`.
+stress_outputs(stokes) = (
+    (
+        stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c, stokes.ε_pl.xx, stokes.ε_pl.yy, nothing,
+        stokes.τ.II, stokes.λ, stokes.ΔPψ, stokes.viscosity.η_vep, stokes.ε_vol_pl,
+    ),
+    (
+        stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy, nothing, nothing, stokes.ε_pl.xy,
+        nothing, stokes.λv, nothing, nothing, nothing,
+    ),
+)
 
 # The frozen pullback crashes with the read-only inputs η and P as `DuplicatedNoNeed`.
 @inline read_only(::LocalTangent, A) = ReadOnlyShadow(A)

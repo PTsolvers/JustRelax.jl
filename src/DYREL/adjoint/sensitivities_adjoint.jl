@@ -125,6 +125,11 @@ function compute_stress_sensitivities!(
         η = adjoint.viscosity.η, ηv = adjoint.viscosity.ηv, ΔPψ = adjoint.θ,
         rheology_bar = Enzyme.Active, air_phase,
     )
+    # The reverse runs the stress update and stores the outputs it holds constant: with a
+    # relaxed λ that moves the forward state, restored below.
+    out_center, out_vertex = stress_outputs(stokes)
+    outputs = filter(!isnothing, (out_center..., out_vertex...))
+    saved = map(copy, outputs)
     differentiate_pointwise_material_kernel!(
         compute_stress_DYREL_vertex!, size(phases.vertex),
         map(entry -> entry.vertex, gradients), parameters, stress_args,
@@ -133,5 +138,6 @@ function compute_stress_sensitivities!(
         compute_stress_DYREL_center!, size(phases.center),
         map(entry -> entry.center, gradients), parameters, stress_args,
     )
+    foreach(copyto!, outputs, saved)
     return nothing
 end

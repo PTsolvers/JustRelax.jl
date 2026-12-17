@@ -79,6 +79,13 @@ include("../../DYREL/adjoint/sensitivities_adjoint.jl")
 include("../../DYREL/adjoint/objective_function.jl")
 include("../../DYREL/adjoint/solver_adjoint.jl")
 
+# Pass the pointer of a device array with a shadow to Enzyme (see `PointCall`).
+@inline annotate(x::CUDA.CuDeviceArray, dx::CUDA.CuDeviceArray) =
+    Enzyme.DuplicatedNoNeed(pointer(x), pointer(dx))
+@inline pointer_dims(x::CUDA.CuDeviceArray, ::CUDA.CuDeviceArray) = size(x)
+@inline rebuild(ptr::Core.LLVMPtr{T, A}, dims::Dims{N}) where {T, A, N} =
+    CUDA.CuDeviceArray{T, N, A}(ptr, dims)
+
 function JR2D.apply_free_surface_diagonal!(Dy::CuArray, λmaxVy::CuArray, ρgy::CuArray, di_center, dt, periodic = (false, false))
     return apply_free_surface_diagonal!(Dy, λmaxVy, ρgy, di_center, dt, periodic)
 end

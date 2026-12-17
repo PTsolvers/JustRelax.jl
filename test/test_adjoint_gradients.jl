@@ -45,12 +45,17 @@ end
     return nothing
 end
 
+# Host copies of every floating-point array of a solver state.
+host_arrays(x::AbstractArray{<:AbstractFloat}) = Any[Array(x)]
+host_arrays(x) = parentmodule(typeof(x)) === JustRelax ?
+    mapreduce(name -> host_arrays(getfield(x, name)), vcat, fieldnames(typeof(x)); init = Any[]) : Any[]
+
 observed_sum(field, mask) =
     sum(Array(field)[first(mask.i):last(mask.i), first(mask.j):last(mask.j)])
 
 # Compressible sinking block: a finite bulk modulus makes the pressure unique, so a pressure
 # objective is well posed. Returns J, the adjoint dJ/d`parameter` of the block (phase 2), and the
-# viscosity left in `stokes` after the solve. `solves` time steps run on the same arrays; before
+# forward state left in `stokes` after the solve. `solves` time steps run on the same arrays; before
 # each, λ is kept (`λ_start = :previous`), scaled by 1000 (`:scaled`), zeroed (`:zero`) or
 # poisoned with NaN (`:nan`).
 # With an `activation_volume`, both phases creep with η ∝ exp(V P / R T) instead.
@@ -115,6 +120,7 @@ function sinking_block(
         J = observed_sum(field, mask),
         gradient = sum(Array(gradients[parameter].center)[2, :, :]),
         η = Array(stokes.viscosity.η),
+        state = host_arrays(stokes),
         dyrel,
         stokes_ad,
         result,
@@ -179,6 +185,7 @@ function plastic_shear(
         J = observed_sum(stokes.V.Vx, mask),
         gradient = sum(Array(gradients.C.center)[1, :, :]),
         yielded = count(>(0), Array(stokes.λ)),
+        state = host_arrays(stokes),
     )
 end
 
@@ -360,8 +367,9 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         )
     end
 
-    # The sensitivity pass must not replace the forward viscosity by the one of the rheology.
-    @testset "forward viscosity kept" begin
+    # The adjoint must leave every forward field as the forward solve produced it; the
+    # sensitivity pass must not replace the forward viscosity by the one of the rheology.
+    @testset "forward state kept" begin
         observation = (; field = :Vy, center = (0.5, 0.75), half_width = (0.1, 0.1))
         ni = (24, 24)
         η_multiplier = (; center = 2 .* @ones(ni...), vertex = 2 .* @ones((ni .+ 1)...))
@@ -369,7 +377,7 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
         adjoint = @suppress sinking_block(
             igg; observation, η_multiplier, adjoint = true, parameter = :η,
         )
-        @test adjoint.η == forward.η
+        @test all(map(isequal, adjoint.state, forward.state))
     end
 
     finalize_global_grid(; finalize_MPI = false)
@@ -389,6 +397,8 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
             @suppress plastic_shear(igg; observation, C_matrix, λ_relaxation, cells).J
         end
         @test solution.gradient ≈ fd rtol = 1.0e-6
+        forward = @suppress plastic_shear(igg; observation, λ_relaxation, cells)
+        @test all(map(isequal, solution.state, forward.state))
     end
     finalize_global_grid(; finalize_MPI = false)
 end

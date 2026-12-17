@@ -76,6 +76,21 @@ with scratch overrides on the code before the removal:
 - Dynamic relaxation needs no inner products inside a pass (BiCGStab: five per two sweeps)
   and no work vectors beyond the forward's.
 
+## Primal stores of the reverse kernels on CUDA (2026-12-17)
+
+On CUDA the reverse kernels stored their primal outputs into the forward arrays on every sweep
+(`ε`, `R`, the velocity ghost rows): Enzyme drops such a store only for an argument it can trace
+the pointer to, and a device array passed by value is not one. The GPU modules now pass the
+array pointers (`PointCall` in `Enzyme_pointwise.jl`). Andes step 6 (880×264, TITAN X, node20),
+two solves each after a compiling one:
+
+| | Adjoint sweeps | Adjoint time | Per sweep |
+|---|---|---|---|
+| before (`f043fdf9c`) | 5,189 | 24.2 s | 4.66 ms |
+| pointers passed | 5,189 | 22.7 s | 4.38 ms |
+
+The CPU never stored them; its sweep counts are unchanged (2,179 / 2,480 / 2,179 / 2,480).
+
 ## Where the time goes
 
 The adjoint's cost is the number of iterations times the cost per iteration.

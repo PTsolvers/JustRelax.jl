@@ -47,13 +47,38 @@ end
     return nothing
 end
 
-@inline function apply_point!(f, primals, shadows, context, i)
+@inline function apply_point!(f, primals, shadows, context, index...)
     Enzyme.autodiff_deferred(
-        Enzyme.Reverse, Enzyme.Const(f), Enzyme.Const,
-        map(annotate, primals, shadows)..., Enzyme.Const(i),
+        Enzyme.Reverse, point_call(f, primals, shadows, index), Enzyme.Const,
+        map(annotate, primals, shadows)...,
     )
     return nothing
 end
+
+# Enzyme drops the primal store into a `DuplicatedNoNeed` argument only if it can trace the
+# stored-to pointer back to that argument. It cannot for an isbits device array, which is passed
+# by value, so the reverse of a kernel would overwrite the forward outputs on a GPU. The GPU
+# modules therefore annotate the pointer of such an array (`annotate`) and give its size
+# (`pointer_dims`); `PointCall` rebuilds the array before it calls the point function.
+struct PointCall{F, D, I}
+    f::F
+    dims::D
+    index::I
+end
+
+# One method per argument count: a `args...` tuple would hold constant and duplicated arrays in
+# one piece of memory, which Enzyme rejects as mismatched activity.
+for n in 1:32
+    x = [Symbol(:x, k) for k in 1:n]
+    rebuilt = [:(rebuild($(x[k]), call.dims[$k])) for k in 1:n]
+    @eval @inline (call::PointCall)($(x...)) = (call.f($(rebuilt...), call.index...); nothing)
+end
+
+@inline point_call(f, primals, shadows, index) =
+    Enzyme.Const(PointCall(f, map(pointer_dims, primals, shadows), index))
+
+@inline pointer_dims(x, dx) = nothing
+@inline rebuild(x, ::Nothing) = x
 
 # Enzyme compiles a deferred gradient on its first call. On the CPU backend that call happens
 # inside the threaded kernel loop, and threads compiling the same gradient at once deadlock.
@@ -125,14 +150,6 @@ Adapt.@adapt_structure ReadOnlyShadow
 # @inline annotate(x, ::typeof(Enzyme.Active)) = Enzyme.Active(x)
 @inline annotate(x, ::Val{:active}) = Enzyme.Active(x)
 
-@inline function apply_point!(f, primals, shadows, context, i, j)
-    Enzyme.autodiff_deferred(
-        Enzyme.Reverse, Enzyme.Const(f), Enzyme.Const,
-        map(annotate, primals, shadows)..., Enzyme.Const(i), Enzyme.Const(j),
-    )
-    return nothing
-end
-
 # Reverse one point update with the rheology argument active and store its material derivatives.
 # `store_rheology_gradients!` is defined with the material-gradient helpers included below.
 struct PointwiseMaterialGradient{F, rheology_argument}
@@ -152,8 +169,8 @@ end
     # complete nested derivative is returned by `autodiff_deferred` instead.
     annotations = map(annotate, primals, shadows)
     rheology_derivative = Enzyme.autodiff_deferred(
-        Enzyme.Reverse, Enzyme.Const(op.update!), Enzyme.Const, annotations...,
-        Enzyme.Const(i), Enzyme.Const(j),
+        Enzyme.Reverse, point_call(op.update!, primals, shadows, (i, j)), Enzyme.Const,
+        annotations...,
     )[1][rheology_argument]
 
     # Select only the material-parameter paths requested in `gradients` from the returned

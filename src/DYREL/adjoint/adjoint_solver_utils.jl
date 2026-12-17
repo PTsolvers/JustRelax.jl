@@ -1,5 +1,5 @@
 # Setup and residual utilities of the adjoint solve. The inner velocity solver (damped dynamic
-# relaxation) and the FGMRES are in `adjoint_inner_solvers.jl`.
+# relaxation) and the FGMRES are in `adjoint_linear_solver.jl`.
 function initialize_adjoint_iteration!(adjoint, ni)
     @parallel (@idx ni .+ 2) _initialize_adjoint_iteration!(
         adjoint.P,

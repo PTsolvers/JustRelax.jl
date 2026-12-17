@@ -408,3 +408,23 @@ The proofs certify the Lean definitions. The correspondence with Julia is checke
 and, on selected inputs, by the fixture test. Not verified: floating-point rounding, Julia
 or ParallelStencil code generation, GPU execution, MPI halo exchange, boundary-condition
 ghost values, and the 2D/3D kernels beyond the operators listed above.
+
+## Displacement form of the variational Stokes solver
+
+`JustRelax/Displacement.lean` relates `solve_VariationalStokes_displacement!`
+(`src/variational_stokes/Stokes2D.jl`), whose unknown is the displacement increment
+`U = dt V` of one step, to `solve_VariationalStokes!`.
+
+| Theorem | Guarantee |
+| --- | --- |
+| `ghost_iff`, `prescribed_iff` | A free-slip or no-slip ghost of `U` satisfies its condition iff the ghost of `U / dt` does; a wall displacement `dt v` is the wall velocity `v`. `flow_bcs!` therefore applies the same conditions to both fields. |
+| `lagged_ghost`, `lagged_ghost_iff`, `lagged_free_slip_shear` | Converting `U` to `V` before applying the conditions leaves a velocity ghost off by the last update over `dt`, and a spurious wall shear rate. |
+| `velocity_bc_ignored` | A nonzero wall velocity is incompatible with a wall displacement left at zero: the loop needs displacement conditions. |
+| `dxi_displacement`, `deviatoric_increment` | `∇U = dt ∇V` and `Δε = dt ε`. |
+| `resU_eq`, `stepU_fixed_iff` | The displacement continuity residual is `dt` times the velocity one, and the fixed points of the pressure update solve the velocity continuity equation for any positive `K`, `dt` and `r η / θ_dτ`. |
+| `stress_increment_eq`, `plastic_correction_eq`, `plastic_correction_missing_dt` | The increment and rate forms of the stress update are equal; the plastic correction needs its factor `dt`. |
+| `momentum_step`, `iterate_eq` | `compute_V!` followed by `velocity2displacement!` is the displacement momentum step, and `U = dt V` holds at every iteration. |
+| `scaled_norm`, `uniform_residual` | `norm · √N` is `N` times the root mean square. |
+
+The body force of a cut cell is covered by `JustRelax/Hydrostatic.lean`. The theorems do not bound
+the number of iterations. `test/test_variational_displacement2D.jl` compares both solvers.

@@ -67,6 +67,7 @@ function runtests(args)
     end
     if backend_name != "CPU"
         delete!(testsuite, "test_variational_operators_2D")
+        delete!(testsuite, "test_variational_displacement2D")
         delete!(testsuite, "test_rheology")
         delete!(testsuite, "test_dyrel_solver_3D")
         delete!(testsuite, "test_dyrel_taylor_green_MPI")

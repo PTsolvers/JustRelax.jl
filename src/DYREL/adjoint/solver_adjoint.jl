@@ -89,7 +89,7 @@ function solve_VariationalDYREL_adjoint!(
     measure = adjoint_convergence!(
         residual!, maskV, grid.max_li, pressure_relaxation, verbose_PH && igg.me == 0,
     )
-    tolerance = something(ϵ, residual!.fields.dyrel.ϵ).  # possibility to  ovveride forward tolerance with adjoint tolerance
+    tolerance = something(ϵ, residual!.fields.dyrel.ϵ)  # possibility to  ovveride forward tolerance with adjoint tolerance
     err, sweeps, converged = adjoint_solve!(
         residual!, measure, maskV, tolerance, pressure_relaxation, precond_sweeps,
         total_iterMax, restart, nout,

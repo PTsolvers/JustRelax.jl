@@ -156,7 +156,7 @@ function compute_viscosity!(
     return nothing
 end
 
-function compute_viscosity!(::CPUBackendTrait, stokes, ν, args, rheology, cutoff, fn_viscosity::F) where {F}
+function compute_viscosity!(::ModuleTrait, stokes, ν, args, rheology, cutoff, fn_viscosity::F) where {F}
     return _compute_viscosity!(stokes, ν, args, rheology, cutoff, fn_viscosity)
 end
 
@@ -279,7 +279,7 @@ function compute_viscosity!(
 end
 
 function compute_viscosity!(
-        ::CPUBackendTrait,
+        ::ModuleTrait,
         stokes::JustRelax.StokesArrays,
         ν,
         phase_ratios,
@@ -571,12 +571,6 @@ end
 
 @inline average_or_scalar(A::Number, I::Vararg{Integer, N}) where {N} = A
 
-
-@inline function local_args(args, I::Vararg{Integer, N}) where {N}
-    v = getindex.(values(args), I...)
-    local_args = (; zip(keys(args), v)..., dt = Inf, τII_old = 0.0)
-    return local_args
-end
 
 @generated function compute_phase_viscosity(
         rheology::NTuple{N, AbstractMaterialParamsStruct}, ratio, AII, fn_viscosity::F, args

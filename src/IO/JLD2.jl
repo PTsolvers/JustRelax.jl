@@ -91,7 +91,8 @@ function checkpointing_jld2(dst, stokes, thermal, time, timestep, fname::String;
         end
         try
             jldsave(tmpfname; args...)
-        catch
+        catch err
+            @warn "jldsave failed; retrying with IOStream" exception = (err, catch_backtrace()) maxlog = 1
             jldsave(tmpfname, IOStream; args...)
         end
         # Move the checkpoint file from the temporary directory to the destination directory

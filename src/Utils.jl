@@ -516,7 +516,7 @@ function compute_dt(S::JustRelax.StokesArrays, args...)
     return compute_dt(backend(S), S, args...)
 end
 
-function compute_dt(::CPUBackendTrait, S::JustRelax.StokesArrays, args...)
+function compute_dt(::ModuleTrait, S::JustRelax.StokesArrays, args...)
     return _compute_dt(S, args...)
 end
 
@@ -699,11 +699,13 @@ end
 """
     mean_mpi(A)
 
-Compute the mean of array `A` across all MPI processes.
+Compute the mean of array `A` over the global grid, counting every cell once.
 """
 function mean_mpi(A)
-    mean_l = _mean(A)
-    return MPI.Allreduce(mean_l, MPI.SUM, MPI.COMM_WORLD) / MPI.Comm_size(MPI.COMM_WORLD)
+    owned = view(A, owned_ranges(A)...)
+    # `sum` over a strided view does not vectorize; reducing the contiguous first dimension first does.
+    s = size(owned) == size(A) ? sum(A) : sum(sum(owned; dims = 1))
+    return MPI.Allreduce(s, MPI.SUM, MPI.COMM_WORLD) / MPI.Allreduce(length(owned), MPI.SUM, MPI.COMM_WORLD)
 end
 
 """
@@ -734,14 +736,20 @@ Without an initialized global grid every cell is owned.
 """
 function owned_cells(A::AbstractArray{<:Any, N}) where {N}
     owned = similar(A, Bool)
-    fill!(owned, true)
-    ImplicitGlobalGrid.grid_is_initialized() || return owned
+    fill!(owned, false)
+    view(owned, owned_ranges(A)...) .= true
+    return owned
+end
+
+# Index ranges, one per dimension, of the block of `A` this rank owns (see `owned_cells`).
+function owned_ranges(A::AbstractArray{<:Any, N}) where {N}
+    ImplicitGlobalGrid.grid_is_initialized() || return map(UnitRange, axes(A))
     grid = ImplicitGlobalGrid.global_grid()
     owned_range(d) = begin
         has_lo = grid.neighbors[1, d] != MPI.PROC_NULL
         has_hi = grid.neighbors[2, d] != MPI.PROC_NULL
         ax = axes(A, d)
-        (has_lo || has_hi) || return ax
+        (has_lo || has_hi) || return UnitRange(ax)
         # number of layers this array shares with each neighbor along `d`
         nshared = grid.overlaps[d] + size(A, d) - grid.nxyz[d]
         0 ≤ nshared < size(A, d) || error(
@@ -753,9 +761,7 @@ function owned_cells(A::AbstractArray{<:Any, N}) where {N}
         hi = has_hi ? nshared ÷ 2 : 0
         return (first(ax) + lo):(last(ax) - hi)
     end
-    fill!(owned, false)
-    view(owned, ntuple(owned_range, Val(N))...) .= true
-    return owned
+    return ntuple(owned_range, Val(N))
 end
 
 # Exchange the whole overlap of every array, so that each entry two ranks hold comes from its
@@ -840,7 +846,7 @@ end
 @inline global_grid_size(::Val{N}) where {N} = error("Unsupported dimension $N")
 
 for (f1, f2) in zip(
-        (:_mean, :_norm, :_minimum, :_maximum, :_sum), (:mean, :norm, :minimum, :maximum, :sum)
+        (:_minimum, :_maximum, :_sum), (:minimum, :maximum, :sum)
     )
     @eval begin
         # $f1(A::AbstractArray) = $f2(Array(A))

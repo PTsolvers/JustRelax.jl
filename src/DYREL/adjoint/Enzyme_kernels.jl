@@ -227,6 +227,7 @@ stress_point_args(
     stokes.EII_pl => nothing,
     stokes.ε_vol_pl => nothing,
     stokes.P => P,
+    stokes.P => P, # P_trial: the converged state has RP = 0, so the trial pressure is P
     fluid_pressure(args, stokes.P) => nothing,
     stokes.λ => nothing,
     stokes.λv => nothing,
@@ -277,11 +278,12 @@ Adapt.@adapt_structure LocalTangent
 @inline stored_output(A, I, z) = @inbounds A[I...]
 @inline stored_output(::Nothing, I, z) = z
 
+# `x[5]` is the pressure and the trial pressure, which are equal at the converged state.
 @inline local_stress_of(x, τij_o, λ, λ_relaxation, rheology, ratio, dt, EII, Pf) =
-    compute_local_stress((x[1], x[2], x[3]), τij_o, x[4], x[5], λ, λ_relaxation, rheology, ratio, dt, EII, Pf)
+    compute_local_stress((x[1], x[2], x[3]), τij_o, x[4], x[5], λ, λ_relaxation, rheology, ratio, dt, EII, Pf, Val(:full), x[5])
 
 @inline function local_stress(
-        t::LocalTangent, location, I, εij, τij_o, η, P, λ, λ_relaxation, ratio, dt, EII, Pf,
+        t::LocalTangent, location, I, εij, τij_o, η, P, λ, λ_relaxation, ratio, dt, EII, Pf, P_trial,
     )
     out, J = tangent_fields(t, location)
     x = (εij..., η, P)
@@ -301,7 +303,7 @@ Adapt.@adapt_structure LocalTangent
 end
 
 @inline function local_stress(
-        t::LocalTangent{Nothing}, location, I, εij, τij_o, η, P, λ, λ_relaxation, ratio, dt, EII, Pf,
+        t::LocalTangent{Nothing}, location, I, εij, τij_o, η, P, λ, λ_relaxation, ratio, dt, EII, Pf, P_trial,
     )
     out, J = tangent_fields(t, location)
     x = (εij..., η, P)

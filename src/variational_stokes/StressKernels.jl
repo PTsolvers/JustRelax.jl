@@ -1,5 +1,6 @@
 # 2D kernel
 @parallel_indices (I...) function update_stresses_center_vertex!(
+        pass::Val{S},         # :vertex or :center (`STRESS_PASSES_2D`)
         ε::NTuple{3, T},      # normal components @ centers; shear components @ vertices
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
@@ -24,14 +25,13 @@
         phase_vertex,
         ϕ::JustRelax.RockRatio,
         air_phase,
-    ) where {T}
-    εijv_pl = ε_pl[3]
+    ) where {S, T}
     τxyv = τshear_v[1]
     τxyv_old = τshear_ov[1]
     ni = size(Pr)
     Ic = clamped_indices(ni, I...)
 
-    @inbounds if isvalid_v(ϕ, I...)
+    @inbounds if S === :vertex && isvalid_v(ϕ, I...)
         # interpolate to ith vertex
         Pv_ij = av_clamped(Pr, Ic...)
         Pfv_ij = sample_Pf(Pf, av_clamped, Pv_ij, Ic...)
@@ -59,7 +59,6 @@
         )
         τijv = τxxv_ij, τyyv_ij, τxyv[I...]
         dτijv = dτxxv, dτyyv, dτxyv
-        τIIv_ij = second_invariant(dτijv .+ τijv)
 
         # Solve the cap return map; retain the analytical DP correction.
         λv[I...], dQdτijv, dQdPv = plastic_correction(
@@ -76,12 +75,13 @@
             τxyv[I...] += dτxyv
             ε_pl[3][I...] = 0.0
         end
-    else
+    elseif S === :vertex
         τxyv[I...] = zero(eltype(T))
+        ε_pl[3][I...] = zero(eltype(T))
     end
 
     ## center
-    if all(I .≤ ni)
+    if S === :center && all(I .≤ ni)
         @inbounds if isvalid_c(ϕ, I...)
             # Material properties
             phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])
@@ -95,9 +95,6 @@
             # cache strain rates for center calculations
             τij, τij_o, εij, εij_pl = cache_tensors(τ, τ_o, ε, ε_pl, I...)
 
-            # visco-elastic strain rates @ center
-            εij_ve = @. εij + 0.5 * τij_o * _Gdt
-            εII_ve = second_invariant(εij_ve)
             # stress increments @ center
             dτij = compute_stress_increment(τij, τij_o, ηij, εij, _Gdt, dτ_r)
             τII_ij = second_invariant(dτij .+ τij)
@@ -157,6 +154,7 @@ end
 
 # 3D kernel
 @parallel_indices (I...) function update_stresses_center_vertex!(
+        pass::Val{S},         # :yz, :xz, :xy or :center (`STRESS_PASSES_3D`)
         ε::NTuple{6, T},      # normal components @ centers; shear components @ vertices
         ε_pl::NTuple{6},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
@@ -183,7 +181,7 @@ end
         phase_xz,
         ϕ::JustRelax.RockRatio,
         air_phase,
-    ) where {T}
+    ) where {S, T}
     τyzv, τxzv, τxyv = τshear_v
     τyzv_old, τxzv_old, τxyv_old = τshear_ov
 
@@ -191,7 +189,7 @@ end
     Ic = clamped_indices(ni, I...)
 
     ## yz
-    if all(I .≤ size(ε[4])) && isvalid_yz(ϕ, I...)
+    if S === :yz && all(I .≤ size(ε[4])) && isvalid_yz(ϕ, I...)
         # interpolate to ith vertex
         ηv_ij = harm_clamped_yz(η, Ic...)
         Pv_ij = av_clamped_yz(Pr, Ic...)
@@ -235,6 +233,7 @@ end
 
         dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
         τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
+        # Unused, but deleting this line makes the 3D kernel about 1.5% slower on CPU; keep it.
         τIIv_ij = second_invariant(τijv .+ dτijv)
 
         # Solve the cap return map; retain the analytical DP correction.
@@ -252,12 +251,15 @@ end
             τyzv[I...] += dτyzv
             ε_pl[4][I...] = 0.0
         end
-    else
-        all(I .≤ size(τyzv)) && (τyzv[I...] = zero(eltype(T)))
+    elseif S === :yz
+        if all(I .≤ size(τyzv))
+            τyzv[I...] = zero(eltype(T))
+            ε_pl[4][I...] = zero(eltype(T))
+        end
     end
 
     ## xz
-    if all(I .≤ size(ε[5])) && isvalid_xz(ϕ, I...)
+    if S === :xz && all(I .≤ size(ε[5])) && isvalid_xz(ϕ, I...)
         # interpolate to ith vertex
         ηv_ij = harm_clamped_xz(η, Ic...)
         EIIv_ij = av_clamped_xz(EII, Ic...)
@@ -299,6 +301,7 @@ end
 
         dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
         τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
+        # Unused, but deleting this line makes the 3D kernel about 1.5% slower on CPU; keep it.
         τIIv_ij = second_invariant(τijv .+ dτijv)
 
         # Solve the cap return map; retain the analytical DP correction.
@@ -316,12 +319,15 @@ end
             τxzv[I...] += dτxzv
             ε_pl[5][I...] = 0.0
         end
-    else
-        all(I .≤ size(τxzv)) && (τxzv[I...] = zero(eltype(T)))
+    elseif S === :xz
+        if all(I .≤ size(τxzv))
+            τxzv[I...] = zero(eltype(T))
+            ε_pl[5][I...] = zero(eltype(T))
+        end
     end
 
     ## xy
-    if all(I .≤ size(ε[6])) && isvalid_xy(ϕ, I...)
+    if S === :xy && all(I .≤ size(ε[6])) && isvalid_xy(ϕ, I...)
         # interpolate to ith vertex
         ηv_ij = harm_clamped_xy(η, Ic...)
         EIIv_ij = av_clamped_xy(EII, Ic...)
@@ -364,6 +370,7 @@ end
         dτxyv = compute_stress_increment(τxyv_ij, τxyv_old_ij, ηv_ij, εxyv_ij, _Gvdt, dτ_rv)
         dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
         τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
+        # Unused, but deleting this line makes the 3D kernel about 1.5% slower on CPU; keep it.
         τIIv_ij = second_invariant(τijv .+ dτijv)
 
         # Solve the cap return map; retain the analytical DP correction.
@@ -381,12 +388,15 @@ end
             τxyv[I...] += dτxyv
             ε_pl[6][I...] = 0.0
         end
-    else
-        all(I .≤ size(τxyv)) && (τxyv[I...] = zero(eltype(T)))
+    elseif S === :xy
+        if all(I .≤ size(τxyv))
+            τxyv[I...] = zero(eltype(T))
+            ε_pl[6][I...] = zero(eltype(T))
+        end
     end
 
     ## center
-    if all(I .≤ ni) && isvalid_c(ϕ, I...)
+    if S === :center && all(I .≤ ni) && isvalid_c(ϕ, I...)
         # Material properties
         phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])
         _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
@@ -399,9 +409,10 @@ end
         # cache strain rates for center calculations
         τij, τij_o, εij, εij_pl = cache_tensors(τ, τ_o, ε, ε_pl, I...)
 
-        # visco-elastic strain rates @ center
+        # Unused, but deleting these lines makes the 3D kernel about 1.5% slower on CPU; keep them.
         εij_ve = @. εij + 0.5 * τij_o * _Gdt
         εII_ve = second_invariant(εij_ve)
+
         # stress increments @ center
         dτij = compute_stress_increment(τij, τij_o, ηij, εij, _Gdt, dτ_r)
         τII_ij = second_invariant(dτij .+ τij)
@@ -441,7 +452,7 @@ end
         η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
         # augmented pressure: -K dt λ dQdP  (≡ K dt λ sinψ for DP)
         Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
-    else
+    elseif S === :center
         if all(I .≤ ni)
             Pr_c[I...] = zero(eltype(T))
             η_vep[I...] = zero(eltype(T))
@@ -463,6 +474,7 @@ end
 
 ## 2D with strain increment
 @parallel_indices (I...) function update_stresses_center_vertex!(
+        pass::Val{S},         # :vertex or :center (`STRESS_PASSES_2D`)
         ε::NTuple{3, T},      # normal components @ centers; shear components @ vertices
         Δε::NTuple{3},
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
@@ -488,14 +500,13 @@ end
         phase_vertex,
         ϕ::JustRelax.RockRatio,
         air_phase,
-    ) where {T}
-    εijv_pl = ε_pl[3]
+    ) where {S, T}
     τxyv = τshear_v[1]
     τxyv_old = τshear_ov[1]
     ni = size(Pr)
     Ic = clamped_indices(ni, I...)
 
-    if isvalid_v(ϕ, I...)
+    if S === :vertex && isvalid_v(ϕ, I...)
         # interpolate to ith vertex
         Pv_ij = av_clamped(Pr, Ic...)
         Pfv_ij = sample_Pf(Pf, av_clamped, Pv_ij, Ic...)
@@ -525,7 +536,6 @@ end
         )
         τijv = τxxv_ij, τyyv_ij, τxyv[I...]
         dτijv = dτxxv, dτyyv, dτxyv
-        τIIv_ij = second_invariant(dτijv .+ τijv)
 
         # Solve the cap return map; retain the analytical DP correction.
         λv[I...], dQdτijv, dQdPv = plastic_correction(
@@ -542,17 +552,17 @@ end
             τxyv[I...] += dτxyv
             ε_pl[3][I...] = 0.0
         end
-    else
+    elseif S === :vertex
         τxyv[I...] = zero(eltype(T))
+        ε_pl[3][I...] = zero(eltype(T))
     end
 
     ## center
-    if all(I .≤ ni)
+    if S === :center && all(I .≤ ni)
         if isvalid_c(ϕ, I...)
             # Material properties
             phase = viscosity_phase_ratio(air_phase, @inbounds phase_center[I...])
             _G = inv(fn_ratio(get_shear_modulus, rheology, phase))
-            _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
             EII_ij = @inbounds EII[I...]
             is_pl, _, _, _, _, η_reg = plastic_params_phase(rheology, EII_ij, phase)
             K = fn_ratio(get_bulk_modulus, rheology, phase)
@@ -562,9 +572,6 @@ end
             # cache strain rates for center calculations
             τij, τij_o, εij, εij_pl, Δεij = cache_tensors(τ, τ_o, ε, ε_pl, Δε, I...)
 
-            # visco-elastic strain rates @ center
-            εij_ve = @. εij + 0.5 * τij_o * _Gdt
-            εII_ve = second_invariant(εij_ve)
             # stress increments @ center
             dτij = compute_stress_increment(τij, τij_o, ηij, Δεij, _G, dτ_r, dt)
             τII_ij = second_invariant(dτij .+ τij)
@@ -615,6 +622,10 @@ end
             ε_vol_pl[I...] = zero(eltype(T))
             Base.@nexprs 3 i -> begin
                 τ[i][I...] = zero(eltype(T))
+            end
+            # ε_pl[3] (xy) is vertex-located and zeroed by the vertex block above
+            Base.@nexprs 2 i -> begin
+                ε_pl[i][I...] = zero(eltype(T))
             end
         end
     end

@@ -10,11 +10,11 @@ fraction initialized to zero.
 the fractions with `update_rock_ratio!`, or with `JustPIC.compute_rock_fraction!` when the
 liquid domain is bounded by a marker chain.
 """
-function RockRatio(::Type{CPUBackend}, ni::NTuple{N, Integer}) where {N}
+function RockRatio(::Type{ModuleBackend}, ni::NTuple{N, Integer}) where {N}
     return RockRatio(ni...)
 end
 
-function RockRatio(::Type{CPUBackend}, ni::Vararg{Integer, N}) where {N}
+function RockRatio(::Type{ModuleBackend}, ni::Vararg{Integer, N}) where {N}
     return RockRatio(ni...)
 end
 

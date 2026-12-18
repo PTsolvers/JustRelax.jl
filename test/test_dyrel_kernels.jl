@@ -282,6 +282,21 @@ end
         @test term[4:6, j0] ≈ -dt .* fill_fraction[4:6] ./ dy
     end
 
+    @testset "trial pressure of the tensile cap" begin
+        stokes = StokesArrays(backend, (4, 5))
+        stokes.P .= 1.0
+        stokes.R.RP .= 2.0
+        γ_eff = fill!(similar(stokes.P), 3.0)
+        P_trial = similar(stokes.P)
+        bcs(free_surface) = VelocityBoundaryConditions(; free_surface)
+        JR2K.trial_pressure!(P_trial, stokes, γ_eff, bcs(false), Val(2))
+        @test all(==(7.0), Array(P_trial))
+        # the free-surface closure prescribes the pressure of the top cells
+        JR2K.trial_pressure!(P_trial, stokes, γ_eff, bcs(true), Val(2))
+        @test all(==(7.0), Array(P_trial)[:, 1:(end - 1)])
+        @test all(==(1.0), Array(P_trial)[:, end])
+    end
+
     @testset "Gershgorin bound on a stretched grid" begin
         xv = [0.0, 0.05, 0.2, 0.6, 1.0]
         yv = [0.0, 0.1, 0.3, 0.7, 1.0]

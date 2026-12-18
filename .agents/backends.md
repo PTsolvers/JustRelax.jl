@@ -2,7 +2,8 @@
 
 Read before editing modules, kernels, allocation, or device access. Sources:
 [`src/JustRelax_CPU.jl`](../src/JustRelax_CPU.jl),
-[`src/ext/`](../src/ext/), [`ext/`](../ext/), and
+[`src/module_imports.jl`](../src/module_imports.jl),
+[`src/ext/forwarding.jl`](../src/ext/forwarding.jl), [`ext/`](../ext/), and
 [`src/MiniKernels.jl`](../src/MiniKernels.jl).
 
 Shared numerical code and new or modified numerical tests must remain compatible
@@ -18,16 +19,15 @@ Solver code is written once and compiled for CPU, CUDA and AMDGPU, in 2D and 3D.
 
 - `src/JustRelax.jl` — root module: types, backend traits (`BackendTrait`, `CPUBackendTrait`, …), backend tags (`CPUBackend`, `CUDABackend`, `AMDGPUBackend`), `PTArray`.
 - `src/JustRelax_CPU.jl` — the CPU `JustRelax2D` / `JustRelax3D` modules; each `__init__` calls `@init_parallel_stencil(Threads, Float64, N)`.
-- `ext/JustRelaxCUDAExt.jl`, `ext/JustRelaxAMDGPUExt.jl` (weakdeps in `Project.toml`) — map `PTArray(::Type{CUDABackend}) = CuArray`, define the traits, and include `src/ext/{CUDA,AMDGPU}/{2D,3D}.jl`. Those files define a second `JustRelax2D`/`JustRelax3D` per vendor, initialize ParallelStencil for the device, and `include` the shared sources.
+- `ext/JustRelaxCUDAExt.jl`, `ext/JustRelaxAMDGPUExt.jl` (weakdeps in `Project.toml`) — map `PTArray(::Type{CUDABackend}) = CuArray`, define the traits, and define a second `JustRelax2D`/`JustRelax3D` per vendor. Each of these initializes ParallelStencil for the device, `include`s the shared sources, and last `src/ext/forwarding.jl`, which extends the public functions of the CPU module (`JR`) with methods for its backend that call the module's own methods.
 - `ext/JustRelaxMakieExt.jl` — plotting.
 
 ## Six module headers
 
-The shared sources are included by six modules: CPU 2D/3D (`src/JustRelax_CPU.jl`) and CUDA/AMDGPU 2D/3D (`src/ext/…`).
+The shared sources are included by six modules: CPU 2D/3D (`src/JustRelax_CPU.jl`) and CUDA/AMDGPU 2D/3D (`ext/JustRelax{CUDA,AMDGPU}Ext.jl`).
 
-- **Every module has its own copy of the `import JustRelax: …` block.** A name defined in the root module (or imported from JustPIC) and used in shared code must be available in **each module that includes that shared code**.
-  For dimension-independent code, check all six module headers. A missing one is an `UndefVarError` at run time on that backend only: CPU tests cannot see it, and it costs a full GPU CI round trip. After adding a name, `rg -n <name> src/JustRelax_CPU.jl src/ext/` locates the import sites;
-  inspect both CPU modules and the applicable GPU modules.
+- **All six include `src/module_imports.jl`**, which holds their common `using`/`import` lines. A name defined in the root module (or imported from JustPIC) and used in shared code must be imported there, or in **each module that includes that shared code**. Module-specific lines (the vendor package, the FiniteDifferences submodule, `export @index`) stay in each module. A missing name is an `UndefVarError` at run time on that backend only: CPU tests cannot see it, and it costs a full GPU CI round trip. `rg -n <name> src/module_imports.jl src/JustRelax_CPU.jl ext/` locates the import sites.
+- Each module defines `ModuleBackend` and `ModuleTrait`, its backend tag and trait (`CPUBackend`/`CPUBackendTrait` on the CPU). Backend-dispatched methods in shared code take `::ModuleTrait` or `::Type{ModuleBackend}`, never the CPU types, so every module gets its own branch. A GPU module calls them through `src/ext/forwarding.jl`: add the function to the matching loop there, or, if a vararg method would be ambiguous with a generic method of the CPU module, an explicit method.
 - A new source file must be `include`d by every module that needs it. What a module provides is what its `include` lines say — check them instead of assuming symmetry. For example `DYREL/variational3D.jl` is included by the 3D modules only.
 - Never include a 2D kernel file from a 3D module or the reverse.
 
@@ -45,7 +45,7 @@ its calling module with the matching backend and dimension before parsing kernel
   (`CPU`/`CUDA`/`AMDGPU`) and pass a tag (`JustRelax.CPUBackend`, …) to constructors:
   `StokesArrays(backend, ni)`. Some legacy miniapps use constants or flags; inspect
   their headers rather than assuming an environment variable controls them.
-- JustPIC has its own backend types (`JustPIC.CPU`, `CUDA.CUDABackend`, `AMDGPU.ROCBackend`). They are not JustRelax's tags — do not mix them (see the comment in `src/ext/CUDA/2D.jl`).
+- JustPIC has its own backend types (`JustPIC.CPU`, `CUDA.CUDABackend`, `AMDGPU.ROCBackend`). They are not JustRelax's tags — do not mix them (see the comment in `ext/JustRelaxCUDAExt.jl`); a GPU module names the JustPIC one `ParticleBackend`.
 - Use multiple dispatch for type-dependent selection; avoid `isa` branches where
   methods suffice. Dispatch on the device through traits (`backend(x)`), never
   `isa CuArray`. In backend-generic code allocate through the backend

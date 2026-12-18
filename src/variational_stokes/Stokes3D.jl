@@ -48,7 +48,7 @@ function solve_VariationalStokes!(stokes::JustRelax.StokesArrays, args...; kwarg
     )
 end
 
-function solve_VariationalStokes!(::CPUBackendTrait, stokes, args...; kwargs)
+function solve_VariationalStokes!(::ModuleTrait, stokes, args...; kwargs)
     return _solve_VS!(stokes, args...; kwargs...)
 end
 
@@ -170,34 +170,37 @@ function _solve_VS!(
             )
 
             # Fixed 256-thread blocks avoid heuristic rounding above the GPU kernel limit.
-            @parallel (@idx ni .+ 1) cld.(ni .+ 1, (32, 8, 1)) (32, 8, 1) update_stresses_center_vertex!(
-                @strain(stokes),
-                @plastic_strain(stokes),
-                stokes.EII_pl,
-                stokes.ε_vol_pl,
-                @tensor_center(stokes.τ),
-                (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-                @tensor_center(stokes.τ_o),
-                (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-                θ,
-                stokes.P,
-                fluid_pressure(args, stokes.P),
-                stokes.viscosity.η,
-                λ,
-                (λv_yz, λv_xz, λv_xy),
-                stokes.τ.II,
-                stokes.viscosity.η_vep,
-                λ_relaxation,
-                dt,
-                pt_stokes.θ_dτ,
-                rheology,
-                phase_ratios.center,
-                phase_ratios.xy,
-                phase_ratios.yz,
-                phase_ratios.xz,
-                ϕ,
-                air_phase,
-            )
+            foreach(STRESS_PASSES_3D) do pass
+                @parallel (@idx ni .+ 1) cld.(ni .+ 1, (32, 8, 1)) (32, 8, 1) update_stresses_center_vertex!(
+                    pass,
+                    @strain(stokes),
+                    @plastic_strain(stokes),
+                    stokes.EII_pl,
+                    stokes.ε_vol_pl,
+                    @tensor_center(stokes.τ),
+                    (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                    @tensor_center(stokes.τ_o),
+                    (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
+                    θ,
+                    stokes.P,
+                    fluid_pressure(args, stokes.P),
+                    stokes.viscosity.η,
+                    λ,
+                    (λv_yz, λv_xz, λv_xy),
+                    stokes.τ.II,
+                    stokes.viscosity.η_vep,
+                    λ_relaxation,
+                    dt,
+                    pt_stokes.θ_dτ,
+                    rheology,
+                    phase_ratios.center,
+                    phase_ratios.xy,
+                    phase_ratios.yz,
+                    phase_ratios.xz,
+                    ϕ,
+                    air_phase,
+                )
+            end
             update_halo!(stokes.τ.yz)
             update_halo!(stokes.τ.xz)
             update_halo!(stokes.τ.xy)

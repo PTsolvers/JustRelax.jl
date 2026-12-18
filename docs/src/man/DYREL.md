@@ -142,6 +142,13 @@ acceleration mixes the whole pressure update of a pass, including the
 volumetric-mode relaxation, and its inner products run over the active pressure
 cells only.
 
+The tensile cap of `DruckerPragerCap` opens cells, and that volume change must
+relieve the pressure within a pass. Its return mapping in the velocity solve
+therefore reads the pressure after the pending update,
+$P_k + \gamma_\mathrm{eff}\,R_P$, so the opening does not take many passes to
+develop. The converged solution is the same, because $R_P$ vanishes there. Laws
+without a cap read $P_k$.
+
 The acceleration pays off for plastic models: `anderson_PH = 3` is a good
 starting point, and the plastic DYREL miniapps use it. For viscous or elastic
 models the plain update already converges in a few passes, so keep the default.

@@ -34,7 +34,8 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `iterMax_PH`: Maximum number of Powell-Hestenes passes. Default: `1.0e3`.
 - `iterMax_DR`: Maximum number of iterations for each dynamic-relaxation solve. Default: `50.0e3`.
 - `iterMax`: Compatibility alias for `iterMax_DR`; used when `iterMax_DR` is not given.
-- `total_iterMax`: Maximum number of total dynamic-relaxation iterations. Default: `50.0e3`.
+- `total_iterMax`: Maximum number of total dynamic-relaxation iterations, checked after each
+  Powell-Hestenes pass, so a solve can exceed it by up to `iterMax_DR`. Default: `50.0e3`.
 - `nout`: Output frequency for residuals. Default: `100`.
 - `rel_drop`: Drop of the momentum error that ends each inner velocity solve; the inner tolerance is `max(rel_drop · errV, ϵ)`. Default: `1.0e-2`.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
@@ -53,7 +54,7 @@ function solve_DYREL!(stokes::JustRelax.StokesArrays, args...; kwargs...)
 end
 
 # entry point for extensions
-solve_DYREL!(::CPUBackendTrait, stokes, args...; kwargs) = _solve_DYREL!(stokes, args...; kwargs...)
+solve_DYREL!(::ModuleTrait, stokes, args...; kwargs) = _solve_DYREL!(stokes, args...; kwargs...)
 
 """
     solve_VariationalDYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ,
@@ -100,7 +101,8 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `iterMax_PH`: Maximum number of Powell-Hestenes passes. Default: `1.0e3`.
 - `iterMax_DR`: Maximum number of iterations for each dynamic-relaxation solve. Default: `50.0e3`.
 - `iterMax`: Alias for `iterMax_DR`; used when `iterMax_DR` is not given.
-- `total_iterMax`: Maximum number of total dynamic-relaxation iterations. Default: `50.0e3`.
+- `total_iterMax`: Maximum number of total dynamic-relaxation iterations, checked after each
+  Powell-Hestenes pass, so a solve can exceed it by up to `iterMax_DR`. Default: `50.0e3`.
 - `nout`: Output frequency for residuals. Default: `100`.
 - `rel_drop`: Drop of the momentum error that ends each inner velocity solve; the inner tolerance is `max(rel_drop · errV, ϵ)`. Default: `1.0e-2`.
 - `verbose_PH`: Print Powell-Hestenes iteration info. Default: `true`.
@@ -133,7 +135,7 @@ function solve_VariationalDYREL!(stokes::JustRelax.StokesArrays, args...; kwargs
     )
 end
 
-solve_VariationalDYREL!(::CPUBackendTrait, stokes, args...; kwargs) =
+solve_VariationalDYREL!(::ModuleTrait, stokes, args...; kwargs) =
     _solve_VariationalDYREL!(stokes, args...; kwargs...)
 
 function _solve_DYREL!(
@@ -228,6 +230,7 @@ function _solve_DYREL!(
     # read (alongside the separately-differenced P) by the momentum kernel. Reuses the dyrel.P_num
     # scratch — P_num is no longer materialized separately.
     θc = dyrel.P_num
+    P_trial = trial_pressure_buffer(stokes.P, rheology)
     anderson = iszero(anderson_PH) ? nothing : anderson_history(stokes.P, anderson_PH)
     itAA, err_PH_prev = 0, Inf
 
@@ -258,7 +261,12 @@ function _solve_DYREL!(
     σ_ref = zero(ϵ)
 
     # Powell-Hestenes iterations
-    for itPH in 1:Int(iterMax_PH)
+    # One pass more than iterMax_PH: when a limit ends the solve, the extra pass only measures the
+    # residual of the final fields and stops before its velocity solve, so `err` and `converged`
+    # describe the returned fields, as they do for a converged solve.
+    final_check = false
+    for itPH in 1:(Int(iterMax_PH) + 1)
+        final_check = itPH > iterMax_PH || iter > total_iterMax
         @timed_section timer "PH iteration" begin
             update_material && @timed_section timer "material update" update_ρg!(ρg, phase_ratios, rheology, args)
 
@@ -322,7 +330,7 @@ function _solve_DYREL!(
                 converged = err < ϵ && itPH > 1
             end
 
-            if !converged
+            if !(converged || final_check)
                 # Set tolerance of velocity solve proportional to residual
                 if err > err_min * 1.05
                     rel_drop = max(rel_drop * 0.1, 1.0e-3)
@@ -349,10 +357,11 @@ function _solve_DYREL!(
                             # `err_vel` changes only on residual checks, so the loop can only end on one of those or on
                             # its last iteration; the diagnostics are stored there.
                             # Two calls with a literal `Val` keep the keyword call statically dispatched.
+                            trial_pressure!(P_trial, stokes, dyrel.γ_eff, flow_bcs, dim)
                             if iszero(iter % nout) || itPT > iterMax_DR
-                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(true))
+                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; P_trial, η_inv, diagnostics = Val(true))
                             else
-                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv, diagnostics = Val(false))
+                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; P_trial, η_inv, diagnostics = Val(false))
                             end
                         end
                         @timed_section timer "halo exchange" update_stress_halo!(stokes, dim, linear_viscosity)
@@ -451,7 +460,10 @@ function _solve_DYREL!(
                 end
             end
         end
-        (converged || iter > total_iterMax) && break
+        (converged || final_check) && break
+    end
+    if !converged && igg.me == 0
+        @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax
     end
 
     # absorb plastic pressure correction into P (mirrors APT: stokes.P .= θ = P + ΔPψ)

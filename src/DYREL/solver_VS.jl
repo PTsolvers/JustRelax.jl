@@ -144,6 +144,7 @@ function _solve_VariationalDYREL!(
     # small pressure correction θc = γ_eff·RP + ΔPψ, assembled each iteration and read (alongside
     # the separately-differenced P) by the momentum kernel. Reuses the dyrel.P_num scratch.
     θc = dyrel.P_num
+    P_trial = trial_pressure_buffer(stokes.P, rheology)
     stress_buffers = N == 3 ? stress_pass_buffers(stokes, phase_ratios) : nothing
     anderson = iszero(anderson_PH) ? nothing : anderson_history(stokes.P, anderson_PH, maskP)
     itAA, err_PH_prev = 0, Inf
@@ -174,7 +175,12 @@ function _solve_VariationalDYREL!(
     σ_ref = zero(ϵ)
 
     # Powell-Hestenes iterations
-    for itPH in 1:Int(iterMax_PH)
+    # One pass more than iterMax_PH: when a limit ends the solve, the extra pass only measures the
+    # residual of the final fields and stops before its velocity solve, so `err` and `converged`
+    # describe the returned fields, as they do for a converged solve.
+    final_check = false
+    for itPH in 1:(Int(iterMax_PH) + 1)
+        final_check = itPH > iterMax_PH || iter > total_iterMax
         @timed_section timer "PH iteration" begin
             @timed_section timer "material update" update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
 
@@ -248,7 +254,7 @@ function _solve_VariationalDYREL!(
                 converged = err < ϵ && itPH > 1
             end
 
-            if !converged
+            if !(converged || final_check)
                 # Set tolerance of velocity solve proportional to residual
                 if err > err_min * 1.05
                     rel_drop = max(rel_drop * 0.1, 1.0e-3)
@@ -288,10 +294,11 @@ function _solve_VariationalDYREL!(
                             # last iteration; the diagnostics are stored there. Two calls with a literal `Val` keep
                             # the keyword call statically dispatched.
                             Pf = fluid_pressure(args, stokes.P)
+                            trial_pressure!(P_trial, stokes, dyrel.γ_eff, flow_bcs, dim)
                             if iszero(iter % nout) || itPT > iterMax_DR
-                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(true), air_phase)
+                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; P_trial, Pf, stress_buffers, η_inv, diagnostics = Val(true), air_phase)
                             else
-                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; Pf, stress_buffers, η_inv, diagnostics = Val(false), air_phase)
+                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; P_trial, Pf, stress_buffers, η_inv, diagnostics = Val(false), air_phase)
                             end
                             if !linear_viscosity
                                 update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
@@ -405,7 +412,7 @@ function _solve_VariationalDYREL!(
                 end
             end
         end
-        (converged || iter > total_iterMax) && break
+        (converged || final_check) && break
     end
     if !converged && igg.me == 0
         @warn "DYREL returned without meeting ϵ — the velocity/pressure fields are not converged" err ϵ iter total_iterMax

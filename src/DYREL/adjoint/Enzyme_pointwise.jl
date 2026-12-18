@@ -156,10 +156,17 @@ struct PointwiseMaterialGradient{F, rheology_argument}
     update!::F
 end
 
+# `x` with entry `k`, a one-element array, replaced by its element
+@generated function load_entry(x::Tuple, ::Val{k}) where {k}
+    entries = [j == k ? :(@inbounds x[$j][1]) : :(x[$j]) for j in 1:fieldcount(x)]
+    return :(tuple($(entries...)))
+end
+
 @inline function apply_point!(
         op::PointwiseMaterialGradient{F, rheology_argument}, primals, shadows, context, i, j,
     ) where {F, rheology_argument}
     (; gradient_fields, parameter_paths_by_phase) = context
+    primals = load_entry(primals, Val(rheology_argument))
     rheology = primals[rheology_argument]
 
     # Array fields paired with adjoint arrays become `DuplicatedNoNeed` arguments. Enzyme

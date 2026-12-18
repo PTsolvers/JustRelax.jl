@@ -79,6 +79,10 @@ function differentiate_pointwise_material_kernel!(
     isnothing(rheology_argument) &&
         throw(ArgumentError("the rheology must be passed as `rheology => Enzyme.Active`"))
     op = PointwiseMaterialGradient{F, rheology_argument}(update!)
+    # The rheology goes to the kernel by reference, in a one-element array: by value it takes
+    # most of the 4 KiB of kernel parameters that older GPUs (sm_52) allow.
+    rheology = JustRelax.PTArray(ModuleBackend)([primals[rheology_argument]])
+    primals = Base.setindex(primals, rheology, rheology_argument)
     context = (; gradient_fields, parameter_paths_by_phase)
     reverse_all_points!(op, n, primals, map(kernel_shadow, shadows), context)
     return nothing

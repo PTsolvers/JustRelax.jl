@@ -1,7 +1,8 @@
 """
     solve_VariationalDYREL_adjoint!(
         stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg;
-        maskV, maskP, air_phase, kwargs...,
+        maskV, maskP, air_phase = 0, free_surface, observation, gradients = (;),
+        viscosity_cutoff = (-Inf, Inf), linear_viscosity = false, options...,
     )
 
 Adjoint entry point called by `solve_VariationalDYREL!(...; adjoint=true)` after the forward
@@ -16,9 +17,11 @@ Nonlinear viscosity is differentiated as the converged stress-based constitutive
 Every adjoint solve starts from `stokes_ad.λV = 0`, `stokes_ad.λP = 0`, and keeps its own DYREL
 iteration state in `stokes_ad`; the forward DYREL state is not modified.
 
-`kwargs` are the forward solve's iteration controls merged with `adjoint_kwargs` of
-`solve_VariationalDYREL!` (`adjoint_solver_options`): any of `ϵ`, `total_iterMax`, `nout`,
-`verbose_PH`, `pressure_relaxation`, `penalty_factor`, `precond_sweeps` and `restart`. Options not given are those of the forward solve; `ϵ` defaults to the `ϵ` of `dyrel`.
+`observation` is the objective (`observation_mask`) and `gradients` the material-parameter
+buffers of `compute_sensitivities!`. `options` are the forward solve's iteration controls merged
+with `adjoint_kwargs` of `solve_VariationalDYREL!` (`adjoint_solver_options`): `total_iterMax`,
+`nout`, `verbose_PH` and `pressure_relaxation`, which the forward solve always passes, and
+optionally `ϵ` (default: the `ϵ` of `dyrel`), `penalty_factor`, `precond_sweeps` and `restart`.
 
 - The full adjoint system is solved with restarted flexible GMRES, restarted every `restart`
   Krylov steps (default `30`; `verbose_PH` logs each cycle) and preconditioned by one pressure
@@ -46,7 +49,7 @@ function solve_VariationalDYREL_adjoint!(
         ϕ::JustRelax.RockRatio,
         rheology,
         args,
-        grid::Geometry{N},
+        grid::Geometry,
         dt,
         igg;
         maskV,
@@ -65,15 +68,8 @@ function solve_VariationalDYREL_adjoint!(
         penalty_factor = 20.0,
         precond_sweeps = 300,
         restart = 30,
-    ) where {N}
+    )
     t0 = time_ns()
-    # FGMRES preconditions the pressure step by the Schur scaling, so it wants a small penalty
-    factor = adjoint_penalty_factor(penalty_factor)
-    dim = Val(N)
-    ni = size(stokes.P)
-    lx = grid.max_li
-    periodic = periodic_dims(stokes)
-
     size(stokes_ad.R.Rx) == size(stokes.R.Rx) &&
         size(stokes_ad.R.Ry) == size(stokes.R.Ry) || throw(
         ArgumentError("stokes and stokes_ad must use the same periodic boundary allocation")
@@ -85,140 +81,190 @@ function solve_VariationalDYREL_adjoint!(
 
     igg.me == 0 && @printf("\n######## Running adjoint Stokes solver (variational DYREL) ########\n")
 
-    ## 1. Setup
-
-    # the adjoint iterates with its own DYREL state; the forward one is left untouched
-    dyrel_ad = adjoint_dyrel!(stokes_ad, dyrel)
-    configure_adjoint_penalty!(dyrel_ad, stokes, ϕ, factor)
-    stokes_ad.viscosity.η .= 0
-    stokes_ad.viscosity.ηv .= 0
-    mask = observation_mask(stokes_ad, grid, observation)
-    check_observation_mask(mask, maskV, maskP)
-
-    ## 2. Adjoint residual
-
-    residual! = AdjointOperator(
-        stokes, stokes_ad, ρg, dyrel_ad, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt;
-        maskP, air_phase, free_surface, observation = mask, viscosity_cutoff, linear_viscosity,
+    residual! = adjoint_setup!(
+        stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt;
+        maskV, maskP, air_phase, free_surface, observation, viscosity_cutoff, linear_viscosity,
+        penalty_factor,
     )
-    (; rV, λ_relaxation, constitutive_scratch) = residual!.fields
-    # the unknowns λV live on the momentum rows, the interior of the velocity arrays
-    λV = (stokes_ad.λV.Vx, stokes_ad.λV.Vy)
-    λVi = map(momentum_rows, λV, rV)
-
-    ## 3. Convergence measures
-
-    # the rows of the forward residual norms, so that ϵ means the same thing
-    maskRi = map(A -> norm_rows(A, periodic), maskV)
-    rVi = map(A -> norm_rows(A, periodic), rV)
-    nV = map(A -> max(sum_mpi(A), 1), maskRi)
-    nP = max(sum_mpi(maskP), 1)
-    momentum_norms() = ntuple(d -> masked_norm_mpi(maskRi[d], rVi[d]) / √(nV[d]), dim)
-
-    # Every solve starts from λ = 0: the previous time step's λ did not shorten the solve (and
-    # lengthened it on fine grids).
-    foreach(A -> fill!(A, 0), (λV..., stokes_ad.λP))
-    initialize_adjoint_iteration!(stokes_ad, ni)
-    seed_observation!(mask)
-
-    # Scale-free measures, so that ϵ does not depend on the units of the problem. The momentum
-    # residual is measured against its largest component at λ = 0, the objective's velocity seed.
-    # A pressure objective seeds only the continuity adjoint, so its reference is the momentum
-    # residual after the first λP update. A reference that is still zero is replaced by the first
-    # nonzero residual.
-    momentum_reference = Ref(maximum(momentum_norms()))
-    if mask.field === :P
-        momentum_reference[] = maximum(
-            pressure_objective_reference!(stokes_ad, dyrel_ad, pressure_relaxation) do
-                initialize_adjoint_iteration!(stokes_ad, ni)
-                seed_observation!(mask)
-                sweep!(residual!)
-                momentum_norms()
-            end
-        )
-    end
-    function momentum_error(norms = momentum_norms())
-        e = maximum(norms)
-        iszero(momentum_reference[]) && (momentum_reference[] = e)
-        return iszero(momentum_reference[]) ? zero(e) : e / momentum_reference[]
-    end
-    # The continuity adjoint is essentially the divergence of λV, so, like the forward
-    # `RP·lx/Vspan`, it is measured against the λV scale over the domain length. It has no
-    # reference of its own: for a velocity objective it is zero at λ = 0. Before the first
-    # velocity update λV = 0 gives no scale, and the check is skipped.
-    function continuity_error()
-        λV_scale = maximum(map(masked_value_scale, maskV, λVi))
-        iszero(λV_scale) && return zero(λV_scale)
-        return masked_norm_mpi(maskP, stokes_ad.P) / √(nP) * lx / λV_scale
-    end
-
-    ## 4. Inner velocity solver
-
-    # the diagonal of the adjoint operator, probed by reverse sweeps with the frozen tangent,
-    # scales the relaxation, whose step comes from λmax of the scaled operator
-    inner = AdjointDR(stokes_ad, dyrel_ad, maskV, maskRi, periodic, ϕ, ni)
-    D, probe_sweeps = probed_diagonal(residual!, λV, rV, stokes_ad.λP, periodic)
-    probe_sweeps += probed_step!(inner, residual!, D, λV, rV, stokes_ad.λP)
-    inner_problem = (; residual!, λVi, R = rV, D, nout)
-
-    ## 5. FGMRES iteration
-
-    # The full convergence measure at the current λ; leaves the seeded residual of λ in place.
-    # The first call, at the starting λ, gives the initial error of the solve statistics.
-    err0 = Ref(NaN)
-    function outer_error!(itPH, iter)
-        residual!(; schur = false)
-        norms = momentum_norms()
-        errV = momentum_error(norms)
-        errP = continuity_error()
-        err = max(errV, errP)
-        if verbose_PH && igg.me == 0
-            errV_msg = join(
-                ntuple(d -> @sprintf("R%d=%1.3e %1.3e", d, norms[d], norms[d] / momentum_reference[]), dim),
-                ", ",
-            )
-            @printf("itPH = %02d iter = %06d iter/nx = %03d, err = %1.3e - norm[%s, Rp=%1.3e] \n", itPH, iter, iter / ni[1], err, errV_msg, errP)
-        end
-        isnan(err) && error("NaN detected in outer loop")
-        err > 1.0e10 && error("Kaboom! Error > 1e10 in outer loop")
-        isnan(err0[]) && (err0[] = err)
-        return err
-    end
-
-    ϵ = something(ϵ, dyrel_ad.ϵ)
-    # weights that turn the squared residual into the squared convergence measure
-    error_weights = () -> (
-        map(n -> inv(n * momentum_reference[]^2), nV)...,
-        (lx / maximum(map(masked_value_scale, maskV, λVi)))^2 / nP,
+    measure = adjoint_convergence!(
+        residual!, maskV, grid.max_li, pressure_relaxation, verbose_PH && igg.me == 0,
     )
-    err, iter, converged = adjoint_fgmres!(
-        outer_error!, error_weights, inner, inner_problem, stokes_ad.P, stokes_ad.λP, dyrel_ad,
-        maskP, stokes.viscosity.η_vep, pressure_relaxation, ϵ, precond_sweeps, total_iterMax;
-        restart, verbose = verbose_PH && igg.me == 0,
+    tolerance = something(ϵ, residual!.fields.dyrel.ϵ)
+    err, sweeps, converged = adjoint_solve!(
+        residual!, measure, maskV, tolerance, pressure_relaxation, precond_sweeps,
+        total_iterMax, restart, nout,
     )
     # do not calculate or return sensitivities from an unconverged adjoint state
     converged || error(
         "Variational DYREL adjoint did not converge " *
-            "(err=$err, ϵ=$ϵ, iterations=$iter, total_iterMax=$total_iterMax)"
+            "(err=$err, ϵ=$tolerance, sweeps=$sweeps, total_iterMax=$total_iterMax)"
     )
-
     # the last outer check is a host-side norm, so the device is idle here
     t1 = time_ns()
 
-    ## 6. Sensitivities
-
+    (; λ_relaxation, constitutive_scratch) = residual!.fields
     compute_sensitivities!(
-        stokes, stokes_ad, ρg, phase_ratios, ϕ, rheology, grid._di, ni, λ_relaxation, dt, igg,
-        gradients, args; viscosity_cutoff, free_surface, air_phase, constitutive_scratch,
-        observation = mask,
+        stokes, stokes_ad, ρg, phase_ratios, ϕ, rheology, grid._di, size(stokes.P),
+        λ_relaxation, dt, igg, gradients, args; viscosity_cutoff, free_surface, air_phase,
+        constitutive_scratch, observation = residual!.fields.observation,
     )
     # copying one element to the host waits for the device on every backend
     Array(view(stokes_ad.λP, 1:1))
 
     return (;
-        stokes_ad, sweeps = iter + probe_sweeps, time = (t1 - t0) / 1.0e9,
-        time_sensitivities = (time_ns() - t1) / 1.0e9, err0 = err0[], err, ϵ, converged,
+        stokes_ad, sweeps, time = (t1 - t0) / 1.0e9,
+        time_sensitivities = (time_ns() - t1) / 1.0e9, err0 = measure.fields.err0[], err,
+        ϵ = tolerance, converged,
     )
+end
+
+# The adjoint's own DYREL state and penalty, the mask of the objective, and the operator at the
+# frozen forward state. The forward DYREL state is left untouched.
+function adjoint_setup!(
+        stokes, stokes_ad, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt;
+        maskV, maskP, air_phase, free_surface, observation, viscosity_cutoff, linear_viscosity,
+        penalty_factor,
+    )
+    dyrel_ad = adjoint_dyrel!(stokes_ad, dyrel)
+    # FGMRES preconditions the pressure step by the Schur scaling, so it wants a small penalty
+    configure_adjoint_penalty!(dyrel_ad, stokes, ϕ, adjoint_penalty_factor(penalty_factor))
+    stokes_ad.viscosity.η .= 0
+    stokes_ad.viscosity.ηv .= 0
+    mask = observation_mask(stokes_ad, grid, observation)
+    check_observation_mask(mask, maskV, maskP)
+    return AdjointOperator(
+        stokes, stokes_ad, ρg, dyrel_ad, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt;
+        maskP, air_phase, free_surface, observation = mask, viscosity_cutoff, linear_viscosity,
+    )
+end
+
+# The unknowns λV live on the momentum rows, the interior of the velocity arrays.
+adjoint_velocity(stokes_ad) = (stokes_ad.λV.Vx, stokes_ad.λV.Vy)
+
+"""
+    AdjointConvergence
+
+Scale-free convergence measures of an adjoint solve, so that ϵ does not depend on the units of
+the problem and means what it does in the forward solve (same residual rows).
+
+- The momentum residual is measured against its largest component at λ = 0, the objective's
+  velocity seed. A pressure objective seeds only the continuity adjoint, so its reference is the
+  momentum residual after the first λP update. A reference that is still zero is replaced by
+  the first nonzero residual.
+- The continuity adjoint is essentially the divergence of λV, so, like the forward
+  `RP·lx/Vspan`, it is measured against the λV scale over the domain length. It has no
+  reference of its own: for a velocity objective it is zero at λ = 0. Before the first velocity
+  update λV = 0 gives no scale, and the check is skipped.
+"""
+struct AdjointConvergence{F}
+    fields::F
+end
+
+# Start the solve at λ = 0 with the objective seeded, and take the references there. The
+# previous time step's λ did not shorten the solve (and lengthened it on fine grids).
+function adjoint_convergence!(residual!, maskV, lx, pressure_relaxation, verbose)
+    (; stokes, stokes_ad, dyrel, maskP, observation, rV, ni) = residual!.fields
+    periodic = periodic_dims(stokes)
+    λV = adjoint_velocity(stokes_ad)
+    foreach(A -> fill!(A, 0), (λV..., stokes_ad.λP))
+    initialize_adjoint_iteration!(stokes_ad, ni)
+    seed_observation!(observation)
+
+    maskRi = map(A -> norm_rows(A, periodic), maskV)
+    rows = (;
+        maskRi, rVi = map(A -> norm_rows(A, periodic), rV),
+        nV = map(A -> max(sum_mpi(A), 1), maskRi),
+    )
+    reference = maximum(momentum_norms(rows))
+    if observation.field === :P
+        reference = maximum(
+            pressure_objective_reference!(stokes_ad, dyrel, pressure_relaxation) do
+                initialize_adjoint_iteration!(stokes_ad, ni)
+                seed_observation!(observation)
+                sweep!(residual!)
+                momentum_norms(rows)
+            end
+        )
+    end
+    return AdjointConvergence(
+        (;
+            rows..., maskV, maskP, λVi = map(momentum_rows, λV, rV), rP = stokes_ad.P,
+            nP = max(sum_mpi(maskP), 1), lx, nx = ni[1], verbose,
+            momentum_reference = Ref(reference), err0 = Ref(oftype(reference, NaN)),
+        )
+    )
+end
+
+momentum_norms(rows) = map((mask, r, n) -> masked_norm_mpi(mask, r) / √(n), rows.maskRi, rows.rVi, rows.nV)
+
+function momentum_error(measure::AdjointConvergence, norms)
+    reference = measure.fields.momentum_reference
+    e = maximum(norms)
+    iszero(reference[]) && (reference[] = e)
+    return iszero(reference[]) ? zero(e) : e / reference[]
+end
+
+λV_scale(measure::AdjointConvergence) =
+    maximum(map(masked_value_scale, measure.fields.maskV, measure.fields.λVi))
+
+function continuity_error(measure::AdjointConvergence)
+    (; maskP, rP, nP, lx) = measure.fields
+    scale = λV_scale(measure)
+    iszero(scale) && return zero(scale)
+    return masked_norm_mpi(maskP, rP) / √(nP) * lx / scale
+end
+
+# The full convergence measure at the current λ; leaves the seeded residual of λ in place.
+# The first call, at the starting λ, gives the initial error of the solve statistics.
+function outer_error!(measure::AdjointConvergence, residual!, cycle, iter)
+    (; momentum_reference, err0, nx, verbose) = measure.fields
+    residual!(; schur = false)
+    norms = momentum_norms(measure.fields)
+    errV = momentum_error(measure, norms)
+    errP = continuity_error(measure)
+    err = max(errV, errP)
+    if verbose
+        errV_msg = join(
+            ntuple(d -> @sprintf("R%d=%1.3e %1.3e", d, norms[d], norms[d] / momentum_reference[]), length(norms)),
+            ", ",
+        )
+        @printf("itPH = %02d iter = %06d iter/nx = %03d, err = %1.3e - norm[%s, Rp=%1.3e] \n", cycle, iter, iter / nx, err, errV_msg, errP)
+    end
+    isnan(err) && error("NaN detected in the adjoint solve")
+    err > 1.0e10 && error("Kaboom! Error > 1e10 in the adjoint solve")
+    isnan(err0[]) && (err0[] = err)
+    return err
+end
+
+# Weights that turn the squared residual into the squared convergence measure: momentum
+# components, pressure.
+function error_weights(measure::AdjointConvergence)
+    (; nV, nP, lx, momentum_reference) = measure.fields
+    return (map(n -> inv(n * momentum_reference[]^2), nV)..., (lx / λV_scale(measure))^2 / nP)
+end
+
+# Solve the adjoint system from λ = 0 with FGMRES, preconditioned by dynamic-relaxation passes.
+# Returns the final error, the adjoint operator applications and whether it converged.
+function adjoint_solve!(
+        residual!, measure, maskV, ϵ, pressure_relaxation, precond_sweeps, total_iterMax,
+        restart, nout,
+    )
+    (; stokes, stokes_ad, dyrel, ϕ, ni, maskP, rV) = residual!.fields
+    (; maskRi, λVi, verbose) = measure.fields
+    periodic = periodic_dims(stokes)
+    λV = adjoint_velocity(stokes_ad)
+    # the diagonal of the adjoint operator, probed by reverse sweeps with the frozen tangent,
+    # scales the relaxation, whose step comes from λmax of the scaled operator
+    inner = AdjointDR(stokes_ad, dyrel, maskV, maskRi, periodic, ϕ, ni)
+    D, probe_sweeps = probed_diagonal(residual!, λV, rV, stokes_ad.λP, periodic)
+    probe_sweeps += probed_step!(inner, residual!, D, λV, rV, stokes_ad.λP)
+    problem = (; residual!, λVi, R = rV, D, nout)
+    err, iter, converged = adjoint_fgmres!(
+        measure, inner, problem, stokes_ad.P, stokes_ad.λP, dyrel, maskP,
+        stokes.viscosity.η_vep, pressure_relaxation, ϵ, precond_sweeps, total_iterMax;
+        restart, verbose,
+    )
+    return err, iter + probe_sweeps, converged
 end
 
 """
@@ -290,8 +336,8 @@ function sweep!(op::AdjointOperator)
 end
 
 function (op::AdjointOperator)(
-        λV = (op.fields.stokes_ad.λV.Vx, op.fields.stokes_ad.λV.Vy),
-        λP = op.fields.stokes_ad.λP; seed = true, schur = true,
+        λV = adjoint_velocity(op.fields.stokes_ad), λP = op.fields.stokes_ad.λP;
+        seed = true, schur = true,
     )
     (; stokes_ad, dyrel, ϕ, _di, ni, observation, rV) = op.fields
     reset_adjoint_residuals!(stokes_ad, ni, λV, λP)

@@ -7,7 +7,7 @@ using Enzyme
 # validity masks derived from it and the marker chain are frozen during a step's adjoint.
 # Rows and cells the forward kernels mask out write constants, so their reverse seeds are
 # dropped by the differentiation itself; masking of the adjoint unknowns is left to the caller.
-# 2D only, like the variational DYREL solver.
+# 2D only: the adjoint does not cover the 3D variational solver.
 
 """
     enzyme_compute_∇V_strain_rate_RP!(
@@ -72,8 +72,8 @@ end
 Differentiate the masked Powell–Hestenes momentum residual, including the ϕ-weighted
 free-surface stabilization term (`free_surface_dt = dt * free_surface`; `0` disables it).
 `adjoint.R.Rx` and `adjoint.R.Ry` seed the residual outputs. The resulting reverse-mode
-derivatives accumulate in `adjoint.V`, `adjoint.P`, `adjoint.τ`, `adjoint.dρgx`, and
-`adjoint.ρ`.
+derivatives accumulate in `adjoint.V`, `adjoint.P`, `adjoint.θ`, `adjoint.τ`, `adjoint.dρgx`,
+and `adjoint.ρ`.
 
 Only this momentum-residual function is differentiated with Enzyme. The transpose of the
 Schur-complement correction is applied separately by `adjoint_schur_correction!`.
@@ -111,13 +111,13 @@ end
 """
     enzyme_compute_PH_residual_V!(
         stokes, adjoint, ρg, ϕ::RockRatio, _di, ni, rheology, phases, args;
-        free_surface_dt=0, air_phase=0,
+        free_surface_dt=0, air_phase=0, ρg_tangent=buoyancy_pressure_tangent(...),
     )
 
 `adjoint.R.Rx` and `adjoint.R.Ry` seed the masked momentum-residual outputs. The resulting
-reverse-mode derivatives accumulate in `adjoint.V`, `adjoint.P`, `adjoint.τ`,
+reverse-mode derivatives accumulate in `adjoint.V`, `adjoint.P`, `adjoint.θ`, `adjoint.τ`,
 `adjoint.dρgx`, and `adjoint.ρ`; the buoyancy derivative is additionally propagated through
-the pressure-dependent density into `adjoint.P`. `air_phase` must match the forward
+the pressure-dependent density into `adjoint.P` (`ρg_tangent`, computed once per solve). `air_phase` must match the forward
 `update_ρg!` call, which drops that phase from the density average. The adjoint solver requires
 `args.P === stokes.P`.
 """
@@ -134,7 +134,8 @@ end
 
 """
     enzyme_compute_stress_DYREL!(
-        stokes, adjoint, rheology, phase_ratios, ϕ::RockRatio, λ_relaxation, dt, args,
+        stokes, adjoint, rheology, phase_ratios, ϕ::RockRatio, λ_relaxation, dt, args = (;);
+        air_phase = 0,
     )
 
 Differentiate the masked variational DYREL stress kernel. `adjoint.τ` and `adjoint.θ` seed the
@@ -254,8 +255,9 @@ Enzyme Jacobian of `compute_local_stress` with respect to (εxx, εyy, εxy, η,
 outputs selected by `tangent_rows`. With a `rheology`, the local update records that Jacobian
 (`local_tangent`); without one (`nothing`), it returns the stored outputs plus the Jacobian
 times the input change, so reversing the stress kernel no longer reverses the return mapping.
-Both return the stored outputs `out_center` and `out_vertex` (the forward fields), which the
-stress kernel writes back unchanged.
+The frozen update returns the stored outputs `out_center` and `out_vertex` (the forward
+fields), which the stress kernel writes back unchanged; the recorder stores none, and
+`local_tangent` restores the fields it overwrites.
 """
 struct LocalTangent{R, C, V, A, B}
     rheology::R
@@ -419,7 +421,7 @@ end
 @inline sampled_args(args, I::Vararg{Integer, N}) where {N} = map(A -> @inbounds(A[I...]), args)
 
 # The arguments of the vertex viscosity evaluation `compute_viscosity_kernel_point!` as
-# `x => dx` pairs, with the shadows `τ̄` of the vertex stresses and the sampled arguments.
+# `x => dx` pairs, with the derivatives `τ̄` of the vertex stresses and the sampled arguments.
 vertex_viscosity_point_args(scratch, stokes, phase_ratios, args, rheology, cutoff, τ̄, η̄; air_phase) = (
     scratch.ηv_target => η̄,
     one(eltype(stokes.P)) => nothing,
@@ -506,7 +508,8 @@ function vertex_viscosity_tangent!(
     return nothing
 end
 
-# The outer and inner iterations may use different stress relaxations; recompute only then.
+# The sensitivity pass reuses the tangent of the solve; recompute it only for another stress
+# relaxation.
 function ensure_constitutive_tangent!(
         scratch, stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio,
         λ_relaxation, dt, args, cutoff; air_phase::Integer = 0,

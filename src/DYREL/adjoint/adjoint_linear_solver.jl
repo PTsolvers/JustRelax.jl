@@ -174,13 +174,13 @@ end
 # λP update) applied to the Krylov vector. The λP update scales r_P by harm(η, ηb) + γ, the
 # cellwise inverse Schur complement of the penalized system, so that γ only has to condition the inner
 # solve and the pressure step is right for any penalty. The inner product
-# is weighted by `error_weights()` (momentum components, pressure) at the start of each cycle,
+# is weighted by `error_weights(measure)` (momentum components, pressure) at the start of each cycle,
 # so that the norm GMRES minimizes follows the convergence measure. `verbose` prints, per
 # restart cycle, its Krylov steps and sweeps, the pass length and the reduction of the Krylov
 # residual estimate. Returns
 # `(err, iter, converged)` with the seeded residual of the final λ in place.
 function adjoint_fgmres!(
-        outer_error!, error_weights, inner, problem, P, λP, dyrel, maskP, η,
+        measure, inner, problem, P, λP, dyrel, maskP, η,
         pressure_relaxation, ϵ, sweeps, total_iterMax; restart = 30,
         stall_ratio = 0.5, max_sweeps = 16 * sweeps, verbose = false,
     )
@@ -221,7 +221,7 @@ function adjoint_fgmres!(
     cs, sn, g = zeros(restart), zeros(restart), zeros(restart + 1)
     # start from one pass, so that λV has a scale for the continuity weight
     foreach(A -> fill!(A, 0), (λVi..., λP))
-    outer_error!(1, 0)
+    outer_error!(measure, residual!, 1, 0)
     foreach(copyto!, V[1], (R..., P))
     iter = 1 + precondition!(x, V[1])
     cycle = 1
@@ -231,14 +231,14 @@ function adjoint_fgmres!(
         err_prev = err
         # true residual b − A x of the iterate, which is then also λ
         foreach(copyto!, (λVi..., λP), x)
-        err = outer_error!(cycle, iter)
+        err = outer_error!(measure, residual!, cycle, iter)
         iter += 1
         err < ϵ && (converged = true; break)
         iter ≥ total_iterMax && break
         # a cycle that did not halve the error: the pass is too short to carry the correction
         # across the grid (large grids), so double it. Solves that converge are never affected.
         cycle > 2 && err > stall_ratio * err_prev && (pass_sweeps[] = min(2 * pass_sweeps[], max_sweeps))
-        foreach((W, m, w) -> W .= ifelse.(m, isfinite(w) ? w : 0.0, 0.0), weights, masks, error_weights())
+        foreach((W, m, w) -> W .= ifelse.(m, isfinite(w) ? w : 0.0, 0.0), weights, masks, error_weights(measure))
         foreach(copyto!, V[1], (R..., P))
         β = sqrt(wdot(V[1], V[1]))
         iszero(β) && (converged = true; break)
@@ -312,7 +312,7 @@ reverse sweeps: each sweep applies `M` to the unit vectors of one velocity compo
 color, rows `period` apart in each direction (wrap-aware where `periodic`), so that no two of them
 share a row of `M` and each probed row of `R = −M e` holds its diagonal entry. Takes
 `2 period²` sweeps, plus a few colors at a periodic seam. Rows that are not unknowns come out
-zero, so the inner pass leaves them alone. `R` holds the interior rows of the residual, `λV`
+zero, and the FGMRES masks them. `R` holds the interior rows of the residual, `λV`
 the full velocity arrays.
 """
 function probed_diagonal(residual!, λV, R, λP, periodic; period = 5)

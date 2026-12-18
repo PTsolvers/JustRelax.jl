@@ -12,9 +12,9 @@ parameters, given a converged adjoint state of [`solve_VariationalDYREL_adjoint!
 Fills
 
   - `stokes_ad.ρ` -- sensitivity with respect to density,
-  - `stokes_ad.viscosity.η` -- sensitivity with respect to the center viscosity, including the
-    vertex stresses, which read its harmonic mean `harm_clamped(η)`; `stokes_ad.viscosity.ηv`
-    stays zero because the variational stress kernel does not read `ηv`,
+  - `stokes_ad.viscosity.η` and `stokes_ad.viscosity.ηv` -- sensitivities with respect to the
+    center viscosity, read by the center stresses, and the vertex viscosity, read by the vertex
+    stresses,
   - each `gradients` entry -- the accumulated phase-wise derivative with respect to every
     use of the requested parameter name. Center arrays include the transpose-interpolated
     vertex contribution; vertex arrays retain that contribution separately for diagnostics.
@@ -68,8 +68,8 @@ function compute_sensitivities!(
         λ_relaxation, dt, args, viscosity_cutoff; air_phase,
     )
 
-    # 3. Pull the corrected stress seeds back to strain rate, pressure, center viscosity, and
-    #    the material parameters used directly by the variational stress kernel.
+    # 3. Pull the corrected stress seeds back to strain rate, pressure, center and vertex
+    #    viscosity, and the material parameters used directly by the variational stress kernel.
     compute_stress_sensitivities!(
         stokes, stokes_ad, phase_ratios, ϕ, rheology, λ_relaxation, dt, gradients, args;
         air_phase,

@@ -1,16 +1,11 @@
 # Setup and residual utilities of the adjoint solve. The inner velocity solver (damped dynamic
 # relaxation) and the FGMRES are in `adjoint_linear_solver.jl`.
+
+# At the start of a solve: clear the stress and strain-rate seeds and reset the residuals.
 function initialize_adjoint_iteration!(adjoint, ni)
-    @parallel (@idx ni .+ 2) _initialize_adjoint_iteration!(
-        adjoint.P,
-        (adjoint.V.Vx, adjoint.V.Vy),
-        (adjoint.ε.xx, adjoint.ε.yy, adjoint.ε.xy),
-        (adjoint.τ.xx, adjoint.τ.yy, adjoint.τ.xy_c, adjoint.τ.II),
-        (adjoint.τ.xx_v, adjoint.τ.yy_v, adjoint.τ.xy),
-        (adjoint.R.Rx, adjoint.R.Ry, adjoint.R.RP),
-        (adjoint.λV.Vx, adjoint.λV.Vy),
-        adjoint.λP,
-    )
+    (; ε, τ) = adjoint
+    foreach(A -> fill!(A, 0), (ε.xx, ε.yy, ε.xy, τ.xx, τ.yy, τ.xy_c, τ.II, τ.xx_v, τ.yy_v, τ.xy))
+    reset_adjoint_residuals!(adjoint, ni)
     return nothing
 end
 
@@ -31,8 +26,6 @@ function adjoint_solver_options(forward::NamedTuple, adjoint_kwargs)
     return merge(forward, adjoint_kwargs)
 end
 
-# The local numerical penalty leaves the physical bulk viscosity and the constitutive tangent
-# unchanged.
 function adjoint_penalty_factor(factor)
     factor isa Real && isfinite(factor) && factor > 0 ||
         throw(ArgumentError("penalty_factor must be finite and positive"))
@@ -97,8 +90,8 @@ function adjoint_dyrel!(stokes_ad, dyrel::JustRelax.DYREL)
 end
 
 # A pressure objective seeds only the continuity adjoint, so its momentum residual at λ = 0 is
-# zero. Measure it instead against the momentum residual after the first outer pass: λV = 0 and
-# λP from the pressure seed, which `stokes_ad.P` holds on entry. Expects λ = 0 and leaves it so.
+# zero. Measure it instead against the momentum residual of a first pressure estimate: λV = 0
+# and λP = γ times the pressure seed, which `stokes_ad.P` holds on entry. Expects λ = 0 and leaves it so.
 # `evaluate_residual!()` returns the momentum residual norms of the current λ.
 function pressure_objective_reference!(evaluate_residual!, stokes_ad, dyrel, pressure_relaxation)
     @. stokes_ad.λP = pressure_relaxation * dyrel.γ_eff * stokes_ad.P
@@ -109,9 +102,9 @@ end
 
 # Per-iteration reset. Enzyme zeroes the shadow of every output it propagates, so one reverse
 # sweep consumes the stress, strain-rate and residual seeds; only the accumulated residuals P and
-# V need zeroing. `initialize_adjoint_iteration!` clears everything, once per solve.
-# `λV` and `λP` are the point the residual is evaluated at: the adjoint unknowns, or a search
-# direction of the Krylov inner solver.
+# V need zeroing. `initialize_adjoint_iteration!` clears everything, at the start of a solve.
+# `λV` and `λP` are the point the residual is evaluated at: the adjoint unknowns, a Krylov
+# vector of the FGMRES, or a probe direction.
 function reset_adjoint_residuals!(
         adjoint, ni, λV = (adjoint.λV.Vx, adjoint.λV.Vy), λP = adjoint.λP,
     )
@@ -137,44 +130,6 @@ end
     end
     if i ≤ size(V[2], 1) && j ≤ size(V[2], 2)
         @inbounds V[2][i, j] = 0.0
-    end
-    if i ≤ size(R[1], 1) && j ≤ size(R[1], 2)
-        @inbounds R[1][i, j] = λV[1][i + 1, j + 1]
-    end
-    if i ≤ size(R[2], 1) && j ≤ size(R[2], 2)
-        @inbounds R[2][i, j] = λV[2][i + 1, j + 1]
-    end
-    return nothing
-end
-
-@parallel_indices (i, j) function _initialize_adjoint_iteration!(
-        P, V, ε, τ_center, τ_vertex, R, λV, λP
-    )
-    if i ≤ size(P, 1) && j ≤ size(P, 2)
-        @inbounds begin
-            P[i, j] = 0.0
-            ε[1][i, j] = 0.0
-            ε[2][i, j] = 0.0
-            τ_center[1][i, j] = 0.0
-            τ_center[2][i, j] = 0.0
-            τ_center[3][i, j] = 0.0
-            τ_center[4][i, j] = 0.0
-            R[3][i, j] = λP[i, j]
-        end
-    end
-    if i ≤ size(V[1], 1) && j ≤ size(V[1], 2)
-        @inbounds V[1][i, j] = 0.0
-    end
-    if i ≤ size(V[2], 1) && j ≤ size(V[2], 2)
-        @inbounds V[2][i, j] = 0.0
-    end
-    if i ≤ size(ε[3], 1) && j ≤ size(ε[3], 2)
-        @inbounds begin
-            ε[3][i, j] = 0.0
-            τ_vertex[1][i, j] = 0.0
-            τ_vertex[2][i, j] = 0.0
-            τ_vertex[3][i, j] = 0.0
-        end
     end
     if i ≤ size(R[1], 1) && j ≤ size(R[1], 2)
         @inbounds R[1][i, j] = λV[1][i + 1, j + 1]

@@ -131,11 +131,11 @@ function compute_stress_sensitivities!(
     outputs = filter(!isnothing, (out_center..., out_vertex...))
     saved = map(copy, outputs)
     differentiate_pointwise_material_kernel!(
-        compute_stress_DYREL_vertex!, size(phases.vertex),
+        ConvergedStress(compute_stress_DYREL_vertex!), size(phases.vertex),
         map(entry -> entry.vertex, gradients), parameters, stress_args,
     )
     differentiate_pointwise_material_kernel!(
-        compute_stress_DYREL_center!, size(phases.center),
+        ConvergedStress(compute_stress_DYREL_center!), size(phases.center),
         map(entry -> entry.center, gradients), parameters, stress_args,
     )
     foreach(copyto!, outputs, saved)

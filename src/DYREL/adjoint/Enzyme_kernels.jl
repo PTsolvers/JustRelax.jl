@@ -199,7 +199,7 @@ function enzyme_reverse_stress_DYREL!(
         air_phase::Integer = 0,
     )
     enzyme_reverse_pointwise!(
-        compute_stress_DYREL_point!,
+        ConvergedStress(compute_stress_DYREL_point!),
         size(phase_ratios.vertex),
         stress_point_args(
             stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
@@ -210,8 +210,19 @@ function enzyme_reverse_stress_DYREL!(
     return nothing
 end
 
-# The arguments of `compute_stress_DYREL_point!` as `x => dx` pairs: `dx` is the given shadow
-# or tangent of `x`, and `nothing` keeps `x` constant.
+# The stress update as the adjoint differentiates it: the converged state has RP = 0, so the
+# trial pressure is P. Passing P once keeps the kernel arguments within the 4 KiB limit of older
+# GPUs (sm_52).
+struct ConvergedStress{F}
+    update!::F
+end
+
+@inline (stress::ConvergedStress)(
+    τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, rest::Vararg{Any, N}
+) where {N} = stress.update!(τ, τ_v, τ_o, τ_ov, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, P, rest...)
+
+# The arguments of a `ConvergedStress` update as `x => dx` pairs: `dx` is the given shadow or
+# tangent of `x`, and `nothing` keeps `x` constant.
 stress_point_args(
     stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;
     τ = nothing, τ_v = nothing, τII = nothing, ε = nothing, P = nothing, η = nothing,
@@ -227,7 +238,6 @@ stress_point_args(
     stokes.EII_pl => nothing,
     stokes.ε_vol_pl => nothing,
     stokes.P => P,
-    stokes.P => P, # P_trial: the converged state has RP = 0, so the trial pressure is P
     fluid_pressure(args, stokes.P) => nothing,
     stokes.λ => nothing,
     stokes.λv => nothing,
@@ -338,8 +348,9 @@ function local_tangent(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, 
     saved = map(copy, outputs)
     recorder = LocalTangent(rheology, map(_ -> nothing, out_center), map(_ -> nothing, out_vertex), J_center, J_vertex)
     primals = map(first, stress_point_args(stokes, recorder, phase_ratios, ϕ, λ_relaxation, dt, args; air_phase))
-    compile_pullback_serially!(compute_stress_DYREL_point!, primals, nothing, nothing, (1, 1), call_point!)
-    @parallel (@idx size(phase_ratios.vertex)) call_point_kernel!(compute_stress_DYREL_point!, primals)
+    record! = ConvergedStress(compute_stress_DYREL_point!)
+    compile_pullback_serially!(record!, primals, nothing, nothing, (1, 1), call_point!)
+    @parallel (@idx size(phase_ratios.vertex)) call_point_kernel!(record!, primals)
     foreach(copyto!, outputs, saved)
     return LocalTangent(nothing, out_center, out_vertex, J_center, J_vertex)
 end
@@ -462,7 +473,7 @@ function compute_constitutive_tangent!(
     fill!(scratch.η, 1)
     fill!(scratch.ηv, 1)
     enzyme_forward_pointwise!(
-        compute_stress_DYREL_point!,
+        ConvergedStress(compute_stress_DYREL_point!),
         size(phase_ratios.vertex),
         stress_point_args(
             stokes, rheology, phase_ratios, ϕ, λ_relaxation, dt, args;

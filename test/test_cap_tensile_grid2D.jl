@@ -31,6 +31,14 @@ else
     JustPIC.CPU
 end
 
+const JR2K = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
+    Base.get_extension(JustRelax, :JustRelaxAMDGPUExt).JustRelax2D
+elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
+    Base.get_extension(JustRelax, :JustRelaxCUDAExt).JustRelax2D
+else
+    JustRelax.JustRelax2D
+end
+
 const pT = -0.5     # tensile strength of the cap
 
 # Homogeneous volumetric extension of a single-phase box: the only way to
@@ -229,7 +237,7 @@ end
         fill!(stokes.P, P0)
         fill!(stokes.ε.xx, ε0)
         fill!(stokes.ε.yy, -ε0)
-        JustRelax2D.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt; air_phase)
+        JR2K.compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, 1.0, dt; air_phase)
         P = Array(stokes.P .+ stokes.ΔPψ)
         F = map((p, s) -> GeoParams.compute_yieldfunction(pl; P = p, τII = s), P, Array(stokes.τ.II))
         return maximum(F .- 1.0e-3 .* Array(stokes.λ))

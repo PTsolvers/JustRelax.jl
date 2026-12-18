@@ -61,7 +61,7 @@ function pureshear_bc!(stokes::JustRelax.StokesArrays, xci, xvi, εbg, backend)
     return pureshear_bc!(stokes, xci, xvi, εbg)
 end
 
-function pureshear_bc!(::CPUBackendTrait, stokes::JustRelax.StokesArrays, xci, xvi, εbg)
+function pureshear_bc!(::ModuleTrait, stokes::JustRelax.StokesArrays, xci, xvi, εbg)
     return _pureshear_bc!(stokes, xci, xvi, εbg)
 end
 

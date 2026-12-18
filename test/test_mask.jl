@@ -8,7 +8,7 @@ import JustRelax.JustRelax3D as JR3
     ni = 10, 10
 
     # Test basics
-    m = Mask(ni...)
+    m = Mask(zeros(ni...))
 
     @test size(m) == ni
     @test length(m) == prod(ni)
@@ -59,7 +59,7 @@ end
 @testset "Mask 3D" begin
     ni = 10, 10, 10
 
-    m = Mask(ni...)
+    m = Mask(zeros(ni...))
     @test size(m) == ni
     @test length(m) == prod(ni)
     @test axes(m) == (Base.OneTo(ni[1]), Base.OneTo(ni[2]), Base.OneTo(ni[3]))

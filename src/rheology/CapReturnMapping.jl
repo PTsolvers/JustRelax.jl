@@ -228,19 +228,20 @@ end
 # Shared by PT (η = viscosity*dτ_r) and DYREL (η = Maxwell viscosity).
 # Keep the analytical, relaxed Drucker-Prager correction for non-cap materials.
 # Yield and flow are evaluated at the effective pressure `P - Pf`; `P` itself stays total.
+# A tensile cap is evaluated at `P_trial`, see `trial_pressure!`.
 # With `cap_mode = Val(:trial)` a tensile-cap phase is only checked at the trial state: a
 # yielding (or non-finite) trial returns `λ = NaN`, so the caller can redo that point with
 # `Val(:full)`. A non-yielding trial gives exactly the `Val(:full)` result.
-@inline function plastic_correction(rheology, phase, τtrial::NTuple{N, T}, P, EII, η, Kdt, ηvp, λold, relλ, is_pl; Pf = zero(P), cap_mode = Val(:full)) where {N, T}
+@inline function plastic_correction(rheology, phase, τtrial::NTuple{N, T}, P, EII, η, Kdt, ηvp, λold, relλ, is_pl; Pf = zero(P), cap_mode = Val(:full), P_trial = P) where {N, T}
     s = second_invariant(τtrial)
     if has_tensile_cap(rheology, phase) && cap_mode isa Val{:trial}
-        F_trial, Aτ_trial, Ap_trial = cap_invariants(rheology, phase, cap_geometry(rheology, phase, EII), s, P, EII, Pf)
+        F_trial, Aτ_trial, Ap_trial = cap_invariants(rheology, phase, cap_geometry(rheology, phase, EII), s, P_trial, EII, Pf)
         trial_direction = iszero(s) ? zero(T) : Aτ_trial / s
         g_trial = ntuple(i -> trial_direction * τtrial[i], Val(N))
         return F_trial <= 0 ? zero(T) : T(NaN), g_trial, -Ap_trial
     elseif has_tensile_cap(rheology, phase)
         geometry = cap_geometry(rheology, phase, EII)
-        x, converged = cap_return_mapping(rheology, phase, geometry, s, P, EII, η, Kdt, ηvp; Pf)
+        x, converged = cap_return_mapping(rheology, phase, geometry, s, P_trial, EII, η, Kdt, ηvp; Pf)
         _, Aτ, Ap = cap_invariants(rheology, phase, geometry, x[1], x[2], EII, Pf)
         direction = iszero(s) ? zero(T) : Aτ / s
         g = ntuple(i -> direction * τtrial[i], Val(N))

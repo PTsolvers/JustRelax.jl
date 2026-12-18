@@ -61,20 +61,21 @@ Backend-dispatched numerical entry points such as `solve!` use this shape:
 solve!(stokes::JustRelax.StokesArrays, args...; kwargs) =
     solve!(backend(stokes), stokes, args...; kwargs)
 
-# 2. CPU branch, in shared code
-solve!(::CPUBackendTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
+# 2. backend branch, in shared code; `ModuleTrait` is the including module's trait
+solve!(::ModuleTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
 
-# 3. GPU branch, in src/ext/CUDA/2D.jl — forwards to the same _solve!
-JR2D.solve!(::CUDABackendTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
+# 3. GPU modules: src/ext/forwarding.jl adds `JR.solve!(::CUDABackendTrait, …)`, which
+#    calls the CUDA module's own `solve!` (likewise for AMDGPU)
 ```
 
-For a new backend-dispatched operation, wire the CPU branch and applicable CUDA
-and AMDGPU mirrors. Types, constructors, scalar helpers, and host-only I/O do not
+For a new backend-dispatched operation, write the shared branch on `ModuleTrait` (or
+`Type{ModuleBackend}` for a constructor) and add the GPU forward in
+`src/ext/forwarding.jl`. Types, constructors, scalar helpers, and host-only I/O do not
 automatically need solver-style trait wrappers. Follow the closest existing
 operation and check the actual includes/imports in each applicable module.
 Shared numerical implementations belong in `src/common.jl`, a file it includes,
 or the appropriate dimension-specific solver source; backend-specific forwarding
-belongs in `src/ext/`. See [backends.md](backends.md).
+belongs in `src/ext/forwarding.jl`. See [backends.md](backends.md).
 
 ## Solver keyword convention
 

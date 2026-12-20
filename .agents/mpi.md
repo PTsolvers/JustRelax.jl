@@ -45,6 +45,7 @@ where a stencil is about to read a neighbor's data:
   kernel and the return mapping, which reads them in the outermost local cells; on GPU
   this follows a blocking launch (`update_halo_synced!` in DYREL), since `update_halo!`
   does not wait for earlier asynchronous launches;
+- the vertex (2D) or edge (3D) plastic multipliers once at the end of a solve (outermost layer one-sided);
 - `@velocity(stokes)...` after each velocity update and `flow_bcs!`;
 - `thermal.T` after each temperature update and `thermal_bcs!`.
 

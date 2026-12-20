@@ -416,6 +416,8 @@ function _solve_VariationalDYREL!(
     # the last Powell-Hestenes pass leaves the outermost vertex stresses one-sided
     update_variational_stress_halo!(stokes, dim, linear_viscosity)
     update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)
+    # the outermost vertices or edges of a rank hold multipliers from one-sided stencils
+    update_halo_synced!(dyrel_vertex_λ_tuple(stokes, dim)...)
 
     shear2center!(stokes.ε)
     shear2center!(stokes.ε_pl)

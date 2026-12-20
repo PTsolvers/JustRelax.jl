@@ -693,6 +693,8 @@ function _solve!(
 
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     stokes.λ .= λ
+    # the outermost edges of a rank hold multipliers from one-sided stencils
+    update_halo!(λv_yz, λv_xz, λv_xy)
     stokes.λv_yz .= λv_yz
     stokes.λv_xz .= λv_xz
     stokes.λv_xy .= λv_xy

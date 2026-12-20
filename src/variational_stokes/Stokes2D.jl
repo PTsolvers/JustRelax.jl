@@ -327,6 +327,8 @@ function _solve_VS!(
 
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     stokes.λ .= λ
+    # the outermost vertices of a rank hold multipliers from one-sided stencils
+    update_halo!(λv)
     stokes.λv .= λv
     accumulate_vol!(stokes.EVol_pl, stokes.ε_vol_pl, dt)
 

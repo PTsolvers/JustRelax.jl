@@ -149,6 +149,7 @@ function stokes_overlap_mismatch(nx, ny)
         εxy = overlap_mismatch(stokes.ε.xy),
         ε_plxy = overlap_mismatch(stokes.ε_pl.xy),
         ε_plxy_max = maximum(abs, Array(stokes.ε_pl.xy)),
+        λv = overlap_mismatch(stokes.λv),
     )
 end
 
@@ -165,6 +166,7 @@ const igg = IGG(
     @test mismatch.ε_plxy_max > 0 # the setup yields
     @test mismatch.εxy < 1.0e-12
     @test mismatch.ε_plxy < 1.0e-12
+    @test mismatch.λv < 1.0e-12
 end
 
 finalize_global_grid(; finalize_MPI = false)

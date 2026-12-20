@@ -128,7 +128,7 @@ if nranks == 1
         @testset "$(variational ? "variational" : "standard") solver" for variational in (false, true)
             η, h = @suppress powerlaw_inclusion(igg; variational)
             @test maximum(abs.(h .- η) ./ η) < 1.0e-6
-            variational || @test sum(log, η) ≈ 200.73706926926627 rtol = 1.0e-6
+            variational || @test sum(log, η) ≈ 200.64719339279907 rtol = 1.0e-6
         end
         # With n > 1 the viscosity rises during the solve and outgrows the Gershgorin bound on the
         # pseudo-time step unless that bound is refreshed.
@@ -149,7 +149,7 @@ else
         η, _, info = @suppress powerlaw_inclusion(igg; variational = false, ni)
         @test info.converged
         # the single-rank value of the sum of log η
-        @test JR2K.sum_mpi((w, e) -> w ? log(e) : 0.0, JR2K.owned_cells(η), η) ≈ 200.73706926926627 rtol = 1.0e-6
+        @test JR2K.sum_mpi((w, e) -> w ? log(e) : 0.0, JR2K.owned_cells(η), η) ≈ 200.64719339279907 rtol = 1.0e-6
         finalize_global_grid(; finalize_MPI = false)
     end
 end

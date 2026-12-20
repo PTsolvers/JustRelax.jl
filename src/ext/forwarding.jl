@@ -128,6 +128,8 @@ JR.rotate_stress!(τ_particles::JustRelax.StressParticles{ParticleBackend}, stok
     rotate_stress!(τ_particles, stokes, particles, dt)
 JR.stress2grid!(stokes, τ_particles::JustRelax.StressParticles{ParticleBackend}, particles) =
     stress2grid!(stokes, τ_particles, particles)
+JR.stress2grid!(stokes, τ_particles::JustRelax.StressParticles{ParticleBackend}, particles, ϕ) =
+    stress2grid!(stokes, τ_particles, particles, ϕ)
 
 JR.update_rock_ratio!(ϕ::JustRelax.RockRatio{DeviceArray{T, nD, D}, 2}, phase_ratios, air_phase) where {T, nD, D} =
     update_rock_ratio!(ϕ, phase_ratios, air_phase)

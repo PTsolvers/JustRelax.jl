@@ -150,6 +150,7 @@ function _solve_VariationalDYREL!(
     @timed_section timer "pseudo-time-step update" DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
     # reciprocal viscosity for the 3D edge harmonic means of the stress kernel, refreshed with η
     η_inv = N == 3 ? inv.(stokes.viscosity.η) : nothing
+    τ_trial = trial_buffers(stokes)
 
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : similar(stokes.viscosity.η)
@@ -174,7 +175,7 @@ function _solve_VariationalDYREL!(
             @timed_section timer "stress" begin
                 # deviatoric stress, then a separate τII-viscosity refresh of η and, in 2D, of the vertex
                 # viscosity ηv that the 2D vertex stress uses, as in the non-variational solver
-                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_PH, dt; Pf = fluid_pressure(args, stokes.P), stress_buffers, η_inv, air_phase)
+                compute_stress_DYREL!(dim, τ_trial, stokes, rheology, phase_ratios, λ_relaxation_PH, dt; ϕ, Pf = fluid_pressure(args, stokes.P), stress_buffers, η_inv, air_phase)
                 errη = zero(ϵ)
                 if !linear_viscosity
                     copyto!(η_previous, stokes.viscosity.η)
@@ -279,9 +280,9 @@ function _solve_VariationalDYREL!(
                             Pf = fluid_pressure(args, stokes.P)
                             trial_pressure!(P_trial, stokes, dyrel.γ_eff, flow_bcs, dim)
                             if iszero(iter % nout) || itPT > iterMax_DR
-                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; P_trial, Pf, stress_buffers, η_inv, diagnostics = Val(true), air_phase)
+                                compute_stress_DYREL!(dim, τ_trial, stokes, rheology, phase_ratios, λ_relaxation_DR, dt; ϕ, P_trial, Pf, stress_buffers, η_inv, diagnostics = Val(true), air_phase)
                             else
-                                compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ, λ_relaxation_DR, dt; P_trial, Pf, stress_buffers, η_inv, diagnostics = Val(false), air_phase)
+                                compute_stress_DYREL!(dim, τ_trial, stokes, rheology, phase_ratios, λ_relaxation_DR, dt; ϕ, P_trial, Pf, stress_buffers, η_inv, diagnostics = Val(false), air_phase)
                             end
                             if !linear_viscosity
                                 update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; relaxation = viscosity_relaxation, air_phase)
@@ -425,7 +426,8 @@ function _solve_VariationalDYREL!(
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
-    copy_stress_vertices!(stokes, dim)
+    # center shear old stress: mean of the old stress at the vertices or edges that own it
+    shear2center!(stokes.τ_o)
 
     solve_end!(timer, solve_section, () -> @synchronize, converged, iter)
 

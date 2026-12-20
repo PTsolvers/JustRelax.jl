@@ -198,11 +198,18 @@ const powerlaw = (η0 = 2.0, n = 3.0, ε0 = 1.0)
 
         # vertex temperature: mean of the four ghost-padded cell centers around the vertex
         T_v = vertex_average(Th)
+        # vertex normal strain rates: mean of the cell centers around the vertex, clamped at the walls
+        function clamped_vertex_average(A, i, j)
+            i0, ic, j0, jc = max(i - 1, 1), min(i, nx), max(j - 1, 1), min(j, ny)
+            return 0.25 * (A[i0, j0] + A[ic, j0] + A[i0, jc] + A[ic, jc])
+        end
+        εII_v = [invariant(clamped_vertex_average(εxx, I[1], I[2]), clamped_vertex_average(εyy, I[1], I[2]), εxy[I]) for I in v]
+        τII_v = [τ_scale * invariant(εxx_v[I], εyy_v[I], εxy[I]) for I in v]
 
         for (fn!, scale) in ((compute_viscosity_εII!, 1.0), (compute_viscosity_τII!, τ_scale), (compute_viscosity!, 1.0), (JR2K.update_viscosity_τII!, τ_scale), (JR2K.update_viscosity_εII!, 1.0))
             ν = 0.6
             AII_c = scale .* εII_c
-            AII_v = [scale * invariant(εxx_v[I], εyy_v[I], εxy[I]) for I in v]
+            AII_v = scale == 1.0 ? εII_v : τII_v
             # the stress-based evaluation of the power law uses its strain rate at that stress
             ηp(A) = scale == 1.0 ? η_powerlaw(A) : A / (2 * compute_εII(rheo_powerlaw.CompositeRheology[1].elements[1], A))
             η_c = [harmonic(drop_air(ratios_c[I]), (η_arrhenius(T_center[I]), ηp(AII_c[I]), η_air)) for I in c]
@@ -219,6 +226,43 @@ const powerlaw = (η0 = 2.0, n = 3.0, ε0 = 1.0)
         @test Array(stokes.viscosity.η)[3, 1] ≈ η_air
         @test Array(stokes.viscosity.η)[1, 1] ≈ η_arrhenius(T_center[1, 1])
         @test Array(stokes.viscosity.η)[2, 1] ≈ η_powerlaw(εII_c[2, 1])
+    end
+
+    @testset "power law: vertex viscosity under a uniform strain rate" begin
+        rheology = (SetMaterialParams(; Phase = 1, CompositeRheology = CompositeRheology((PowerlawViscous(; η0 = powerlaw.η0, n = powerlaw.n, ε0 = powerlaw.ε0),))),)
+        phase_ratios = PhaseRatios(backend_JP, 1, ni)
+        set_ratios!(phase_ratios.center, ones(1, ni...))
+        set_ratios!(phase_ratios.vertex, ones(1, (ni .+ 1)...))
+        ε_u = (0.3, -0.1, 0.25)
+        η_u = η_powerlaw(invariant(ε_u...))
+        function uniform_stokes(εxx_c, εyy_c)
+            stokes = StokesArrays(backend, ni)
+            foreach(copyto!, (stokes.ε.xx, stokes.ε.yy), (εxx_c, εyy_c))
+            fill!(stokes.ε.xy, ε_u[3])
+            fill!(stokes.ε.xy_c, ε_u[3])
+            return stokes
+        end
+
+        stokes = uniform_stokes(fill(ε_u[1], ni), fill(ε_u[2], ni))
+        compute_viscosity!(stokes, phase_ratios, args, rheology, (0.0, Inf))
+        @test Array(stokes.viscosity.η) ≈ fill(η_u, ni)
+        @test Array(stokes.viscosity.ηv) ≈ fill(η_u, ni .+ 1)
+
+        # masked centers, which carry a different strain rate, are left out of the vertex mean
+        masked = (CartesianIndex(3, 3), CartesianIndex(5, 2))
+        ϕ = RockRatio(backend, ni)
+        for name in fieldnames(typeof(ϕ))
+            A = getfield(ϕ, name)
+            A isa AbstractArray && fill!(A, 1.0)
+        end
+        ϕc, εxx_c, εyy_c = ones(ni), fill(ε_u[1], ni), fill(ε_u[2], ni)
+        for I in masked
+            ϕc[I], εxx_c[I], εyy_c[I] = 0.0, 10 * ε_u[1], -10 * ε_u[2]
+        end
+        copyto!(ϕ.center, ϕc)
+        stokes = uniform_stokes(εxx_c, εyy_c)
+        compute_viscosity!(stokes, phase_ratios, ϕ, args, rheology, (0.0, Inf))
+        @test Array(stokes.viscosity.ηv) ≈ fill(η_u, ni .+ 1)
     end
 
     @testset "buoyancy ρ(T, P) g" begin

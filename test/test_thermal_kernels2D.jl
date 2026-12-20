@@ -798,37 +798,42 @@ const no_flux_bc = (left = false, right = false, bot = false, top = false)
         stokes = StokesArrays(backend, ni)
         τxx = [sin(0.7i + 0.2j) for i in 1:nx, j in 1:ny]
         τyy = [cos(0.4i - 0.5j) for i in 1:nx, j in 1:ny]
-        τxy = [0.5 * sin(i - 0.6j) for i in 1:nx, j in 1:ny]
+        # shear stress at the vertices, which own it
+        τxy = [0.5 * sin(i - 0.6j) for i in 1:(nx + 1), j in 1:(ny + 1)]
         τo = (0.8 .* τxx .+ 0.1, 0.6 .* τyy, 0.9 .* τxy .- 0.05)
         εxx = [0.6 * sin(0.3i + 0.9j) for i in 1:nx, j in 1:ny]
         εyy = -εxx .+ 0.1
-        εxy_v = [0.4 * cos(0.7i + 0.35j) for i in 1:(nx + 1), j in 1:(ny + 1)]
-        foreach(copyto!, (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c), (τxx, τyy, τxy))
-        foreach(copyto!, (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.xy_c), τo)
-        foreach(copyto!, (stokes.ε.xx, stokes.ε.yy, stokes.ε.xy), (εxx, εyy, εxy_v))
+        εxy = [0.4 * cos(0.7i + 0.35j) for i in 1:(nx + 1), j in 1:(ny + 1)]
+        foreach(copyto!, (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy), (τxx, τyy, τxy))
+        foreach(copyto!, (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.xy), τo)
+        foreach(copyto!, (stokes.ε.xx, stokes.ε.yy, stokes.ε.xy), (εxx, εyy, εxy))
+        φv = [0.5 + 0.5 * cos(0.6 * i - 0.9 * j) for i in 1:(nx + 1), j in 1:(ny + 1)]
+        set_ratios!(phase_ratios.vertex, permutedims(cat(φv, 1 .- φv; dims = 3), (3, 1, 2)))
 
-        # the vertex shear strain rate is averaged onto the cell centers
-        εxy_c = [0.25 * (εxy_v[i, j] + εxy_v[i + 1, j] + εxy_v[i, j + 1] + εxy_v[i + 1, j + 1]) for i in 1:nx, j in 1:ny]
-        function work(Gc, i, j)
-            el(τn, τ0) = 0.5 * (τn - τ0) / (Gc * dt_sh)
-            return τxx[i, j] * (εxx[i, j] - el(τxx[i, j], τo[1][i, j])) +
-                τyy[i, j] * (εyy[i, j] - el(τyy[i, j], τo[2][i, j])) +
-                2 * τxy[i, j] * (εxy_c[i, j] - el(τxy[i, j], τo[3][i, j]))
+        el(τn, τ0, G) = 0.5 * (τn - τ0) / (G * dt_sh)
+        # normal components at the center; the shear component is the mean over the four vertices
+        # of each vertex's own 2 τxy (ε̇xy - ε̇xy_el), with the shear modulus of that vertex
+        function work(Gc, Gv, i, j)
+            shear = sum(2 * τxy[I...] * (εxy[I...] - el(τxy[I...], τo[3][I...], Gv(I...))) for I in ((i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1))) / 4
+            return τxx[i, j] * (εxx[i, j] - el(τxx[i, j], τo[1][i, j], Gc)) +
+                τyy[i, j] * (εyy[i, j] - el(τyy[i, j], τo[2][i, j], Gc)) + shear
         end
 
         thermal = ThermalArrays(backend, ni)
         compute_shear_heating!(thermal, stokes, rheo_sh[1], dt_sh)
-        expected = [max(0.0, Χ[1] * work(G[1], i, j)) for i in 1:nx, j in 1:ny]
+        expected = [max(0.0, Χ[1] * work(G[1], (_...) -> G[1], i, j)) for i in 1:nx, j in 1:ny]
         @test any(iszero, expected) && any(>(0), expected)
         @test Array(thermal.shear_heating) ≈ expected
 
         compute_shear_heating!(thermal, stokes, phase_ratios, rheo_sh, dt_sh)
+        Gv(i, j) = φv[i, j] * G[1] + (1 - φv[i, j]) * G[2]
         expected_mix = [
             begin
-                w = work(φ1[i, j] * G[1] + (1 - φ1[i, j]) * G[2], i, j)
+                w = work(φ1[i, j] * G[1] + (1 - φ1[i, j]) * G[2], Gv, i, j)
                 max(0.0, (φ1[i, j] * Χ[1] + (1 - φ1[i, j]) * Χ[2]) * w)
             end for i in 1:nx, j in 1:ny
         ]
+        @test any(iszero, expected_mix) && any(>(0), expected_mix)
         @test Array(thermal.shear_heating) ≈ expected_mix
     end
 

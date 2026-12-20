@@ -441,6 +441,35 @@ function compute_maxloc!(B, A; window = (1, 1, 1))
     return nothing
 end
 
+"""
+    compute_maxloc!(B, A, Av[, ϕ]; window)
+
+2D: as `compute_maxloc!(B, A; window)`, and at least the maximum of the vertex field `Av` over
+the four corners of each cell; with a `RockRatio` `ϕ`, over its valid corners only.
+"""
+compute_maxloc!(B, A, Av; window = (1, 1)) = compute_maxloc!(B, A, Av, nothing; window)
+
+function compute_maxloc!(B, A, Av, ϕ; window = (1, 1))
+    @parallel (@idx size(A)) _maxloc_vertex!(B, A, Av, ϕ, window)
+    return nothing
+end
+
+@parallel_indices (I...) function _maxloc_vertex!(B, A, Av, ϕ, window)
+    @inbounds B[I...] = max(_maxloc_window_clamped(A, I..., window...), _corner_max(Av, ϕ, I...))
+    return nothing
+end
+
+Base.@propagate_inbounds @inline _corner_max(Av, ::Nothing, i, j) =
+    max(Av[i, j], Av[i + 1, j], Av[i, j + 1], Av[i + 1, j + 1])
+
+Base.@propagate_inbounds @inline function _corner_max(Av, ϕ, i, j)
+    x = -Inf
+    for (ii, jj) in ((i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1))
+        isvalid_v(ϕ, ii, jj) && (x = max(x, Av[ii, jj]))
+    end
+    return x
+end
+
 Base.@propagate_inbounds @inline function _maxloc_window_clamped(A, I, J, width_x, width_y)
     nx, ny = size(A)
     I_range = (I - width_x):(I + width_x)

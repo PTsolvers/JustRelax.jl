@@ -89,7 +89,7 @@ function _compute_viscosity!(
         ϕ,
     )
     # vertex viscosity (2D only; 3D returns early above)
-    @parallel (@idx ni .+ 1) compute_viscosity_kernel!(
+    @parallel (@idx ni .+ 1) compute_vertex_viscosity_kernel!(
         stokes.viscosity.ηv,
         ν,
         phase_ratios.vertex,
@@ -99,7 +99,7 @@ function _compute_viscosity!(
         air_phase,
         cutoff,
         fn_viscosity,
-        vertex_viscosity_args(periodic_dims(stokes)),
+        periodic_dims(stokes),
         ϕ,
     )
     return nothing

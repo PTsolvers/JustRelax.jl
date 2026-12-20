@@ -10,6 +10,8 @@ the sixth argument also accepts, for simpler/benchmark setups:
 - constant `K, G` (bulk and shear modulus) fields in place of `phase_ratios`/`rheology`/`args`,
   for linear (visco)elastic problems with no material rheology.
 `grid` may also be replaced by the grid spacing `di` alone (a `NTuple`/`NamedTuple`).
+With `phase_ratios`, the solve starts from the strain-rate viscosities `compute_viscosity!`
+evaluates from `stokes.ε` and `args` on entry.
 
 # Arguments
 - `stokes`: solver state allocated with `StokesArrays`.
@@ -185,6 +187,8 @@ function _solve!(
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
+    # center shear old stress: mean of the old stress at the vertices or edges that own it
+    shear2center!(stokes.τ_o)
 
     return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_∇V)
 end
@@ -473,7 +477,7 @@ function _solve!(
     @copy stokes.P0 stokes.P
 
     ητ = deepcopy(η)
-    compute_maxloc!(ητ, η; window = (1, 1))
+    compute_maxloc!(ητ, η, stokes.viscosity.ηv; window = (1, 1))
     update_halo!(ητ)
 
     # the residual norms count each overlap entry on its owner only
@@ -502,12 +506,16 @@ function _solve!(
     θ = deepcopy(stokes.P)
     λ = @zeros(ni...)
     λv = @zeros(ni .+ 1...)
+    τ_trial = trial_buffers(stokes)
 
     for Aij in @tensor_center(stokes.ε_pl)
         Aij .= 0.0
     end
 
-    @timed_section timer "material update" compute_ρg!(ρg, phase_ratios, rheology, args)
+    @timed_section timer "material update" begin
+        compute_ρg!(ρg, phase_ratios, rheology, args)
+        compute_viscosity!(stokes, phase_ratios, args, rheology, viscosity_cutoff)
+    end
     displacement2velocity!(stokes, dt, flow_bcs)
 
     while iter ≤ iterMax
@@ -515,7 +523,7 @@ function _solve!(
 
         @timed_section timer "PT iteration" begin
             @timed_section timer "pseudo-time-step update" begin
-                compute_maxloc!(ητ, η; window = (1, 1))
+                compute_maxloc!(ητ, η, stokes.viscosity.ηv; window = (1, 1))
                 update_halo!(ητ)
             end
 
@@ -571,66 +579,38 @@ function _solve!(
             end
 
             @timed_section timer "stress" begin
-                if strain_increment
-                    foreach(STRESS_PASSES_2D) do pass
-                        @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
-                            pass,
-                            @strain(stokes),
-                            @strain_increment(stokes),
-                            @plastic_strain(stokes),
-                            stokes.EII_pl,
-                            stokes.ε_vol_pl,
-                            @tensor_center(stokes.τ),
-                            (stokes.τ.xy,),
-                            @tensor_center(stokes.τ_o),
-                            (stokes.τ_o.xy,),
-                            θ,
-                            stokes.P,
-                            fluid_pressure(args, stokes.P),
-                            stokes.viscosity.η,
-                            λ,
-                            λv,
-                            stokes.τ.II,
-                            stokes.viscosity.η_vep,
-                            λ_relaxation,
-                            dt,
-                            θ_dτ,
-                            rheology,
-                            phase_ratios.center,
-                            phase_ratios.vertex
-                        )
-                    end
-                else
-                    foreach(STRESS_PASSES_2D) do pass
-                        @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
-                            pass,
-                            @strain(stokes),
-                            @plastic_strain(stokes),
-                            stokes.EII_pl,
-                            stokes.ε_vol_pl,
-                            @tensor_center(stokes.τ),
-                            (stokes.τ.xy,),
-                            @tensor_center(stokes.τ_o),
-                            (stokes.τ_o.xy,),
-                            θ,
-                            stokes.P,
-                            fluid_pressure(args, stokes.P),
-                            stokes.viscosity.η,
-                            λ,
-                            λv,
-                            stokes.τ.II,
-                            stokes.viscosity.η_vep,
-                            λ_relaxation,
-                            dt,
-                            θ_dτ,
-                            rheology,
-                            phase_ratios.center,
-                            phase_ratios.vertex,
-                        )
-                    end
+                compute_trial_stress!(τ_trial, stokes, stokes.viscosity.ηv, rheology, phase_ratios, dt, nothing, 0)
+                # the cells next to the rank boundary read the vertex trial stress
+                update_halo!(τ_trial.xy)
+                foreach(STRESS_PASSES_2D) do pass
+                    @parallel (@idx ni .+ 1) update_stresses_center_vertex_ps!(
+                        pass,
+                        @strain(stokes),
+                        @plastic_strain(stokes),
+                        stokes.EII_pl,
+                        stokes.ε_vol_pl,
+                        @tensor_center(stokes.τ),
+                        @tensor_vertex(stokes.τ),
+                        τ_trial,
+                        θ,
+                        stokes.P,
+                        fluid_pressure(args, stokes.P),
+                        stokes.viscosity.η,
+                        stokes.viscosity.ηv,
+                        λ,
+                        λv,
+                        stokes.τ.II,
+                        stokes.viscosity.η_vep,
+                        λ_relaxation,
+                        dt,
+                        θ_dτ,
+                        rheology,
+                        phase_ratios.center,
+                        phase_ratios.vertex,
+                    )
                 end
             end
-            @timed_section timer "halo exchange" update_halo!(stokes.τ.xy)
+            @timed_section timer "halo exchange" update_halo!(@tensor_vertex(stokes.τ)...)
             @timed_section timer "boundary conditions" free_surface_pressure_bcs!(stokes, flow_bcs, ρg, di, dt * free_surface, Val(2))
 
             @timed_section timer "material update" begin
@@ -642,6 +622,7 @@ function _solve!(
                     viscosity_cutoff;
                     relaxation = viscosity_relaxation,
                 )
+                update_halo!(stokes.viscosity.ηv)
             end
 
             @timed_section timer "velocity update" begin
@@ -736,6 +717,8 @@ function _solve!(
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
+    # center shear old stress: mean of the old stress at the vertices or edges that own it
+    shear2center!(stokes.τ_o)
 
     solve_end!(timer, solve_section, () -> @synchronize, rel_err < ϵ_rel || err < ϵ_abs, iter)
 

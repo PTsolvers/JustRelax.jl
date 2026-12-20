@@ -89,8 +89,15 @@ With `ni = (nx, ny)` cells in 2D:
 | `thermal.qTy`, `qTy2` | `(nx, ny+1)` | y-faces |
 
 In 3D: `Vx` is `(nx+1, ny+2, nz+2)` and cyclic permutations; `τ.xy` is `(nx+1, ny+1, nz)`,
-`τ.yz` is `(nx, ny+1, nz+1)`, `τ.xz` is `(nx+1, ny, nz+1)`; the `_v` normal components and
-`ω` components follow the same pattern; `T` is `ni .+ 2`.
+`τ.yz` is `(nx, ny+1, nz+1)`, `τ.xz` is `(nx+1, ny, nz+1)`; `ω.xy`, `ω.yz`, `ω.xz` have
+the sizes of the matching `τ` components; `τ.xx_v`, `yy_v`, `zz_v` are vertex arrays
+`(nx+1, ny+1, nz+1)`; the `_c` shear components of `τ` and `ω` are `(nx, ny, nz)`;
+`T` is `ni .+ 2`.
+
+Centers own the normal stress components and vertices (2D) or edges (3D) the shear
+components; the `_c` shear fields and the 2D `_v` normal fields hold components away
+from their owner, formed from the owners' trial stresses
+([maths.md](maths.md#governing-balances-and-constitutive-state)).
 
 `thermal.T` is the trap worth remembering: it is cell-centered with a ghost ring, so
 `thermal.T[2:end-1, 2:end-1]` is the interior field aligned with `xci`, and a kernel over

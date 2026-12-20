@@ -138,6 +138,7 @@ makedocs(;
                 "Constitutive equations" => "man/constitutive_equations.md",
                 "APT equations" => "man/equations_APT.md",
                 "Discretization" => "man/equations_discretization.md",
+                "Field interpolations" => "man/field_interpolations.md",
                 "Material physics" => "man/material_physics.md",
                 "Variational Stokes" => "man/variational_stokes.md",
             ],

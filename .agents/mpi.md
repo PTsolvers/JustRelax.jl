@@ -41,6 +41,10 @@ where a stencil is about to read a neighbor's data:
 - `ητ` (the smoothed PT viscosity) once before the iteration loop and after each viscosity
   update;
 - the vertex shear-stress components after the stress update;
+- the shear entries of the trial stress (`trial_buffers`) between the trial-stress
+  kernel and the return mapping, which reads them in the outermost local cells; on GPU
+  this follows a blocking launch (`update_halo_synced!` in DYREL), since `update_halo!`
+  does not wait for earlier asynchronous launches;
 - `@velocity(stokes)...` after each velocity update and `flow_bcs!`;
 - `thermal.T` after each temperature update and `thermal_bcs!`.
 

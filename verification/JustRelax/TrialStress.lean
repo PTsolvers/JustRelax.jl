@@ -269,7 +269,7 @@ theorem readerRatio_bounds {ηc Gc ηw Gw dt : K} (hηc : 0 < ηc) (hGc : 0 < Gc
 theorem reader_stress_Gdt {ηc x ε : K} (hηc : 0 < ηc) (hx : 0 < x) (hε : 0 ≤ ε) (hxη : x ≤ ηc) :
     x * ε ≤ trial ηc x⁻¹ ε 0 ∧ trial ηc x⁻¹ ε 0 ≤ 2 * x * ε := by
   have hle := ηve_le_Gdt hηc hx
-  have hge : x / 2 ≤ ηve ηc x⁻¹ := by
+  have hhalf : x / 2 ≤ ηve ηc x⁻¹ := by
     rw [ηve_series hηc hx, le_div_iff₀ (by linarith)]
     nlinarith
   unfold trial

@@ -282,7 +282,7 @@ in-repository adjoint benchmarks.
 
 The adjoint is a linear system with a fixed operator, so the Powell–Hestenes passes of the
 forward solver can be combined by a Krylov method: restarted flexible GMRES on the full adjoint
-system, preconditioned by one pass. A pass is `precond_sweeps` sweeps (default `300`) of damped
+system, preconditioned by one pass. A pass is `precond_sweeps` sweeps (default `150`) of damped
 dynamic relaxation on the adjoint velocity, the iteration of the forward solver, followed by a
 pressure correction.
 
@@ -320,10 +320,12 @@ a factor of 1 was cheaper on Andes but stalled with plasticity.
 The penalty stays fixed during each adjoint solve.
 
 Each FGMRES step is preconditioned by one pressure pass of `precond_sweeps` inner sweeps
-(default `300`). On large grids such a pass is too short to carry a correction across the
-domain and the restarted iteration stalls, so a restart cycle (`restart = 30` steps) that does not halve the
-error doubles the pass length, up to `16 * precond_sweeps`. Solves that converge at the
-initial length are unaffected.
+(default `150`), and the iteration restarts every `restart` steps (default `200`). A restart
+discards the Krylov vectors: on an Andes subduction state that needed about 80 steps, a
+restart every 30 took three times the sweeps. Each step stores two vectors of the size of the
+unknowns, allocated as the solve reaches it; lower `restart` if that memory is not available.
+A restart cycle that does not halve the error doubles the pass length, up to
+`16 * precond_sweeps`.
 
 ## Reference
 

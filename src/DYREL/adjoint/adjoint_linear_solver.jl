@@ -181,7 +181,7 @@ end
 # `(err, iter, converged)` with the seeded residual of the final λ in place.
 function adjoint_fgmres!(
         measure, inner, problem, P, λP, dyrel, maskP, η,
-        pressure_relaxation, ϵ, sweeps, total_iterMax; restart = 30,
+        pressure_relaxation, ϵ, sweeps, total_iterMax; restart = 200,
         stall_ratio = 0.5, max_sweeps = 16 * sweeps, verbose = false,
     )
     (; residual!, λVi, R, D) = problem
@@ -215,8 +215,9 @@ function adjoint_fgmres!(
     end
 
     x = newvec()
-    V = [newvec() for _ in 1:(restart + 1)]
-    Z = [newvec() for _ in 1:restart]
+    # the Krylov vectors of a step are allocated when a cycle first reaches it
+    V = [newvec()]
+    Z = empty(V)
     H = zeros(restart + 1, restart)
     cs, sn, g = zeros(restart), zeros(restart), zeros(restart + 1)
     # start from one pass, so that λV has a scale for the continuity weight
@@ -249,6 +250,7 @@ function adjoint_fgmres!(
         iter_cycle = iter
         for j in 1:restart
             k = j
+            j > length(Z) && (push!(Z, newvec()); push!(V, newvec()))
             iter += precondition!(Z[j], V[j])
             apply!(V[j + 1], Z[j])
             iter += 1

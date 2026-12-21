@@ -24,9 +24,11 @@ with `adjoint_kwargs` of `solve_VariationalDYREL!` (`adjoint_solver_options`): `
 optionally `ϵ` (default: the `ϵ` of `dyrel`), `penalty_factor`, `precond_sweeps` and `restart`.
 
 - The full adjoint system is solved with restarted flexible GMRES, restarted every `restart`
-  Krylov steps (default `30`; `verbose_PH` logs each cycle) and preconditioned by one pressure
-  pass of `precond_sweeps` inner sweeps (default `300`) with a Schur-scaled pressure step. A
-  cycle that does not halve the error doubles the pass length, up to 16 times `precond_sweeps`.
+  Krylov steps (default `200`; `verbose_PH` logs each cycle) and preconditioned by one pressure
+  pass of `precond_sweeps` inner sweeps (default `150`) with a Schur-scaled pressure step. A
+  restart discards the Krylov vectors and slows the solve, so `restart` is long; each step
+  stores two vectors, allocated as the solve reaches it. A cycle that does not halve the error
+  doubles the pass length, up to 16 times `precond_sweeps`.
 - The adjoint penalty is rebuilt from the local converged viscosity, scaled by `penalty_factor`
   (default `20.0`).
 - Each pressure pass iterates on its velocity system with damped dynamic relaxation, the
@@ -66,8 +68,8 @@ function solve_VariationalDYREL_adjoint!(
         linear_viscosity = false,
         ϵ = nothing,
         penalty_factor = 20.0,
-        precond_sweeps = 300,
-        restart = 30,
+        precond_sweeps = 150,
+        restart = 200,
     )
     t0 = time_ns()
     size(stokes_ad.R.Rx) == size(stokes.R.Rx) &&

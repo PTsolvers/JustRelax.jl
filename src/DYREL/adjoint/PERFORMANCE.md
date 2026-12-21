@@ -76,6 +76,38 @@ with scratch overrides on the code before the removal:
 - Dynamic relaxation needs no inner products inside a pass (BiCGStab: five per two sweeps)
   and no work vectors beyond the forward's.
 
+## Restart and pass length (2026-12-21)
+
+Andes with a plate-velocity objective (mean Vx in a box of the subducting plate, 880×264,
+ϵ = 1e-4, TITAN X, node20, `andes_platevx_2026-12-21`, `19c180afd`). At step 4 the adjoint
+took 9,403 sweeps (forward 16,920 iterations), at step 40 54,558 sweeps against 8,790 forward
+iterations: FGMRES needs about 80 steps there, and after the first restart at 30 each cycle
+reduced the error only 3.4 times. Frozen state before step 40, one solve each after a compiling
+one:
+
+| `restart` | `precond_sweeps` | Adjoint sweeps | Adjoint time |
+|---|---|---|---|
+| 30 | 300 (default until now) | 54,558 | 237 s |
+| 30 | 600 / 1,200 / 2,400 | 54,765 / 67,329 / 74,503 | 238 s / – / – |
+| 100 | 300 / 1,200 | 24,152 / 54,117 | 108 s / 234 s |
+| 200 | 300 | 24,152 | 107 s |
+| 200 | 150 (default now) | 17,890 | 80.4 s |
+| 200 | 100 / 75 | 14,919 / 15,044 | 68.5 s / 71.7 s |
+| 400 | 50 | 20,115 | 123 s |
+| 500 | 30 | 58,510 | – |
+
+- The restart is the cost, not the pass length: longer passes at restart 30 do not help, and a
+  cycle that is never restarted converges with shorter passes. Below 100 sweeps a pass no longer
+  pays for its Krylov step (orthogonalization, 6.1 ms per sweep at 392 steps).
+- Andes step 6 (the state of the sections below, forward 9,090 iterations): 5,189 sweeps /
+  22.5 s with 30 / 300, 5,357 / 23.3 s with 200 / 150, 6,435 / 28.5 s with 200 / 100. Hence
+  150, not 100.
+- A Krylov step stores two vectors (5.6 MB each at this grid), allocated when a cycle first
+  reaches the step: 1.3 GB for the 117 steps of step 40.
+- Other cases with the new defaults: Dora Maira nx 64 (CUDA, node20) 3,847 sweeps / 1.52 s
+  against 6,393 / 2.71 s; CPU `AdjointEfficiency2D.jl` (1 thread) 1,431 / 1,733 / 1,280 / 1,582
+  sweeps against 2,179 / 2,480 / 2,179 / 2,480, sweep ratios 0.51 / 0.34 / 0.20 / 0.79.
+
 ## Primal stores of the reverse kernels on CUDA (2026-12-17)
 
 On CUDA the reverse kernels stored their primal outputs into the forward arrays on every sweep

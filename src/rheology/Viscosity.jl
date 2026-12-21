@@ -321,7 +321,7 @@ function _compute_viscosity!(
     # vertex viscosity
     # skip for 3D for now, may change in the future
     if length(ni) == 2
-        @parallel (@idx ni .+ 1) compute_viscosity_kernel!(
+        @parallel (@idx ni .+ 1) compute_vertex_viscosity_kernel!(
             stokes.viscosity.ηv,
             ν,
             phase_ratios.vertex,
@@ -331,7 +331,8 @@ function _compute_viscosity!(
             air_phase,
             cutoff,
             fn_viscosity,
-            vertex_viscosity_args(periodic_dims(stokes)),
+            periodic_dims(stokes),
+            nothing,
         )
     end
     return nothing
@@ -348,8 +349,9 @@ end
 @inline select_tensor_center(stokes, ::typeof(compute_viscosity_εII), ::Val{3}) = @strain(stokes)
 @inline select_tensor_center(stokes, ::typeof(compute_viscosity_τII), ::Val{3}) = @stress(stokes)
 
-# for 2D, we compute viscosity using the tensor defined at the cell centers or vertices, depending on the viscosity function
-@inline select_tensor_vertex(stokes, ::typeof(compute_viscosity_εII), ::Val{2}) = @tensor_vertex(stokes.ε)
+# 2D vertices: the stress tensor at the vertices; for the strain rate, the center normal components
+# (averaged in `vertex_normals`) and the vertex shear component
+@inline select_tensor_vertex(stokes, ::typeof(compute_viscosity_εII), ::Val{2}) = stokes.ε.xx, stokes.ε.yy, stokes.ε.xy
 @inline select_tensor_vertex(stokes, ::typeof(compute_viscosity_τII), ::Val{2}) = @tensor_vertex(stokes.τ)
 # in 3D we still do some interpolations
 @inline select_tensor_vertex(stokes, ::typeof(compute_viscosity_εII), ::Val{3}) = @strain(stokes.ε)
@@ -394,6 +396,40 @@ end
 
     return nothing
 end
+
+# 2D vertex viscosity. `ϕ::RockRatio` leaves masked centers out of the strain-rate mean; the
+# viscosity itself is computed at every vertex (see `Viscosity_VS.jl`).
+@parallel_indices (i, j) function compute_vertex_viscosity_kernel!(
+        ηv, ν, ratios_vertex, Axx, Ayy, Axyv, args, rheology, air_phase::Integer, cutoff, fn_viscosity::F, periodic, ϕ
+    ) where {F}
+
+    @inbounds begin
+        A = vertex_normals(fn_viscosity, Axx, Ayy, ϕ, periodic, i, j)..., Axyv[i, j]
+
+        # we need strain rate not to be zero, otherwise we get NaNs
+        AII_0 = allzero(A...) * eps()
+
+        args_ij = local_viscosity_args_vertex(args, periodic, i, j)
+        ratio_ij = viscosity_phase_ratio(air_phase, @cell(ratios_vertex[i, j]))
+
+        AII = second_invariant(AII_0 + A[1], -AII_0 + A[2], A[3])
+
+        ηi = compute_phase_viscosity(rheology, ratio_ij, AII, fn_viscosity, args_ij)
+        ηi = continuation_log(ηi, ηv[i, j], ν)
+        ηv[i, j] = clamp(ηi, cutoff...)
+    end
+
+    return nothing
+end
+
+# The strain rate has no normal components at the vertices: they are the mean of the surrounding
+# centers. The stress carries its own (`τ.xx_v`, `τ.yy_v`).
+Base.@propagate_inbounds @inline function vertex_normals(::typeof(compute_viscosity_εII), Axx, Ayy, ϕ, periodic, i, j)
+    Ic = clamped_indices(size(Axx), periodic, i, j)
+    return av_valid(Axx, ϕ, Ic...), av_valid(Ayy, ϕ, Ic...)
+end
+Base.@propagate_inbounds @inline vertex_normals(::typeof(compute_viscosity_τII), Axx, Ayy, _, _, i, j) =
+    Axx[i, j], Ayy[i, j]
 
 ## 3D KERNELS
 @parallel_indices (I...) function compute_viscosity_kernel!(
@@ -502,12 +538,6 @@ end
 @inline local_viscosity_args_vertex(args, periodic::NTuple{N, Bool}, I::Vararg{Integer, N}) where {N} =
     local_viscosity_args_vertex(periodic, I...; args...)
 @inline local_viscosity_args_vertex(i, j; kwargs...) = local_viscosity_args_vertex((false, false), i, j; kwargs...)
-
-# vertex sampler for the viscosity kernels, wrapping at the periodic seams of `periodic`;
-# `Vararg{Integer, N}` keeps the closure specialized, since a bare `I...` allocates in kernels
-vertex_viscosity_args(periodic) = function (args, I::Vararg{Integer, N}) where {N}
-    return local_viscosity_args_vertex(args, periodic, I...)
-end
 
 @inline function local_viscosity_args_vertex(periodic::NTuple{2, Bool}, i, j; T = 0.0e0, args0...)
     args = (; args0...)

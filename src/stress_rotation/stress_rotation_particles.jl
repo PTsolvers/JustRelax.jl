@@ -175,23 +175,30 @@ end
 # Interpolations between stress on the particles and the grid
 
 """
-    stress2grid!(stokes, τ_particles::StressParticles, particles)
+    stress2grid!(stokes, τ_particles::StressParticles, particles, ϕ = nothing)
 
 Interpolate the particle stress in `τ_particles` back onto the old-stress fields
 `stokes.τ_o`: normal components onto the cell centers, and shear components onto the
-vertices in 2D or onto the cell centers and edges in 3D, matching where the stress kernels
-read them from. Counterpart of [`rotate_stress!`](@ref), and the step that hands the
-rotated stress to the next Stokes solve. The interpolated stress is also kept in
-`τ_particles` as the reference of the next FLIP update in `rotate_stress!`.
+vertices in 2D or onto the cell centers and interior edges in 3D, matching where the stress
+kernels read them from; 3D boundary edges keep their values. The cell-centered shear
+components (`xy_c`, and `yz_c`, `xz_c` in 3D) are then set to the mean of the vertex or edge
+old stress, as at the end of a Stokes solve; the `solve!` methods that take a single
+`MaterialParams` instead copy the center shear stress they compute.
+With a `ϕ::RockRatio`, the old shear stress at masked vertices or edges is set to zero first,
+as the variational stress kernels take it.
+Counterpart of [`rotate_stress!`](@ref), and the step that hands the rotated stress to the
+next Stokes solve. The resulting grid stress is also kept in `τ_particles` as the reference
+of the next FLIP update in `rotate_stress!`.
 """
 function stress2grid!(
-        stokes, τ_particles::JustRelax.StressParticles{backend}, particles
+        stokes, τ_particles::JustRelax.StressParticles{backend}, particles, ϕ = nothing
     ) where {backend}
     stress2grid!(
         stokes,
         normal_stress(τ_particles)...,
         shear_stress(τ_particles)...,
-        particles,
+        particles;
+        ϕ,
     )
     # reference for the FLIP update in `rotate_stress!`
     foreach((ref, τ) -> ref .= τ, grid_stress(τ_particles), reference_stress(stokes.τ_o, τ_particles))
@@ -203,20 +210,19 @@ end
 @inline reference_stress(τ, ::JustRelax.StressParticles{B, 3}) where {B} =
     (τ.xx, τ.yy, τ.zz, τ.yz_c, τ.xz_c, τ.xy_c)
 
-function stress2grid!(stokes, pτxx, pτyy, pτxy, particles)
+function stress2grid!(stokes, pτxx, pτyy, pτxy, particles; ϕ = nothing)
     # normal components
     particle2centroid!(stokes.τ_o.xx, pτxx, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
     particle2centroid!(stokes.τ_o.yy, pτyy, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
-    particle2centroid!(stokes.τ_o.xy_c, pτxy, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
     # shear components
-    particle2grid!(stokes.τ_o.xx_v, pτxx, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
-    particle2grid!(stokes.τ_o.yy_v, pτyy, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
     particle2grid!(stokes.τ_o.xy, pτxy, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
+    zero_masked_shear!(stokes.τ_o, ϕ)
+    shear2center!(stokes.τ_o)
 
     return nothing
 end
 
-function stress2grid!(stokes, pτxx, pτyy, pτzz, pτyz, pτxz, pτxy, particles)
+function stress2grid!(stokes, pτxx, pτyy, pτzz, pτyz, pτxz, pτxy, particles; ϕ = nothing)
     # normal components
     particle2centroid!(stokes.τ_o.xx, pτxx, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
     particle2centroid!(stokes.τ_o.yy, pτyy, particles; ghost_1 = false, ghost_2 = false, ghost_3 = false)
@@ -238,7 +244,28 @@ function stress2grid!(stokes, pτxx, pτyy, pτzz, pτyz, pτxz, pτxy, particle
         stokes.τ_o.xz_c,
         stokes.τ_o.xy_c,
     )
+    zero_masked_shear!(stokes.τ_o, ϕ)
+    shear2center!(stokes.τ_o)
 
+    return nothing
+end
+
+zero_masked_shear!(τ, ::Nothing) = nothing
+function zero_masked_shear!(τ, ϕ::JustRelax.RockRatio)
+    @parallel (@idx size(τ.xx) .+ 1) zero_masked_shear!(shear_components(τ), ϕ)
+    return nothing
+end
+
+@parallel_indices (I...) function zero_masked_shear!(shear::NTuple{1}, ϕ)
+    valid_stress(ϕ, Val(:vertex), I...) || (shear[1][I...] = zero(eltype(shear[1])))
+    return nothing
+end
+
+@parallel_indices (I...) function zero_masked_shear!(shear::NTuple{3}, ϕ)
+    yz, xz, xy = shear
+    all(I .≤ size(yz)) && !valid_stress(ϕ, Val(:yz), I...) && (yz[I...] = zero(eltype(yz)))
+    all(I .≤ size(xz)) && !valid_stress(ϕ, Val(:xz), I...) && (xz[I...] = zero(eltype(xz)))
+    all(I .≤ size(xy)) && !valid_stress(ϕ, Val(:xy), I...) && (xy[I...] = zero(eltype(xy)))
     return nothing
 end
 

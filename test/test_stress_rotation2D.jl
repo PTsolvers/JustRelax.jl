@@ -85,6 +85,9 @@ active_values(p, particles) = Array(p.data)[Array(particles.index.data)]
         @test Array(JustRelax.grid_stress(pτ)[1]) == Array(stokes.τ_o.xx)
         @test Array(JustRelax.grid_stress(pτ)[2]) == Array(stokes.τ_o.yy)
         @test Array(JustRelax.grid_stress(pτ)[3]) == Array(stokes.τ_o.xy)
+        # the center shear history is the mean of the vertex history
+        xy = Array(stokes.τ_o.xy)
+        @test Array(stokes.τ_o.xy_c) ≈ [(xy[i, j] + xy[i + 1, j] + xy[i, j + 1] + xy[i + 1, j + 1]) / 4 for i in 1:ni[1], j in 1:ni[2]]
 
         # the solve changes the grid stress by a uniform increment, without vorticity
         Δτ = (0.1, -0.2, 0.3)

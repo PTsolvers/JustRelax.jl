@@ -236,6 +236,7 @@ function _solve_DYREL!(
     mode_compliance = flow_bcs.free_surface ? zero(eltype(dyrel.ηb)) : volumetric_compliance_total(dyrel.ηb, weightP)
     # reciprocal viscosity for the 3D edge harmonic means; the stress kernel keeps it current
     η_inv = inv.(stokes.viscosity.η)
+    τ_trial = trial_buffers(stokes)
 
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : (similar(stokes.viscosity.η), similar(stokes.viscosity.ηv))
@@ -260,7 +261,7 @@ function _solve_DYREL!(
             @timed_section timer "stress" begin
                 # compute deviatoric stress, refresh τII viscosity, and assemble θc = γ_eff·RP + ΔPψ in one pass
                 linear_viscosity || foreach(copyto!, η_previous, (stokes.viscosity.η, stokes.viscosity.ηv))
-                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_PH, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv)
+                compute_stress_viscosity_DYREL!(dim, τ_trial, stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_PH, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; η_inv)
                 errη = linear_viscosity ? zero(ϵ) : max(
                         viscosity_residual(stokes.viscosity.η, η_previous[1], viscosity_relaxation, weightη[1]),
                         viscosity_residual(stokes.viscosity.ηv, η_previous[2], viscosity_relaxation, weightη[2]),
@@ -343,9 +344,9 @@ function _solve_DYREL!(
                             # Two calls with a literal `Val` keep the keyword call statically dispatched.
                             trial_pressure!(P_trial, stokes, dyrel.γ_eff, flow_bcs, dim)
                             if iszero(iter % nout) || itPT > iterMax_DR
-                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; P_trial, η_inv, diagnostics = Val(true))
+                                compute_stress_viscosity_DYREL!(dim, τ_trial, stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; P_trial, η_inv, diagnostics = Val(true))
                             else
-                                compute_stress_viscosity_DYREL!(stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; P_trial, η_inv, diagnostics = Val(false))
+                                compute_stress_viscosity_DYREL!(dim, τ_trial, stokes, θc, dyrel.γ_eff, rheology, phase_ratios, λ_relaxation_DR, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity; P_trial, η_inv, diagnostics = Val(false))
                             end
                         end
                         @timed_section timer "halo exchange" update_stress_halo!(stokes, dim, linear_viscosity)
@@ -460,6 +461,8 @@ function _solve_DYREL!(
     compute_vorticity!(stokes, _di, ni, dim)
 
     update_shear_halo!(stokes.ε, stokes.ε_pl, stokes.Δε)
+    # the outermost vertices or edges of a rank hold multipliers from one-sided stencils
+    update_halo_synced!(dyrel_vertex_λ_tuple(stokes, dim)...)
 
     shear2center!(stokes.ε)
     shear2center!(stokes.ε_pl)
@@ -470,7 +473,8 @@ function _solve_DYREL!(
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
-    copy_stress_vertices!(stokes, dim)
+    # center shear old stress: mean of the old stress at the vertices or edges that own it
+    shear2center!(stokes.τ_o)
 
     solve_end!(timer, solve_section, () -> @synchronize, converged, iter)
 
@@ -598,9 +602,10 @@ function update_stress_halo!(stokes::JustRelax.StokesArrays, ::Val{3}, _linear_v
 end
 
 # The DYREL iterations launch their kernels with `@parallel_async`. ImplicitGlobalGrid exchanges
-# halos on its own streams, so the kernels must finish first. A rank without neighbors has
-# nothing to exchange and skips both.
+# halos on its own streams, so the kernels must finish first. A rank without neighbors, or a
+# run without a global grid, has nothing to exchange and skips both.
 function update_halo_synced!(A...)
+    ImplicitGlobalGrid.grid_is_initialized() || return nothing
     any(!=(MPI.PROC_NULL), ImplicitGlobalGrid.global_grid().neighbors) || return nothing
     @synchronize
     update_halo!(A...)
@@ -675,15 +680,4 @@ viscosity_outgrew_bound(η::Tuple, η_bound::Tuple) = any(map(viscosity_outgrew_
 function compute_λminV!(fields, residuals, residuals0, weights, ni)
     @parallel (@idx ni) compute_dV!(fields.dV, fields.dVdτ, fields.βV, fields.dτV)
     return masked_λminV(fields.dV, residuals, residuals0, weights)
-end
-
-function copy_stress_vertices!(stokes::JustRelax.StokesArrays, ::Val{2})
-    stokes.τ_o.xx_v .= stokes.τ.xx_v
-    return stokes.τ_o.yy_v .= stokes.τ.yy_v
-end
-
-function copy_stress_vertices!(stokes::JustRelax.StokesArrays, ::Val{3})
-    stokes.τ_o.xx_v .= stokes.τ.xx_v
-    stokes.τ_o.yy_v .= stokes.τ.yy_v
-    return stokes.τ_o.zz_v .= stokes.τ.zz_v
 end

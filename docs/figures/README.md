@@ -37,3 +37,4 @@ they read on both the light and the dark site theme.
 | `tikz/bc_free_surface.tex` | `assets/bc_free_surface.svg` | `man/boundary_conditions.md` |
 | `tikz/rock_ratio_locations.tex` | `assets/rock_ratio_locations.svg` | `man/variational_stokes.md` |
 | `tikz/variational_surface_elimination.tex` | `assets/variational_surface_elimination.svg` | `man/variational_stokes.md` |
+| `makie/field_interpolations.jl` | `assets/field_interpolations_*.svg` | `man/field_interpolations.md` |

@@ -451,37 +451,45 @@ const no_flux_bc = (left = false, right = false, front = false, back = false, bo
         dt_sh = 0.25
         stokes = StokesArrays(backend, ni)
         c = CartesianIndices(ni)
-        τ = ntuple(n -> [sin(0.7i + 0.2j * n - 0.3k) / n for (i, j, k) in Tuple.(c)], 6)
+        # normal components at the centers; shear components on the edges that own them:
+        # yz (nx, ny+1, nz+1), xz (nx+1, ny, nz+1), xy (nx+1, ny+1, nz)
+        sizes = (ni, ni, ni, (nx, ny + 1, nz + 1), (nx + 1, ny, nz + 1), (nx + 1, ny + 1, nz))
+        τ = ntuple(n -> [sin(0.7i + 0.2j * n - 0.3k) / n for (i, j, k) in Tuple.(CartesianIndices(sizes[n]))], 6)
         τo = ntuple(n -> 0.8 .* τ[n] .+ 0.05 * (-1)^n, 6)
         εn = ntuple(n -> [0.6 * sin(0.3i * n + 0.9j - 0.2k) for (i, j, k) in Tuple.(c)], 3)
-        # edge-staggered shear strain rates: yz (nx, ny+1, nz+1), xz (nx+1, ny, nz+1), xy (nx+1, ny+1, nz)
         ε_yz = [0.4 * cos(0.7i + 0.35j - k) for i in 1:nx, j in 1:(ny + 1), k in 1:(nz + 1)]
         ε_xz = [0.3 * sin(0.5i - 0.6j + 0.9k) for i in 1:(nx + 1), j in 1:ny, k in 1:(nz + 1)]
         ε_xy = [0.35 * cos(0.2i + j + 0.4k) for i in 1:(nx + 1), j in 1:(ny + 1), k in 1:nz]
-        foreach(copyto!, (stokes.τ.xx, stokes.τ.yy, stokes.τ.zz, stokes.τ.yz_c, stokes.τ.xz_c, stokes.τ.xy_c), τ)
-        foreach(copyto!, (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.zz, stokes.τ_o.yz_c, stokes.τ_o.xz_c, stokes.τ_o.xy_c), τo)
-        foreach(copyto!, (stokes.ε.xx, stokes.ε.yy, stokes.ε.zz, stokes.ε.yz, stokes.ε.xz, stokes.ε.xy), (εn..., ε_yz, ε_xz, ε_xy))
+        ε = (εn..., ε_yz, ε_xz, ε_xy)
+        foreach(copyto!, (stokes.τ.xx, stokes.τ.yy, stokes.τ.zz, stokes.τ.yz, stokes.τ.xz, stokes.τ.xy), τ)
+        foreach(copyto!, (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.zz, stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy), τo)
+        foreach(copyto!, (stokes.ε.xx, stokes.ε.yy, stokes.ε.zz, stokes.ε.yz, stokes.ε.xz, stokes.ε.xy), ε)
+        φe = ntuple(n -> [0.5 + 0.5 * cos(0.6i - 0.9j * n + 0.4k) for (i, j, k) in Tuple.(CartesianIndices(sizes[n + 3]))], 3)
+        foreach((A, φ) -> set_ratios!(A, permutedims(cat(φ, 1 .- φ; dims = 4), (4, 1, 2, 3))), (phase_ratios.yz, phase_ratios.xz, phase_ratios.xy), φe)
 
-        # each edge component is averaged over the four edges bounding the cell
-        ε_c = (
-            εn...,
-            [0.25 * (ε_yz[i, j, k] + ε_yz[i, j + 1, k] + ε_yz[i, j, k + 1] + ε_yz[i, j + 1, k + 1]) for (i, j, k) in Tuple.(c)],
-            [0.25 * (ε_xz[i, j, k] + ε_xz[i + 1, j, k] + ε_xz[i, j, k + 1] + ε_xz[i + 1, j, k + 1]) for (i, j, k) in Tuple.(c)],
-            [0.25 * (ε_xy[i, j, k] + ε_xy[i + 1, j, k] + ε_xy[i, j + 1, k] + ε_xy[i + 1, j + 1, k]) for (i, j, k) in Tuple.(c)],
-        )
-        # τ:ε with the off-diagonal components counted twice
-        work(Gc, I) = sum((n > 3 ? 2 : 1) * τ[n][I] * (ε_c[n][I] - 0.5 * (τ[n][I] - τo[n][I]) / (Gc * dt_sh)) for n in 1:6)
+        dissipation(n, G, I...) = τ[n][I...] * (ε[n][I...] - 0.5 * (τ[n][I...] - τo[n][I...]) / (G * dt_sh))
+        # the four edges of each shear component that bound the cell
+        owners(n, i, j, k) = n == 4 ? ((i, j, k), (i, j + 1, k), (i, j, k + 1), (i, j + 1, k + 1)) :
+            n == 5 ? ((i, j, k), (i + 1, j, k), (i, j, k + 1), (i + 1, j, k + 1)) :
+            ((i, j, k), (i + 1, j, k), (i, j + 1, k), (i + 1, j + 1, k))
+        # normal components at the center; each shear component is the mean over its four edges
+        # of each edge's own 2 τ (ε̇ - ε̇_el), with the shear modulus of that edge
+        work(Gc, Ge, I) = sum(dissipation(n, Gc, Tuple(I)...) for n in 1:3) +
+            sum(sum(2 * dissipation(n, Ge(n, o...), o...) for o in owners(n, Tuple(I)...)) / 4 for n in 4:6)
 
         thermal = ThermalArrays(backend, ni)
         compute_shear_heating!(thermal, stokes, rheo_sh[1], dt_sh)
-        expected = [max(0.0, Χ[1] * work(G[1], I)) for I in c]
+        expected = [max(0.0, Χ[1] * work(G[1], (_...) -> G[1], I)) for I in c]
         @test any(iszero, expected) && any(>(0), expected)
         @test Array(thermal.shear_heating) ≈ expected
 
         compute_shear_heating!(thermal, stokes, phase_ratios, rheo_sh, dt_sh)
         Gmix = φ1 .* G[1] .+ (1 .- φ1) .* G[2]
         Χmix = φ1 .* Χ[1] .+ (1 .- φ1) .* Χ[2]
-        @test Array(thermal.shear_heating) ≈ [max(0.0, Χmix[I] * work(Gmix[I], I)) for I in c]
+        Ge(n, I...) = φe[n - 3][I...] * G[1] + (1 - φe[n - 3][I...]) * G[2]
+        expected_mix = [max(0.0, Χmix[I] * work(Gmix[I], Ge, I)) for I in c]
+        @test any(iszero, expected_mix) && any(>(0), expected_mix)
+        @test Array(thermal.shear_heating) ≈ expected_mix
     end
 
     @testset "flux on a non-uniform grid uses the local center spacing" begin

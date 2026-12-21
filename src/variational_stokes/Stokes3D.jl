@@ -116,6 +116,8 @@ function _solve_VS!(
     λv_yz = @zeros(size(stokes.τ.yz)...)
     λv_xz = @zeros(size(stokes.τ.xz)...)
     λv_xy = @zeros(size(stokes.τ.xy)...)
+    τ_trial = trial_buffers(stokes)
+    η_inv = similar(stokes.viscosity.η)
 
     wtime0 = 0.0
     ητ = deepcopy(η)
@@ -169,6 +171,11 @@ function _solve_VS!(
                 relaxation = viscosity_relaxation,
             )
 
+            # edge viscosity: harmonic mean of the four cells around the edge
+            @. η_inv = inv(stokes.viscosity.η)
+            compute_trial_stress!(τ_trial, stokes, η_inv, rheology, phase_ratios, dt, ϕ, air_phase)
+            # the cells next to the rank boundary read the edge trial stress
+            update_halo!(τ_trial.yz, τ_trial.xz, τ_trial.xy)
             # Fixed 256-thread blocks avoid heuristic rounding above the GPU kernel limit.
             foreach(STRESS_PASSES_3D) do pass
                 @parallel (@idx ni .+ 1) cld.(ni .+ 1, (32, 8, 1)) (32, 8, 1) update_stresses_center_vertex!(
@@ -179,8 +186,7 @@ function _solve_VS!(
                     stokes.ε_vol_pl,
                     @tensor_center(stokes.τ),
                     (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-                    @tensor_center(stokes.τ_o),
-                    (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
+                    τ_trial,
                     θ,
                     stokes.P,
                     fluid_pressure(args, stokes.P),
@@ -273,6 +279,8 @@ function _solve_VS!(
 
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     stokes.λ .= λ
+    # the outermost edges of a rank hold multipliers from one-sided stencils
+    update_halo!(λv_yz, λv_xz, λv_xy)
     stokes.λv_yz .= λv_yz
     stokes.λv_xz .= λv_xz
     stokes.λv_xy .= λv_xy
@@ -280,6 +288,8 @@ function _solve_VS!(
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
+    # center shear old stress: mean of the old stress at the vertices or edges that own it
+    shear2center!(stokes.τ_o)
 
     return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
 end

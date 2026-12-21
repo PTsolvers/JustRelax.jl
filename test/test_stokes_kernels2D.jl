@@ -108,16 +108,6 @@ end
         dτ = JR2.compute_stress_increment(τ, τo, η, ε, _Gdt, dτ_r)
         @test all(τ .+ dτ .≈ pt_step.(τ, τo, ε, η, G, dt, θ))
 
-        # strain-increment form: Δε = ε dt with the kernel's rescaled pseudo-time step
-        dτ_r_inc = inv(θ * dt + η / G + dt)
-        Δε = ε .* dt
-        for k in 1:3
-            dτk = JR2.compute_stress_increment(τ[k], τo[k], η, Δε[k], inv(G), dτ_r_inc, dt)
-            @test τ[k] + dτk ≈ pt_step(τ[k], τo[k], ε[k], η, G, dt, θ)
-        end
-        dτ = JR2.compute_stress_increment(τ, τo, η, Δε, inv(G), dτ_r_inc, dt)
-        @test all(τ .+ dτ .≈ pt_step.(τ, τo, ε, η, G, dt, θ))
-
         # trial stress and its plane-strain invariant
         dτ, τII_trial = JR2.compute_stress_increment_and_trial(τ, τo, η, ε, _Gdt, dτ_r)
         τ_trial = pt_step.(τ, τo, ε, η, G, dt, θ)
@@ -397,11 +387,11 @@ end
     # pure-phase cells in a checkerboard-like pattern; vertices carry their own pattern
     w_c = [Float64(isodd(i + 2j)) for i in 1:nx, j in 1:ny]
     w_v = [Float64(isodd(i * j)) for i in 1:(nx + 1), j in 1:(ny + 1)]
+    # vertex viscosity, evaluated at the vertex rather than averaged from the cells
+    η_v = [1.0 + 0.4 * cos(i + 2j) for i in 1:(nx + 1), j in 1:(ny + 1)]
 
-    function check_dp_state(τ, λ, Pc, εpl, εij, τo, η, G, K, dt, C, ϕ, ψ, ηvp, P, plastic)
-        ε_ve = εij .+ τo ./ (2G * dt)
-        ηe = ηve(η, G, dt)
-        τM = 2ηe .* ε_ve
+    # state of a location whose visco-elastic trial stress is τM, with η_ve = ηe
+    function check_dp_trial(τ, λ, Pc, εpl, τM, ηe, K, dt, C, ϕ, ψ, ηvp, P, plastic)
         yields = plastic && τII_ps(τM...) > C * cosd(ϕ) + P * sind(ϕ)
         if yields
             τII = τII_ps(τ...)
@@ -409,7 +399,7 @@ end
             @test Pc ≈ P + K * dt * λ * sind(ψ)
             @test τII ≈ C * cosd(ϕ) + Pc * sind(ϕ) + ηvp * λ
             @test all(τ ./ τII .≈ τM ./ τII_ps(τM...))
-            @test all(isapprox.(εpl, ε_ve .- τ ./ (2ηe); atol = 1.0e-12))
+            @test all(isapprox.(εpl, (τM .- τ) ./ (2ηe); atol = 1.0e-12))
             @test τII_ps(εpl...) ≈ λ / 2
         else
             @test λ == 0
@@ -419,6 +409,8 @@ end
         end
         return yields
     end
+    check_dp_state(τ, λ, Pc, εpl, εij, τo, η, G, K, dt, C, ϕ, ψ, ηvp, P, plastic) =
+        check_dp_trial(τ, λ, Pc, εpl, maxwell.(εij, τo, η, G, dt), ηve(η, G, dt), K, dt, C, ϕ, ψ, ηvp, P, plastic)
 
     @testset "compute_τ_nonlinear! (single and multi phase)" begin
         for multiphase in (false, true)
@@ -470,44 +462,34 @@ end
 
     @testset "update_stresses_center_vertex_ps!" begin
         relλ = 0.5
-        function run_ps!(stokes, λ, λv, Pc, phase_ratios, rheology, n; increment = false)
+        function run_ps!(stokes, λ, λv, Pc, phase_ratios, rheology, n)
+            τ_trial = JR2K.trial_buffers(stokes)
+            JR2K.compute_trial_stress!(τ_trial, stokes, stokes.viscosity.ηv, rheology, phase_ratios, dt, nothing, 0)
             for _ in 1:n
-                if increment
-                    foreach(JR2K.STRESS_PASSES_2D) do pass
-                        @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
-                            pass,
-                            @strain(stokes), @strain_increment(stokes), @plastic_strain(stokes),
-                            stokes.EII_pl, stokes.ε_vol_pl,
-                            @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
-                            stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                            relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
-                        )
-                    end
-                else
-                    foreach(JR2K.STRESS_PASSES_2D) do pass
-                        @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
-                            pass,
-                            @strain(stokes), @plastic_strain(stokes),
-                            stokes.EII_pl, stokes.ε_vol_pl,
-                            @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
-                            stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                            relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
-                        )
-                    end
+                foreach(JR2K.STRESS_PASSES_2D) do pass
+                    @parallel (@idx ni .+ 1) JR2K.update_stresses_center_vertex_ps!(
+                        pass,
+                        @strain(stokes), @plastic_strain(stokes),
+                        stokes.EII_pl, stokes.ε_vol_pl,
+                        @tensor_center(stokes.τ), @tensor_vertex(stokes.τ), τ_trial,
+                        stokes.P, Pc, nothing, stokes.viscosity.η, stokes.viscosity.ηv, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                        relλ, dt, 0.0, rheology, phase_ratios.center, phase_ratios.vertex,
+                    )
                 end
             end
-            return nothing
+            return τ_trial
         end
         function setup_ps()
             stokes = StokesArrays(backend, ni)
             copyto!(stokes.ε.xx, εxx_c); copyto!(stokes.ε.yy, εyy_c); copyto!(stokes.ε.xy, εxy_v)
-            copyto!(stokes.Δε.xx, εxx_c .* dt); copyto!(stokes.Δε.yy, εyy_c .* dt); copyto!(stokes.Δε.xy, εxy_v .* dt)
             copyto!(stokes.τ_o.xx, τxx_o); copyto!(stokes.τ_o.yy, τyy_o)
             copyto!(stokes.τ_o.xy_c, τxy_oc); copyto!(stokes.τ_o.xy, τxy_ov)
             copyto!(stokes.P, P_c)
             copyto!(stokes.viscosity.η, η_c)
+            copyto!(stokes.viscosity.ηv, η_v)
             return stokes, @zeros(ni...), @zeros(ni .+ 1...), @zeros(ni...)
         end
+        material(phase1) = phase1 ? (G1, K1, C1, ϕ1, ψ1, ηvp1) : (G2, K2, C2, ϕ2, ψ2, ηvp2)
 
         for rheology in (rheo_pl, rheo_mix)
             plastic2 = rheology === rheo_pl
@@ -515,65 +497,47 @@ end
             stokes, λ, λv, Pc = setup_ps()
             run_ps!(stokes, λ, λv, Pc, phase_ratios, rheology, 80)
 
+            # trial stresses of the owned components: normal at centers, shear at vertices
+            Txx = [maxwell(εxx_c[i, j], τxx_o[i, j], η_c[i, j], material(w_c[i, j] == 1)[1], dt) for i in 1:nx, j in 1:ny]
+            Tyy = [maxwell(εyy_c[i, j], τyy_o[i, j], η_c[i, j], material(w_c[i, j] == 1)[1], dt) for i in 1:nx, j in 1:ny]
+            Txy = [maxwell(εxy_v[i, j], τxy_ov[i, j], η_v[i, j], material(w_v[i, j] == 1)[1], dt) for i in 1:(nx + 1), j in 1:(ny + 1)]
+
+            # centers: shear is the mean of the four vertex trial stresses
             τ_h = Array.(@tensor_center(stokes.τ))
             εpl_h = Array.((stokes.ε_pl.xx, stokes.ε_pl.yy))
             λ_h, Pc_h, εvol_h = Array(λ), Array(Pc), Array(stokes.ε_vol_pl)
             nyield = 0
             for j in 1:ny, i in 1:nx
                 phase1 = w_c[i, j] == 1
-                G, K, C, ϕ, ψ, ηvp = phase1 ? (G1, K1, C1, ϕ1, ψ1, ηvp1) : (G2, K2, C2, ϕ2, ψ2, ηvp2)
-                εij = (εxx_c[i, j], εyy_c[i, j], εxy_c[i, j])
-                τo = (τxx_o[i, j], τyy_o[i, j], τxy_oc[i, j])
+                G, K, C, ϕ, ψ, ηvp = material(phase1)
+                ηe = ηve(η_c[i, j], G, dt)
+                τM = (Txx[i, j], Tyy[i, j], cmean(Txy, i, j))
                 τij = getindex.(τ_h, i, j)
-                ε_ve = εij .+ τo ./ (2G * dt)
                 # normal plastic strain rates are stored at centers; xy lives on vertices
-                εpl = (εpl_h[1][i, j], εpl_h[2][i, j], ε_ve[3] - τij[3] / (2ηve(η_c[i, j], G, dt)))
-                y = check_dp_state(
-                    τij, λ_h[i, j], Pc_h[i, j], εpl, εij, τo,
-                    η_c[i, j], G, K, dt, C, ϕ, ψ, ηvp, P_c[i, j], phase1 || plastic2,
-                )
-                nyield += y
+                εpl = (εpl_h[1][i, j], εpl_h[2][i, j], (τM[3] - τij[3]) / (2ηe))
+                nyield += check_dp_trial(τij, λ_h[i, j], Pc_h[i, j], εpl, τM, ηe, K, dt, C, ϕ, ψ, ηvp, P_c[i, j], phase1 || plastic2)
                 # dilatant plastic flow: ε_vol_pl = -λ ∂Q/∂P = λ sinψ
                 @test εvol_h[i, j] ≈ λ_h[i, j] * sind(ψ) atol = 1.0e-14
             end
             @test 0 < nyield < nx * ny
 
-            # vertices: arithmetic means of P, normal strain rates and old normal stresses,
-            # harmonic mean of η, material from the vertex phase
-            τxy_h, λv_h, εplxy_h = Array(stokes.τ.xy), Array(λv), Array(stokes.ε_pl.xy)
+            # vertices: normal components are the mean of the four cell trial stresses; P is
+            # the arithmetic mean, η the vertex viscosity ηv, material from the vertex phase
+            τv_h = Array.(@tensor_vertex(stokes.τ))
+            λv_h, εplxy_h = Array(λv), Array(stokes.ε_pl.xy)
             nyield_v = 0
             for j in 1:(ny + 1), i in 1:(nx + 1)
                 phase1 = w_v[i, j] == 1
-                G, K, C, ϕ, ψ, ηvp = phase1 ? (G1, K1, C1, ϕ1, ψ1, ηvp1) : (G2, K2, C2, ϕ2, ψ2, ηvp2)
-                ηe = ηve(vharm(η_c, i, j), G, dt)
-                ε_ve = (vmean(εxx_c, i, j), vmean(εyy_c, i, j), εxy_v[i, j]) .+
-                    (vmean(τxx_o, i, j), vmean(τyy_o, i, j), τxy_ov[i, j]) ./ (2G * dt)
-                τM = 2ηe .* ε_ve
+                G, K, C, ϕ, ψ, ηvp = material(phase1)
+                ηe = ηve(η_v[i, j], G, dt)
+                τM = (vmean(Txx, i, j), vmean(Tyy, i, j), Txy[i, j])
+                τij = getindex.(τv_h, i, j)
+                εpl = ((τM[1] - τij[1]) / (2ηe), (τM[2] - τij[2]) / (2ηe), εplxy_h[i, j])
                 Pv = vmean(P_c, i, j)
-                if (phase1 || plastic2) && τII_ps(τM...) > C * cosd(ϕ) + Pv * sind(ϕ)
-                    nyield_v += 1
-                    λv_ij = λv_h[i, j]
-                    τII = τII_ps(τM...) * τxy_h[i, j] / τM[3]
-                    @test τII ≈ C * cosd(ϕ) + (Pv + K * dt * λv_ij * sind(ψ)) * sind(ϕ) + ηvp * λv_ij
-                    @test εplxy_h[i, j] ≈ ε_ve[3] - τxy_h[i, j] / (2ηe)
-                    @test εplxy_h[i, j] ≈ λv_ij * τM[3] / (2 * τII_ps(τM...))
-                else
-                    @test λv_h[i, j] == 0
-                    @test τxy_h[i, j] ≈ τM[3]
-                    @test εplxy_h[i, j] == 0
-                end
+                Pcv = Pv + K * dt * λv_h[i, j] * sind(ψ)
+                nyield_v += check_dp_trial(τij, λv_h[i, j], Pcv, εpl, τM, ηe, K, dt, C, ϕ, ψ, ηvp, Pv, phase1 || plastic2)
             end
             @test 0 < nyield_v < (nx + 1) * (ny + 1)
-
-            # the strain-increment kernel with Δε = ε dt is the same update
-            stokes2, λ2, λv2, Pc2 = setup_ps()
-            run_ps!(stokes2, λ2, λv2, Pc2, phase_ratios, rheology, 80; increment = true)
-            for (A, B) in zip(
-                    (@tensor_center(stokes.τ)..., stokes.τ.xy, λ, λv, Pc, stokes.ε_pl.xx, stokes.ε_pl.xy, stokes.ε_vol_pl, stokes.viscosity.η_vep),
-                    (@tensor_center(stokes2.τ)..., stokes2.τ.xy, λ2, λv2, Pc2, stokes2.ε_pl.xx, stokes2.ε_pl.xy, stokes2.ε_vol_pl, stokes2.viscosity.η_vep),
-                )
-                @test Array(A) ≈ Array(B) atol = 1.0e-13
-            end
         end
 
         # No launch reads an entry that another of its indices writes, so the result does not
@@ -582,22 +546,22 @@ end
             phase_ratios = two_phase_ratios(w_c, w_v)
             function state()
                 s = setup_ps()
-                run_ps!(s..., phase_ratios, rheo_pl, 3)
-                return s
+                τ_trial = run_ps!(s..., phase_ratios, rheo_pl, 3)
+                return (s..., τ_trial)
             end
-            function ps_pass!((stokes, λ, λv, Pc), pass, range)
+            function ps_pass!((stokes, λ, λv, Pc, τ_trial), pass, range)
                 @parallel range JR2K.update_stresses_center_vertex_ps!(
                     pass,
                     @strain(stokes), @plastic_strain(stokes),
                     stokes.EII_pl, stokes.ε_vol_pl,
-                    @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
-                    stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                    @tensor_center(stokes.τ), @tensor_vertex(stokes.τ), τ_trial,
+                    stokes.P, Pc, nothing, stokes.viscosity.η, stokes.viscosity.ηv, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
                     relλ, dt, 0.0, rheo_pl, phase_ratios.center, phase_ratios.vertex,
                 )
                 return nothing
             end
             written((stokes, λ, λv, Pc)) = (
-                @tensor_center(stokes.τ)..., stokes.τ.xy, stokes.τ.II, λ, λv, Pc,
+                @tensor_center(stokes.τ)..., @tensor_vertex(stokes.τ)..., stokes.τ.II, λ, λv, Pc,
                 stokes.ε_pl.xx, stokes.ε_pl.yy, stokes.ε_pl.xy, stokes.ε_vol_pl, stokes.viscosity.η_vep,
             )
             whole, split = state(), state()

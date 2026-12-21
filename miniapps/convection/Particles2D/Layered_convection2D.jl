@@ -147,8 +147,7 @@ function main2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", do_vtk = f
     thermal = ThermalArrays(backend, ni)
     # initialize thermal profile - Half space cooling
     @parallel (@idx ni) init_T!(thermal.T, xci[2], thick_air)
-    Ttop = thermal.T[1, end]
-    Tbot = thermal.T[1, 1]
+    Ttop, Tbot = extrema(@views thermal.T[2:(end - 1), 2:(end - 1)])
     thermal_bc = TemperatureBoundaryConditions(;
         no_flux = (left = true, right = true, top = false, bot = false),
         constant_value = (left = false, right = false, top = Ttop, bot = Tbot),
@@ -172,7 +171,7 @@ function main2D(igg; ar = 8, ny = 16, nx = ny * 8, figdir = "figs2D", do_vtk = f
 
     # PT coefficients for thermal diffusion
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 1.0e-2 / √2.1
+        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.9 / √2.1
     )
 
     # Boundary conditions

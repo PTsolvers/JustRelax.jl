@@ -12,6 +12,11 @@ equations are augmented with pseudo-time derivatives and relaxed to a fixed poin
 mutate their state container in place and return a named tuple of iteration counts and
 residual histories.
 
+The Stokes solvers (`solve!`, `solve_VariationalStokes!`, `solve_DYREL!`,
+`solve_VariationalDYREL!`) warn on rank 0 when they stop at their iteration limit without
+converging (`check_convergence`, `src/common.jl`); `allow_unconverged = false` throws an error
+instead. Their named tuple includes `converged`.
+
 ## Availability
 
 | Solver | 2D | 3D | GPU 2D | GPU 3D |
@@ -71,14 +76,15 @@ halo-exchanged once before the loop and after each viscosity update.
 Convergence is checked every `nout` iterations on
 
 ```
-errs = (‖Rx‖ / √((nx_g()-2)*(ny_g()-1)), ‖Ry‖ / √((nx_g()-1)*(ny_g()-2)), ‖RP‖ / √(nx_g()*ny_g()))
-err  = maximum(errs)
+err = max(maximum(rms.(R_momentum)) * lx / σ, rms(RP) * lx / V)
 ```
 
-with `‖·‖` a global (`norm_mpi`) L2 norm. The loop stops when `err/err_it1 < ϵ_rel` or
-`err < ϵ_abs`, both from `pt_stokes`, after at least `iterMin` iterations. Some methods
-normalize instead by the pressure range and `grid.max_li`; the linear methods use a
-`while iter < 2 || (...)` guard rather than `iterMin`.
+with `rms` a global root mean square over the updated entries (`masked_rms_mpi`), and the
+stress scale `σ` and velocity scale `V` from `residual_scales` (`src/Utils.jl`), which DYREL
+shares. The loop stops when `rel_err < ϵ_rel` or `err < ϵ_abs`, both from `pt_stokes`;
+`rel_err` keeps the scales of the first check, so it measures the drop of the residuals alone.
+The method with phase ratios runs at least `iterMin` iterations; the linear methods use a
+`while iter < 2 || (...)` guard instead.
 
 ## `solve_VariationalStokes!` — free surface via a rock-ratio mask
 
@@ -157,8 +163,10 @@ larger entries are offset by one to skip their ghost nodes.
 
 Solves `∂T/∂t = ∇·(K∇T)/ρCp + H`. Each iteration computes the damped fluxes `qT` scaled by
 `θr_dτ`, then advances `T` with the flux divergence and the source term scaled by `dτ_ρ`,
-applies `thermal_bcs!` and `update_halo!(thermal.T)`. Convergence is
-`norm_mpi(thermal.ResT) / √(prod(global grid size)) < pt_thermal.ϵ`.
+applies `thermal_bcs!` and `update_halo!(thermal.T)`. Every `nout` iterations, convergence
+compares `pt_thermal.ϵ` with the norm of `thermal.ResT` relative to the norm of the heating
+rate (flux divergence and sources), or stops when the updates reach the round-off of `T`.
+The returned `norm_ResT` holds this relative error.
 
 Passing `stokes` refreshes `thermal.adiabatic` before the loop; passing `phase` recomputes
 the PT coefficients from the local phase ratios each iteration. Shear heating comes from

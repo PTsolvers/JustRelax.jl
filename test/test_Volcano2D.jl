@@ -289,6 +289,7 @@ function main(li, origin, phases_GMG, T_GMG, igg; nx = 16, ny = 16, figdir = "fi
             igg;
             air_phase = air_phase,
             iterMax = 100.0e3,
+            allow_unconverged = false,
             nout = 2.0e3,
             free_surface = true,
             viscosity_cutoff = viscosity_cutoff,

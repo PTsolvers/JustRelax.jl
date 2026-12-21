@@ -449,6 +449,68 @@ function solve_flux_box(path, flux; prior_bc = nothing, ni = (8, 10), li = (1.0,
     return (; converged = out.norm_ResT[end] ≤ ϵ, gain, inflow)
 end
 
+# One time step of 0.1 L²/κ in a box of size L between T = Ttop and Ttop + ΔT, starting from the
+# conductive profile plus `amplitude * ΔT` times a decaying mode. Returns (T - Ttop) / ΔT.
+function solve_decaying_mode(path; L, ΔT, Ttop, k, ρCp0, amplitude = 1.0e-2, n = 16, ϵ = 1.0e-8)
+    ni = n, n
+    li = L, L
+    di = li ./ ni
+    dt = 0.1 * L^2 * ρCp0 / k
+    igg = IGG(init_global_grid(ni..., 1; init_MPI = !JustRelax.MPI.Initialized(), quiet = true)...)
+    grid = Geometry(ni, li)
+    thermal = ThermalArrays(backend, ni)
+    xg = ((0:(n + 1)) .- 0.5) ./ n
+    thermal.T .= PTArray(backend)([Ttop + ΔT * (1 - y + amplitude * cos(π * x) * sin(π * y)) for x in xg, y in xg])
+    bc = TemperatureBoundaryConditions(;
+        no_flux = (left = true, right = true, top = false, bot = false),
+        constant_value = (left = false, right = false, top = Ttop, bot = Ttop + ΔT),
+    )
+    thermal_bcs!(thermal, bc)
+    CFL = 0.95 / √2.1
+    properties, pt = if path === :precomputed
+        K, ρCp = @fill(k, ni...), @fill(ρCp0, ni...)
+        (K, ρCp), PTThermalCoeffs(backend, K, ρCp, dt, di, li; ϵ, CFL)
+    else
+        rheology = SetMaterialParams(;
+            Phase = 1,
+            Density = ConstantDensity(; ρ = 1.0),
+            HeatCapacity = ConstantHeatCapacity(; Cp = ρCp0),
+            Conductivity = ConstantConductivity(; k),
+        )
+        args = (; P = @zeros(ni...), T = thermal.T)
+        (rheology, args), PTThermalCoeffs(backend, rheology, args, dt, ni, di, li; ϵ, CFL)
+    end
+    out = heatdiffusion_PT!(
+        thermal, pt, bc, properties..., dt, grid; kwargs = (; igg, iterMax = 5.0e3, nout = 10, verbose = false)
+    )
+    finalize_global_grid(; finalize_MPI = false)
+    T = (Array(thermal.T)[2:(end - 1), 2:(end - 1)] .- Ttop) ./ ΔT
+    return (; T, iters = out.iter_count[end], converged = out.norm_ResT[end] ≤ ϵ)
+end
+
+@testset "heatdiffusion_PT! tolerance is independent of the units" begin
+    n, amplitude = 16, 1.0e-2
+    x = ((1:n) .- 0.5) ./ n
+    conductive = [1 - y for _ in x, y in x]
+    # damping of the mode by one backward Euler step on the discrete Laplacian
+    damping = 1 / (1 + 0.1 * 8n^2 * sin(π / 2n)^2)
+    expected = conductive .+ amplitude * damping .* [cos(π * xi) * sin(π * y) for xi in x, y in x]
+    nondimensional = (; L = 1.0, ΔT = 1.0, Ttop = 0.0, k = 1.0, ρCp0 = 1.0)
+    SI = (; L = 1.0e6, ΔT = 1.0e3, Ttop = 273.0, k = 5.0, ρCp0 = 5.0e6)
+    @testset "$path" for path in (:precomputed, :single_material)
+        for units in (nondimensional, SI)
+            (; T, converged) = @suppress solve_decaying_mode(path; units..., amplitude, n)
+            @test converged
+            @test T ≈ expected atol = 1.0e-9
+            # the steady conductive profile leaves only round-off to solve for
+            steady = @suppress solve_decaying_mode(path; units..., amplitude = 0.0, n)
+            @test steady.converged
+            @test steady.iters ≤ 500
+            @test steady.T ≈ conductive atol = 1.0e-11
+        end
+    end
+end
+
 @testset "heatdiffusion_PT! converges with a prescribed boundary flux" begin
     @suppress for path in (:precomputed, :single_material, :phase_ratios)
         fluxes = (

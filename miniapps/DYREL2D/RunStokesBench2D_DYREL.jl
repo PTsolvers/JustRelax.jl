@@ -8,7 +8,7 @@ nx, ny = 64, 64
 
 # :single for a single run model with nx, ny resolution
 # :multiple for a grid sensitivity error sweep (saves h/L2_vx/L2_vy/L2_p to a jld2
-# file next to the benchmark script, read by ../convergence_comparison_figure.jl)
+# file next to the benchmark script)
 runtype = :multiple
 
 if benchmark == :solcx
@@ -23,7 +23,7 @@ if benchmark == :solcx
             figdir = "SolCx_DYREL",
         )
     elseif runtype == :multiple
-        f = multiple_solCx_DYREL(; Δη = Δη, nrange = 4:6) # nx = ny = 2^nrange - 1
+        f = multiple_solCx_DYREL(; Δη = Δη, nrange = 4:6) # nx = ny = 2^nrange
     end
 
 elseif benchmark == :solkz
@@ -37,13 +37,13 @@ elseif benchmark == :solkz
             figdir = "SolKz_DYREL",
         )
     elseif runtype == :multiple
-        f = multiple_solKz_DYREL(; Δη = Δη, nrange = 4:9) # nx = ny = 2^nrange - 1
+        f = multiple_solKz_DYREL(; Δη = Δη, nrange = 4:9) # nx = ny = 2^nrange
     end
 
 elseif benchmark == :solvi
     include("solvi/SolVi_DYREL.jl")
 
-    Δη = 1.0e-3 # viscosity ratio between matrix and inclusion
+    Δη = 1.0e3  # viscosity ratio between inclusion and matrix
     rc = 0.2    # radius of the inclusion
     εbg = 1.0e0 # background strain rate
     lx, ly = 2.0e0, 2.0e0
@@ -54,7 +54,7 @@ elseif benchmark == :solvi
             figdir = "SolVi_DYREL",
         )
     elseif runtype == :multiple
-        f = multiple_solVi_DYREL(; Δη = Δη, lx = lx, ly = ly, rc = rc, εbg = εbg, nrange = 4:8) # nx = ny = 2^nrange - 1
+        f = multiple_solVi_DYREL(; Δη = Δη, lx = lx, ly = ly, rc = rc, εbg = εbg, nrange = 4:8) # nx = ny = 2^nrange
     end
 
 else

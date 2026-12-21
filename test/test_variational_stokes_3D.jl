@@ -87,7 +87,7 @@ function sinking_sphere(solver; n = 16, zsurf = Inf, no_slip_top = false, free_s
         out = if solver === :standard
             solve!(
                 stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, 1.0, igg;
-                kwargs = (; iterMax = 10.0e3, nout = 100, verbose = false)
+                kwargs = (; iterMax = 10.0e3, nout = 100, verbose = false, allow_unconverged = false)
             )
         else
             ϕ = RockRatio(backend, ni)
@@ -100,6 +100,7 @@ function sinking_sphere(solver; n = 16, zsurf = Inf, no_slip_top = false, free_s
             solve_VariationalStokes!(
                 stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, ϕ, rheology, args, 1.0, igg;
                 iterMax = 10.0e3, nout = 100, verbose = false, air_phase = isinf(zsurf) ? 0 : 3, free_surface,
+                allow_unconverged = false,
             )
         end
         return out, Array(stokes.V.Vz), stokes, phase_ratios

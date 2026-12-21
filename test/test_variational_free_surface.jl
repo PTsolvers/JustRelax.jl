@@ -104,7 +104,7 @@ function build(n, origin, rheology, phasefun)
     return (; ni, li, di, grid, phase_ratios, stokes, pt_stokes, ρg, args, ϕ, flow_bcs, rheology)
 end
 
-function solve!(m, igg; iterMax = 100.0e3)
+function solve!(m, igg)
     redirect_stdout(devnull) do
         compute_ρg!(m.ρg, m.phase_ratios, m.rheology, m.args)
         compute_viscosity!(m.stokes, m.phase_ratios, m.args, m.rheology, (1.0e-8, 1.0e8))
@@ -112,7 +112,8 @@ function solve!(m, igg; iterMax = 100.0e3)
             m.stokes, m.pt_stokes, m.grid, m.flow_bcs, m.ρg, m.phase_ratios, m.ϕ,
             m.rheology, m.args, 1.0, igg;
             air_phase = 1,
-            iterMax,
+            iterMax = 100.0e3,
+            allow_unconverged = false,
             iterMin = 10,
             nout = 2000,
             viscosity_cutoff = (1.0e-8, 1.0e8),
@@ -155,12 +156,13 @@ function rigid(igg, n, U, ω)
         ϕVy[i, j] > 0 && (vy0[i + 1, j] = ω * (xc[i] - XC0); my[i + 1, j] = true)
     end
     copyto!(Vx, PTArray(backend)(vx0)); copyto!(Vy, PTArray(backend)(vy0))
-    solve!(m, igg; iterMax = 5.0e3)
+    solve!(m, igg)
     vx, vy = Array(Vx), Array(Vy)
     den = dot(vx0[mx], vx0[mx]) + dot(vy0[my], vy0[my])
     retained = (dot(vx[mx], vx0[mx]) + dot(vy[my], vy0[my])) / den
     rel = sqrt(sum(abs2, vx[mx] .- vx0[mx]) + sum(abs2, vy[my] .- vy0[my])) / sqrt(den)
-    return retained, rel
+    τII = maximum(Array(m.stokes.τ.II)[Array(ϕ.center) .> 0])
+    return retained, rel, τII
 end
 
 # -------------------------------------------------------------- B: hydrostatic
@@ -193,12 +195,13 @@ end
 @testset "Variational Stokes free-surface verification" begin
 
     println("\n===== A. rigid-body invariance (n = 64) =====")
-    @printf("  %-14s %14s %14s\n", "motion", "retained", "rel. change")
+    @printf("  %-14s %14s %14s %14s\n", "motion", "retained", "rel. change", "max τII")
     for (lbl, U, ω) in (("translation", 1.0, 0.0), ("rotation", 0.0, 1.0))
-        r, c = at_resolution(igg -> rigid(igg, 64, U, ω), 64)
-        @printf("  %-14s %14.8f %14.2e\n", lbl, r, c)
+        r, c, τ = at_resolution(igg -> rigid(igg, 64, U, ω), 64)
+        @printf("  %-14s %14.8f %14.2e %14.2e\n", lbl, r, c, τ)
         @test r ≈ 1.0 atol = 1.0e-12
         @test c < 1.0e-12
+        @test τ < 1.0e-12
     end
 
     println("\n===== B. hydrostatic exactness: surface misplacement, in cells =====")

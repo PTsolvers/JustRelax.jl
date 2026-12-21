@@ -26,9 +26,9 @@ end
 #
 # A diagonal of exactly zero is a legitimate mask-boundary row that `isvalid_*` accepts but whose
 # neighbouring stress weights all vanish; it carries no coupling, so the identity is the right
-# preconditioner for it. A negative or non-finite diagonal is not legitimate — it means either a
-# degenerate viscosity sample or an FSSA term large enough to invert the row — and is propagated as
-# `NaN`, the same signal `free_surface_pseudotime` raises, rather than silently replaced by 1.
+# preconditioner for it. A negative or non-finite diagonal is not legitimate — it means a
+# degenerate viscosity sample, since the FSSA term is ≥ 0 — and is propagated as `NaN`, the same
+# signal `free_surface_pseudotime` raises, rather than silently replaced by 1.
 Base.@propagate_inbounds @inline function set_preconditioner!(D, λmaxV, diagonal, row_sum, i, j)
     if diagonal > zero(diagonal)
         D[i, j] = diagonal
@@ -221,13 +221,6 @@ end
 
 function Gershgorin_variational!(::Val{2}, dyrel, stokes, phases, ϕ, rheology, di, dt, ρg = nothing, θdt = dt; air_phase = 0)
     Gershgorin_Stokes2D_SchurComplement!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, phases, ϕ, rheology, di, dt, ρg, θdt; air_phase)
-    # At a rank seam the outermost vertex viscosity is evaluated from the clamped local cells, so
-    # the face rows next to it get a one-sided bound while the neighbor computes the same rows from the
-    # full stencil. Take them from the neighbor; otherwise the two copies of a shared face relax
-    # with different pseudo-time steps. Overlap-1 directions carry no halo and are skipped. A
-    # single rank has no seam, and its arrays need not match the global grid it initialized.
-    if ImplicitGlobalGrid.grid_is_initialized() && ImplicitGlobalGrid.global_grid().nprocs > 1 && !any(periodic_dims(stokes))
-        update_halo!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy)
-    end
+    exchange_seam_bounds!(dyrel.Dx, dyrel.Dy, dyrel.λmaxVx, dyrel.λmaxVy)
     return nothing
 end

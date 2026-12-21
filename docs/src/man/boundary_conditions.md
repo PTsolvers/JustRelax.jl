@@ -59,6 +59,11 @@ tangential velocity and, for no slip, zeroes the normal velocity on the wall. A
 free-slip face leaves the normal velocity on the wall as the caller set it, for
 example zero for a closed box or a background strain rate.
 
+Ghost cells on edges and corners belong to faces of two or three directions.
+Free-slip and periodic conditions are applied one direction at a time, first
+`bot`/`top`, then `front`/`back` in 3D, then `left`/`right`, so a later direction
+copies values the earlier ones have set.
+
 ![Ghost-node values at a left wall: free slip copies the interior tangential velocity into the ghost column, no slip copies it with the opposite sign and zeroes the normal velocity on the wall](../assets/bc_ghost_nodes.svg)
 
 *Free-slip and no-slip ghost values at the left face of the staggered grid.*
@@ -309,7 +314,8 @@ thermal_bcs!(thermal, thermal_bc)
 
 Use `constant_value` for fixed-temperature outer boundaries. These values are
 applied by `thermal_bcs!` through the ghost-cell relation
-`Tghost = 2 * Tboundary - Tinterior`.
+`Tghost = 2 * Tboundary - Tinterior`. Edge and corner ghost cells are filled in the
+same order of directions as for the [flow boundary conditions](@ref "Flow boundary conditions").
 
 ```julia
 thermal_bc = TemperatureBoundaryConditions(;

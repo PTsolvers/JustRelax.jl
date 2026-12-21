@@ -73,15 +73,15 @@ function VanKeken2D(ny = 32, nx = 32)
     igg = IGG(init_global_grid(nx, ny, 1; init_MPI = init_mpi)...)
 
     # Physical domain ------------------------------------
-    ly = 1            # domain length in y
-    lx = ly           # domain length in x
+    ly = 1.0          # domain length in y
+    lx = λ            # domain length in x
     ni = nx, ny       # number of cells
     li = lx, ly       # domain length in x- and y-
     di = @. li / ni   # grid step in x- and -y
     origin = 0.0, 0.0     # origin coordinates
     grid = Geometry(ni, li; origin = origin)
     (; xci, xvi) = grid # nodes at the center and vertices of the cells
-    dt = 1
+    dt = 1.0e-10
 
     # Physical properties using GeoParams ----------------
     rheology = (
@@ -103,7 +103,7 @@ function VanKeken2D(ny = 32, nx = 32)
     )
 
     # Initialize particles -------------------------------
-    nxcell, max_p, min_p = 40, 80, 20
+    nxcell, max_p, min_p = 20, 30, 10
     particles = init_particles(
         backend_JP, nxcell, max_p, min_p, grid.xi_vel...
     )
@@ -117,7 +117,6 @@ function VanKeken2D(ny = 32, nx = 32)
     # STOKES ---------------------------------------------
     # Allocate arrays needed for every Stokes problem
     stokes = StokesArrays(backend, ni)
-    pt_stokes = PTStokesCoeffs(li, di; r = 1.0e0, ϵ_rel = 1.0e-8, CFL = 1 / √2.1)
 
     # Buoyancy forces
     ρg = @zeros(ni...), @zeros(ni...)
@@ -135,49 +134,46 @@ function VanKeken2D(ny = 32, nx = 32)
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
 
-    # Buffer arrays to compute velocity rms
-    Vx_v = @zeros(ni .+ 1...)
-    Vy_v = @zeros(ni .+ 1...)
-
-    # Time loop
-    t, it = 0.0, 0
-    tmax = 0.5e3
-    nt = 500
+    # Time loop, past the first peak of Vrms
+    t = 0.0
+    tmax = 300
     Urms = Float64[]
     trms = Float64[]
-    sizehint!(Urms, 100000)
-    sizehint!(trms, 100000)
-    local iters, Urms
+    converged = true
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8)
 
-    while it < nt
+    while t < tmax
+
+        compute_ρg!(ρg[2], phase_ratios, rheology, args)
 
         # Stokes solver ----------------
-        iters = solve!(
+        iters = solve_DYREL!(
             stokes,
-            pt_stokes,
-            grid,
-            flow_bcs,
             ρg,
+            dyrel,
+            flow_bcs,
             phase_ratios,
             rheology,
             args,
+            grid,
             dt,
             igg;
-            kwargs = (
-                iterMax = 10.0e3,
-                nout = 50,
+            kwargs = (;
+                verbose_PH = false,
+                verbose_DR = false,
+                linear_viscosity = true,
                 viscosity_cutoff = (-Inf, Inf),
             )
         )
-        dt = compute_dt(stokes, di) / 10
+        converged &= iters.converged
+        dt = compute_dt(stokes, di) * 0.8
         # ------------------------------
 
         # Compute U rms ---------------
         Urms_it = let
-            # velocity2vertex!(Vx_v, Vy_v, stokes.V.Vx, stokes.V.Vy; ghost_nodes=true)
-            velocity2vertex!(Vx_v, Vy_v, stokes.V.Vx, stokes.V.Vy)
-            @. Vx_v .= hypot.(Vx_v, Vy_v) # we reuse Vx_v to store the velocity magnitude
-            sum(Vx_v .^ 2) * prod(di) |> sqrt
+            # trapezoidal average on the faces; the wall-normal velocity is zero on the end faces
+            Vx, Vy = Array(stokes.V.Vx)[:, 2:(end - 1)], Array(stokes.V.Vy)[2:(end - 1), :]
+            sqrt((sum(abs2, Vx) + sum(abs2, Vy)) / prod(ni))
         end
         push!(Urms, Urms_it)
         push!(trms, t)
@@ -192,17 +188,17 @@ function VanKeken2D(ny = 32, nx = 32)
         # update phase ratios
         update_phase_ratios!(phase_ratios, particles, pPhases)
 
-        @show it += 1
         t += dt
     end
 
-    return iters, Urms
+    return converged, trms, Urms
 end
 
 @testset "VanKeken" begin
-    @suppress begin
-        iters, Urms = VanKeken2D()
-        @test passed = iters.err_evo1[end] < 1.0e-4
-        @test all(<(1.0e-2), Urms)
-    end
+    converged, trms, Urms = @suppress VanKeken2D()
+    @test converged
+    # first peak of Vrms; the random initial particle positions move it by about 2% between runs
+    Urms_peak, ipeak = findmax(Urms)
+    @test Urms_peak ≈ 3.33e-3 rtol = 5.0e-2
+    @test trms[ipeak] ≈ 239.0 rtol = 5.0e-2
 end

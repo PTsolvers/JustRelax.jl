@@ -136,7 +136,7 @@ end
                 solve_VariationalStokes!(
                     stokes, pt, grid, bcs, ρg, phase, ϕ, rheology, args, 1.0, igg;
                     surface_pressure = load, free_surface = field_load,
-                    iterMax = 10_000, nout = 100, verbose = false,
+                    iterMax = 10_000, nout = 100, verbose = false, allow_unconverged = false,
                 )
             end
             @test result.iter < 10_000

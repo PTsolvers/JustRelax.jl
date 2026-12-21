@@ -25,9 +25,10 @@ file is named, the Julia function is in `src/Utils.jl`.
 | `ownedHi`, `ownedLo` | `owned_range` inside `owned_cells` |
 | `norm_trim_tiles_iff` | `norm_trim` in `_solve_VariationalDYREL!`, `src/DYREL/solver_VS.jl` |
 | `valueScale lo hi` | `masked_value_scale` |
-| `stressScale c τ P n ϵ` | `stress_scale(τII_max, σ_ref, lx_dx, ϵ)`, `c = 10eps`, `P` = `σ_ref` |
-| `velocityScale c v P lx η ϵ` | `continuity_velocity_scale` |
+| `stressScale c τ P n ϵ` | `stress_scale(τ_max, max(σ_ref, σ_visc), lx_dx, ϵ)`, `c = 10eps`, `P` = `max(σ_ref, σ_visc)` |
+| `velocityScale c v P lx n η ϵ` | `continuity_velocity_scale` |
 | `nextRef r τ P` | the update of `σ_ref` in `residual_scales` |
+| `viscousStress η v dx` | one cell of `masked_viscous_velocity(η, V, weightP) * lx_dx / lx` (`σ_visc`) |
 | `stokesError` | `stokes_error` (APT solvers) |
 | `dyrelError` | `err` from `errV` and `errPt` in `_solve_DYREL!` and `_solve_VariationalDYREL!` |
 | `dyrelConverged` | the convergence test `err < ϵ` of both DYREL solvers |
@@ -185,13 +186,14 @@ theorem viscosity_residual_decomposition :
 /-- `masked_value_scale(mask, A)` from the extrema `lo ≤ hi`. -/
 noncomputable def valueScale (lo hi : ℝ) : ℝ := if lo ≤ hi then max (hi - lo) (max |hi| |lo|) else 0
 
-/-- `stress_scale(τII_max, σ_ref, lx_dx, ϵ)` with `c = 10eps` (the finiteness check omitted). -/
+/-- `stress_scale(τ_max, σ_ref, lx_dx, ϵ)` with `c = 10eps` (the finiteness check omitted); `τ` is
+`stress_component_maximum`, any nonnegative stress. -/
 noncomputable def stressScale (c τ P n ϵ : ℝ) : ℝ :=
   if max τ (min 1 (c / ϵ * n) * P) = 0 then 1 else max τ (min 1 (c / ϵ * n) * P)
 
-/-- `continuity_velocity_scale(Vscale, σ_ref, lx, η_max, ϵ)`. -/
-noncomputable def velocityScale (c v P lx η ϵ : ℝ) : ℝ :=
-  if max v (min 1 (c / ϵ) * P * lx / η) = 0 then 1 else max v (min 1 (c / ϵ) * P * lx / η)
+/-- `continuity_velocity_scale(Vscale, σ_ref, lx, lx_dx, η_max, ϵ)`. -/
+noncomputable def velocityScale (c v P lx n η ϵ : ℝ) : ℝ :=
+  if max v (min 1 (c / ϵ * n) * P * lx / η) = 0 then 1 else max v (min 1 (c / ϵ * n) * P * lx / η)
 
 /-- The `iszero(σ)` fallback of `stress_scale` is unreachable for a positive reference, however
 small: the floor is positive. -/
@@ -202,7 +204,7 @@ theorem stressScale_pos {c τ P n ϵ : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ) (hn : 0 
   have hpos : 0 < max τ (min 1 (c / ϵ * n) * P) := lt_of_lt_of_le hf (le_max_right _ _)
   unfold stressScale; rw [ite_eq_right hpos.ne']; exact ⟨rfl, hpos⟩
 
-/-- Stress units: `stress_scale` is homogeneous of degree one in `(τII, Pspan)`. -/
+/-- Stress units: `stress_scale` is homogeneous of degree one in `(τ_max, Pspan)`. -/
 theorem stressScale_homogeneous {c τ P n ϵ k : ℝ} (hk : 0 < k)
     (h0 : max τ (min 1 (c / ϵ * n) * P) ≠ 0) :
     stressScale c (k * τ) (k * P) n ϵ = k * stressScale c τ P n ϵ := by
@@ -218,7 +220,7 @@ theorem stressScale_homogeneous_of_ref {c τ P n ϵ k : ℝ} (hc : 0 < c) (hϵ :
   have h := stressScale_pos hc hϵ hn hτ hP
   exact stressScale_homogeneous hk (h.1 ▸ h.2.ne')
 
-/-- The floor reference `σ_ref ← max(σ_ref, τII_max, Pspan)` of `residual_scales`. -/
+/-- The floor reference `σ_ref ← max(σ_ref, τ_max, Pspan)` of `residual_scales`. -/
 noncomputable def nextRef (r τ P : ℝ) : ℝ := max r (max τ P)
 
 /-- The reference never decreases during a solve. -/
@@ -235,15 +237,55 @@ theorem stressScale_floor {c τ R n ϵ : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ) (hn : 
     (hR : 0 < R) : min 1 (c / ϵ * n) * R ≤ stressScale c τ R n ϵ := by
   rw [(stressScale_pos hc hϵ hn hτ hR).1]; exact le_max_right _ _
 
+/-- The viscous stress `η·|V|/dx` of one cell, the operand of `σ_visc` in `residual_scales`. -/
+noncomputable def viscousStress (η v dx : ℝ) : ℝ := η * |v| / dx
+
+/-- Stress units: the viscous stress moves by `ks` (the viscosity carries `ks · kT`, the velocity
+`kL / kT`, the spacing `kL`). -/
+theorem viscousStress_homogeneous {η v dx ks kL kT : ℝ} (hL : 0 < kL) (hT : 0 < kT)
+    (hdx : dx ≠ 0) :
+    viscousStress (ks * kT * η) (kL / kT * v) (kL * dx) = ks * viscousStress η v dx := by
+  unfold viscousStress; rw [abs_mul, abs_of_pos (div_pos hL hT)]; field_simp
+
+/-- A stress-free motion (`τ_max = 0`) with a positive viscous stress has the stress scale of its
+floor reference `max(σ_ref, σ_visc)`, not the `iszero` fallback. -/
+theorem stressScale_viscous {c R σv n ϵ : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ) (hn : 0 < n)
+    (hv : 0 < σv) : stressScale c 0 (max R σv) n ϵ = min 1 (c / ϵ * n) * max R σv ∧
+      0 < stressScale c 0 (max R σv) n ϵ := by
+  have hP : 0 < max R σv := lt_max_of_lt_right hv
+  have h := stressScale_pos hc hϵ hn le_rfl hP
+  have hf : 0 ≤ min 1 (c / ϵ * n) * max R σv :=
+    mul_nonneg (le_min zero_le_one (by positivity)) hP.le
+  exact ⟨by rw [h.1, max_eq_right hf], h.2⟩
+
+/-- Stress units: the stress scale with the floor reference `max(σ_ref, σ_visc)` moves with the
+stress unit. -/
+theorem stressScale_homogeneous_viscous {c τ R σv n ϵ k : ℝ} (hc : 0 < c) (hϵ : 0 < ϵ)
+    (hn : 0 < n) (hτ : 0 ≤ τ) (hv : 0 < σv) (hk : 0 < k) :
+    stressScale c (k * τ) (max (k * R) (k * σv)) n ϵ = k * stressScale c τ (max R σv) n ϵ := by
+  rw [← mul_max_of_nonneg _ _ hk.le]
+  exact stressScale_homogeneous_of_ref hc hϵ hn hτ (lt_max_of_lt_right hv) hk
+
+/-- A stress-free rigid motion with a momentum residual of roundoff `e·σ_visc/dx` (`e` the
+machine epsilon, `c = 10e`) has the dimensionless momentum error `ϵ/10` while the floor factor
+`10e/ϵ·lx/dx` is below one: the roundoff residual passes the test `err < ϵ`. -/
+theorem rigid_roundoff_error {e ϵ σv lx dx : ℝ} (he : 0 < e) (hϵ : 0 < ϵ) (hv : 0 < σv)
+    (hlx : 0 < lx) (hdx : 0 < dx) (hf : 10 * e / ϵ * (lx / dx) ≤ 1) :
+    e * σv / dx * lx / stressScale (10 * e) 0 σv (lx / dx) ϵ = ϵ / 10 := by
+  have h := (stressScale_pos (c := 10 * e) (by positivity) hϵ (div_pos hlx hdx) le_rfl hv).1
+  have hpos : 0 ≤ min 1 (10 * e / ϵ * (lx / dx)) * σv :=
+    mul_nonneg (le_min zero_le_one (by positivity)) hv.le
+  rw [h, max_eq_right hpos, min_eq_right hf]; field_simp
+
 /-- Velocity units: with stress unit `ks`, length unit `kL`, time unit `kT`, the velocity scale
 moves by `kL / kT` (the viscosity carries `ks · kT`). -/
-theorem velocityScale_homogeneous {c v P lx η ϵ ks kL kT : ℝ} (hs : 0 < ks) (hL : 0 < kL)
-    (hT : 0 < kT) (hη : η ≠ 0) (h0 : max v (min 1 (c / ϵ) * P * lx / η) ≠ 0) :
-    velocityScale c (kL / kT * v) (ks * P) (kL * lx) (ks * kT * η) ϵ =
-      kL / kT * velocityScale c v P lx η ϵ := by
+theorem velocityScale_homogeneous {c v P lx n η ϵ ks kL kT : ℝ} (hs : 0 < ks) (hL : 0 < kL)
+    (hT : 0 < kT) (hη : η ≠ 0) (h0 : max v (min 1 (c / ϵ * n) * P * lx / η) ≠ 0) :
+    velocityScale c (kL / kT * v) (ks * P) (kL * lx) n (ks * kT * η) ϵ =
+      kL / kT * velocityScale c v P lx n η ϵ := by
   have hk : 0 < kL / kT := div_pos hL hT
-  have e : max (kL / kT * v) (min 1 (c / ϵ) * (ks * P) * (kL * lx) / (ks * kT * η)) =
-      kL / kT * max v (min 1 (c / ϵ) * P * lx / η) := by
+  have e : max (kL / kT * v) (min 1 (c / ϵ * n) * (ks * P) * (kL * lx) / (ks * kT * η)) =
+      kL / kT * max v (min 1 (c / ϵ * n) * P * lx / η) := by
     rw [mul_max_of_nonneg _ _ hk.le]; congr 1; field_simp
   unfold velocityScale; rw [e, ite_eq_right h0, ite_eq_right (mul_ne_zero hk.ne' h0)]
 

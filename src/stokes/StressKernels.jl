@@ -50,7 +50,7 @@ end
     end
 
     if all((i, j) .≤ size(τxy))
-        ηij = av(η)
+        ηij = av_wall(η, clamped_indices(size(η), i, j)...)
         dτ_r = compute_dτ_r(θ_dτ, ηij, _Gdt)
         Δτxy = compute_stress_increment(τxy[i, j], 0.0e0, ηij, εxy[i, j], _Gdt, dτ_r)
         τxy[i, j] += Δτxy
@@ -78,7 +78,7 @@ end
     end
 
     if all((i, j) .≤ size(τxy))
-        ηij = av(η)
+        ηij = av_wall(η, clamped_indices(size(η), i, j)...)
         _Gdt = inv(av(G) * dt)
         dτ_r = compute_dτ_r(θ_dτ, ηij, _Gdt)
         Δτxy = compute_stress_increment(
@@ -196,7 +196,7 @@ end
         end
         # Compute τ_xy
         if all((i, j, k) .≤ size(τxy))
-            ηij = av_xy(η)
+            ηij = av_wall_xy(η, clamped_indices(size(η), i, j, k)...)
             _Gdt = inv(av_xy(G) * dt)
             dτ_r = compute_dτ_r(θ_dτ, ηij, _Gdt)
             Δτxy = compute_stress_increment(
@@ -206,7 +206,7 @@ end
         end
         # Compute τ_xz
         if all((i, j, k) .≤ size(τxz))
-            ηij = av_xz(η)
+            ηij = av_wall_xz(η, clamped_indices(size(η), i, j, k)...)
             _Gdt = inv(av_xz(G) * dt)
             dτ_r = compute_dτ_r(θ_dτ, ηij, _Gdt)
             Δτxz = compute_stress_increment(
@@ -216,7 +216,7 @@ end
         end
         # Compute τ_yz
         if all((i, j, k) .≤ size(τyz))
-            ηij = av_yz(η)
+            ηij = av_wall_yz(η, clamped_indices(size(η), i, j, k)...)
             _Gdt = inv(av_yz(G) * dt)
             dτ_r = compute_dτ_r(θ_dτ, ηij, _Gdt)
             Δτyz = compute_stress_increment(
@@ -294,7 +294,7 @@ end
 
     # plastic volumetric change K * dt * sinϕ * sinψ
     K = get_bulk_modulus(rheology[1])
-    volume = isinf(K) ? 0.0 : K * dt * sinϕ * sinψ
+    volume = isinf(K * dt) ? 0.0 : K * dt * sinϕ * sinψ
     plastic_parameters = (; is_pl, C, sinϕ, cosϕ, η_reg, volume)
 
     if has_tensile_cap(rheology, 1)
@@ -309,7 +309,7 @@ end
         )
         # ε_vol_pl = -λ dQ/dP = λ sinψ, the rate the augmented pressure below is built from
         ε_vol_pl[I...] = λ[I...] * sinψ
-        θ[I...] = P[I...] + (isinf(K) ? 0.0 : K * dt * ε_vol_pl[I...])
+        θ[I...] = P[I...] + (isinf(K * dt) ? 0.0 : K * dt * ε_vol_pl[I...])
     end
 
     return nothing
@@ -348,7 +348,7 @@ end
 
     # plastic volumetric change K * dt * sinϕ * sinψ
     K = fn_ratio(get_bulk_modulus, rheology, phase)
-    volume = isinf(K) ? 0.0 : K * dt * sinϕ * sinψ
+    volume = isinf(K * dt) ? 0.0 : K * dt * sinϕ * sinψ
     plastic_parameters = (; is_pl, C, sinϕ, cosϕ, η_reg, volume)
 
     if has_tensile_cap(rheology, phase)
@@ -361,7 +361,7 @@ end
         _compute_τ_nonlinear!(
             τ, τII, τ_old, ε, ε_pl, P, Pf, ηij, η_vep, λ, dτ_r, _Gdt, plastic_parameters, I...
         )
-        @inbounds θ[I...] = P[I...] + (isinf(K) ? 0.0 : K * dt * λ[I...] * sinψ)
+        @inbounds θ[I...] = P[I...] + (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * sinψ)
     end
 
     return nothing
@@ -562,31 +562,57 @@ Base.@propagate_inbounds @inline function av_clamped_xy(A, i0, j0, k0, ic, jc, k
     return 0.25 * (A[i0, j0, kc] + A[ic, j0, kc] + A[i0, jc, kc] + A[ic, jc, kc])
 end
 
-Base.@propagate_inbounds @inline function harm_clamped_yz(A, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (1 / A[ic, j0, k0] + 1 / A[ic, jc, k0] + 1 / A[ic, j0, kc] + 1 / A[ic, jc, kc])
+# Harmonic means of the reciprocals `A_inv = 1 ./ A`, with `A` extrapolated log-linearly by half a
+# cell onto the edges that lie on a wall, where the clamped indices of the two sides coincide.
+# Clamping alone samples the viscosity half a cell inside the wall; where it varies along the wall
+# normal, the pressure in the cells along the edges of the box then does not converge.
+Base.@propagate_inbounds @inline harm_inv_clamped_yz(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    4 / wall_sum((j, k) -> A_inv[ic, j, k], j0, jc, k0, kc, size(A_inv, 2), size(A_inv, 3))
+
+Base.@propagate_inbounds @inline harm_inv_clamped_xz(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    4 / wall_sum((i, k) -> A_inv[i, jc, k], i0, ic, k0, kc, size(A_inv, 1), size(A_inv, 3))
+
+Base.@propagate_inbounds @inline harm_inv_clamped_xy(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    4 / wall_sum((i, j) -> A_inv[i, j, kc], i0, ic, j0, jc, size(A_inv, 1), size(A_inv, 2))
+
+# Sum of `a` over the four cells around an edge, each extrapolated to the walls the edge lies on
+@inline function wall_sum(a::F, p0, pc, q0, qc, np, nq) where {F}
+    (p0 == pc || q0 == qc) || return a(p0, q0) + a(pc, q0) + a(p0, qc) + a(pc, qc)
+    at(p, q) = a(p, q) * wall_factor(p -> a(p, q), p0, pc, np) * wall_factor(q -> a(p, q), q0, qc, nq)
+    return at(p0, q0) + at(pc, q0) + at(p0, qc) + at(pc, qc)
 end
 
-Base.@propagate_inbounds @inline function harm_clamped_xz(A, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (1 / A[i0, jc, k0] + 1 / A[ic, jc, k0] + 1 / A[i0, jc, kc] + 1 / A[ic, jc, kc])
+# Factor that takes `a` from the center of the wall cell `c` to the wall. The slope is the smaller
+# one of the two nearest cell pairs, and zero if their signs differ, so that a material jump next
+# to the wall is not extrapolated.
+@inline function wall_factor(a::F, c0, c, n) where {F}
+    T = typeof(a(c))
+    (c0 == c && n > 2) || return one(T)
+    s = ifelse(c == 1, 1, -1)
+    r1, r2 = a(c) / a(c + s), a(c + s) / a(c + 2s)
+    (r1 - 1) * (r2 - 1) > 0 || return one(T)
+    return sqrt(r1 > 1 ? min(r1, r2) : max(r1, r2))
 end
 
-Base.@propagate_inbounds @inline function harm_clamped_xy(A, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (1 / A[i0, j0, kc] + 1 / A[ic, j0, kc] + 1 / A[i0, jc, kc] + 1 / A[ic, jc, kc])
+# `1 ./ A` evaluated on access
+struct Reciprocal{T}
+    A::T
 end
+Base.@propagate_inbounds Base.getindex(R::Reciprocal, I::Vararg{Integer, N}) where {N} = 1 / R.A[I...]
+Base.size(R::Reciprocal, d) = size(R.A, d)
 
-# The same harmonic means from stored reciprocals `A_inv = 1 ./ A`: one division instead of five,
-# and bitwise equal to the above because the reciprocals and the summation order are the same.
-Base.@propagate_inbounds @inline function harm_inv_clamped_yz(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (A_inv[ic, j0, k0] + A_inv[ic, jc, k0] + A_inv[ic, j0, kc] + A_inv[ic, jc, kc])
-end
+# Harmonic means of `A`, extrapolated to the walls like `harm_inv_clamped_*`
+Base.@propagate_inbounds @inline harm_clamped_yz(A, I::Vararg{Integer, N}) where {N} = harm_inv_clamped_yz(Reciprocal(A), I...)
+Base.@propagate_inbounds @inline harm_clamped_xz(A, I::Vararg{Integer, N}) where {N} = harm_inv_clamped_xz(Reciprocal(A), I...)
+Base.@propagate_inbounds @inline harm_clamped_xy(A, I::Vararg{Integer, N}) where {N} = harm_inv_clamped_xy(Reciprocal(A), I...)
 
-Base.@propagate_inbounds @inline function harm_inv_clamped_xz(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (A_inv[i0, jc, k0] + A_inv[ic, jc, k0] + A_inv[i0, jc, kc] + A_inv[ic, jc, kc])
-end
-
-Base.@propagate_inbounds @inline function harm_inv_clamped_xy(A_inv, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N}
-    return 4 / (A_inv[i0, j0, kc] + A_inv[ic, j0, kc] + A_inv[i0, jc, kc] + A_inv[ic, jc, kc])
-end
+# Arithmetic means of `A`, extrapolated to the walls in the same way
+Base.@propagate_inbounds @inline av_wall_yz(A, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    wall_sum((j, k) -> A[ic, j, k], j0, jc, k0, kc, size(A, 2), size(A, 3)) / 4
+Base.@propagate_inbounds @inline av_wall_xz(A, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    wall_sum((i, k) -> A[i, jc, k], i0, ic, k0, kc, size(A, 1), size(A, 3)) / 4
+Base.@propagate_inbounds @inline av_wall_xy(A, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, N}) where {N} =
+    wall_sum((i, j) -> A[i, j, kc], i0, ic, j0, jc, size(A, 1), size(A, 2)) / 4
 
 # Averages of one shear component onto the edge of another. Along the directions in which
 # both edges sit on vertices, or the averaged component sits on vertices, the raw indices
@@ -911,7 +937,7 @@ const STRESS_PASSES_3D = (Val(:yz), Val(:xz), Val(:xy), Val(:center))
         end
         η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
         # augmented pressure: -K dt λ dQdP  (≡ K dt λ sinψ for DP)
-        Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
     end
 
     return nothing
@@ -1048,7 +1074,7 @@ end
         end
         @inbounds τII[I...] = τII_ij
         @inbounds η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
-        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
     end
 
     return nothing
@@ -1189,7 +1215,7 @@ end
 
         @inbounds τII[I...] = τII_ij
         @inbounds η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
-        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
     end
 
     return nothing
@@ -1214,6 +1240,9 @@ Base.@propagate_inbounds @inline function av_clamped(A, i0, j0, ic, jc)
     return 0.25 * (A[i0, j0] + A[ic, jc] + A[i0, jc] + A[ic, j0])
 end
 
-Base.@propagate_inbounds @inline function harm_clamped(A, i0, j0, ic, jc)
-    return 4 / (1 / A[i0, j0] + 1 / A[ic, jc] + 1 / A[i0, jc] + 1 / A[ic, j0])
-end
+# Harmonic and arithmetic means of `A`, extrapolated to the walls by `wall_sum`
+Base.@propagate_inbounds @inline harm_clamped(A, i0, j0, ic, jc) =
+    4 / wall_sum((i, j) -> 1 / A[i, j], i0, ic, j0, jc, size(A, 1), size(A, 2))
+
+Base.@propagate_inbounds @inline av_wall(A, i0, j0, ic, jc) =
+    wall_sum((i, j) -> A[i, j], i0, ic, j0, jc, size(A, 1), size(A, 2)) / 4

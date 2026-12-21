@@ -65,11 +65,12 @@ function rheology(f; at_rest)
     end
 end
 
-# Runs the time steps `steps`, each `(dt, εbg, f)` in base units, and returns the iteration count
-# and convergence flag and residual of every step and the last pressure increment per unit base time. With
+# Runs the time steps `steps`, each `(dt, εbg, f)` in base units, and returns the iteration count,
+# convergence flag and residual of every step, and the last pressure increment per unit base time. With
 # `pseudo_transient`, the steps use the pseudo-transient solver in place of DYREL. With `dirty`,
-# the `DYREL` object carries momentum and damping as if an earlier call had used it.
-function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_transient = false, dirty = false, iterMax_PH = 1.0e3)
+# the `DYREL` object carries momentum and damping as if an earlier call had used it. `options` are
+# passed on to the solver.
+function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_transient = false, dirty = false, options = (;))
     ni = (nx, nx)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
     (; xci, xvi) = grid
@@ -114,19 +115,19 @@ function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_tra
         out = if pseudo_transient
             solve!(
                 stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheo, args, dt * f, igg;
-                kwargs = (; verbose = false, iterMax = 50.0e3, nout = 100, viscosity_cutoff = (-Inf, Inf)),
+                kwargs = (; verbose = false, iterMax = 50.0e3, nout = 100, viscosity_cutoff = (-Inf, Inf), options...),
             )
         else
             solve_DYREL!(
                 stokes, ρg, dyrel, flow_bcs, phase_ratios, rheo, args, grid, dt * f, igg;
                 kwargs = (;
-                    verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, iterMax_PH, nout = 50, rel_drop = 0.5,
-                    linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
+                    verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, nout = 50, rel_drop = 0.5,
+                    linear_viscosity = true, viscosity_cutoff = (-Inf, Inf), options...,
                 )
             )
         end
         push!(iters, out.iter)
-        push!(converged, pseudo_transient ? out.iter < 50.0e3 : out.converged)
+        push!(converged, out.converged)
         push!(errs, pseudo_transient ? NaN : out.err)
         ΔP_dt = (Array(stokes.P) .- P0) ./ dt
     end
@@ -134,6 +135,44 @@ function run_steps(igg, steps; ϵ = 1.0e-6, at_rest = false, nx = 32, pseudo_tra
 end
 
 relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
+
+# Isoviscous square block, 100 km wide and 100 kg/m³ denser than the matrix, sinking in a
+# 500 km free-slip box, in SI units. The initial pressure ρg·|y| is set cell by cell, so it
+# jumps at the block edges and the pressure has to be corrected by the outer iterations.
+# Returns the maximum velocity and the maximum divergence times the box length over it.
+function sinking_block(igg, nx; ϵ)
+    ni = (nx, nx)
+    ly = 500.0e3
+    grid = Geometry(ni, (ly, ly); origin = (-ly / 2, -ly))
+    (; xci, xvi) = grid
+    phase_ratios = PhaseRatios(backend_JP, 2, ni)
+    init_phases!(phase_ratios, xci, xvi, GGU.Rectangle((0.0, -100.0e3), 100.0e3, 100.0e3))
+    rheology = ntuple(Val(2)) do i
+        SetMaterialParams(;
+            Phase = i, Density = ConstantDensity(; ρ = 3.2e3 + 100 * (i - 1)), Gravity = ConstantGravity(; g = 9.81),
+            CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0e21),)),
+        )
+    end
+    stokes = StokesArrays(backend, ni)
+    ρg = @zeros(ni...), @zeros(ni...)
+    args = (; T = @ones(ni .+ 2...), P = stokes.P, dt = 1.0)
+    compute_ρg!(ρg[2], phase_ratios, rheology, args)
+    stokes.P .= ρg[2] .* abs.(PTArray(backend)([y for _ in 1:nx, y in xci[2]]))
+    compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
+    flow_bcs = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true))
+    flow_bcs!(stokes, flow_bcs)
+    update_halo!(@velocity(stokes)...)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, 1.0; ϵ)
+    out = solve_DYREL!(
+        stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, 1.0, igg;
+        kwargs = (;
+            verbose_PH = false, verbose_DR = false, iterMax = 50.0e3, nout = 10, rel_drop = 1.0e-2,
+            viscosity_relaxation = 1, viscosity_cutoff = (-Inf, Inf),
+        )
+    )
+    Vmax = max(maximum(abs, Array(stokes.V.Vx)), maximum(abs, Array(stokes.V.Vy)))
+    return (; out.converged, Vmax, div = maximum(abs, Array(stokes.∇V)) * ly / Vmax)
+end
 
 @testset "DYREL convergence test" begin
     igg = IGG(init_global_grid(32, 32, 1; init_MPI = !JustRelax.MPI.Initialized())...)
@@ -178,17 +217,12 @@ relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
         @test b.Vx == a.Vx
     end
 
-    @testset "unconverged solve warns" begin
-        r = @test_logs (:warn, r"without meeting ϵ") match_mode = :any run_steps(igg, steps[1:1]; iterMax_PH = 1)
-        @test !r.converged[1]
-    end
-
     # A solve that stops at a limit reports the residual of the fields it returns. With
     # iterMax_PH = 0 the solve only measures the residual of the initial fields; one pass then
     # lowers it, which a residual taken at the start of that pass would not show.
     @testset "unconverged solve reports the final residual" begin
-        r0 = @suppress run_steps(igg, steps[1:1]; iterMax_PH = 0)
-        r1 = @suppress run_steps(igg, steps[1:1]; iterMax_PH = 1)
+        r0 = @suppress run_steps(igg, steps[1:1]; options = (; iterMax_PH = 0))
+        r1 = @suppress run_steps(igg, steps[1:1]; options = (; iterMax_PH = 1))
         @test r0.iters[1] == 0
         @test r1.iters[1] > 0
         @test !r1.converged[1]
@@ -202,6 +236,29 @@ relerr(A, B) = maximum(abs, A .- B) / maximum(abs, B)
         @test maximum(abs, r.Vx) < 1.0e-6
         # the floor of the inner tolerance ends each inner solve on a round-off residual
         @test r.iters[1] < 10.0e3
+    end
+
+    # velocities of order 1e-9 m/s: the continuity residual is tiny in absolute terms and
+    # the stopping test must still enforce incompressibility
+    @testset "isoviscous sinking block in SI units" begin
+        r = @suppress sinking_block(igg, 32; ϵ = 1.0e-6)
+        @test r.converged
+        # maximum velocity of this setup solved with ϵ = 1e-9
+        @test r.Vmax ≈ 8.7498062658e-10 rtol = 1.0e-3
+        @test r.div < 1.0e-4
+    end
+
+    @testset "iteration limit" begin
+        # one Powell-Hestenes pass, or one residual check, cannot meet the tolerance
+        for (pseudo_transient, cap) in ((false, (; iterMax_PH = 1)), (true, (; iterMax = 100)))
+            @test_throws "did not converge" @suppress run_steps(
+                igg, steps[1:1]; pseudo_transient, options = (; cap..., allow_unconverged = false)
+            )
+            r = @test_logs (:warn, r"did not converge") match_mode = :any run_steps(
+                igg, steps[1:1]; pseudo_transient, options = cap
+            )
+            @test !r.converged[1]
+        end
     end
 
     finalize_global_grid(; finalize_MPI = false)

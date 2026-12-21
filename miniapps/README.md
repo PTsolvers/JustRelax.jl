@@ -19,8 +19,8 @@ Add `-p n` or an MPI launcher for the `_MPI` variants.
 Three of these scripts are also the source of documentation pages, generated
 with Literate.jl by `docs/make.jl`:
 `benchmarks/thermal_diffusion/diffusion/diffusion2D_periodic.jl`,
-`benchmarks/stokes2D/shear_band/ShearBand2D.jl`, and
-`benchmarks/stokes2D/Blankenbach2D/Benchmark2D_sgd.jl`. Edits to them change
+`DYREL2D/shear_band/ShearBand2D_DYREL.jl`, and
+`DYREL2D/Blankenbach2D/Benchmark2D_DYREL.jl`. Edits to them change
 the corresponding page.
 
 ## `benchmarks/stokes2D/` — 2D Stokes flow benchmarks
@@ -31,14 +31,17 @@ the corresponding page.
 - `RunStokesBench2D.jl` — entry point that dispatches across the 2D Stokes benchmark suite.
 - `StickyAirSubduction/` — subduction with a sticky-air free surface (`Subduction2D.jl`,
   `VariationalSubduction2D.jl` with variational free-surface stabilization; rheology files alongside).
-- `VanKeken/VanKeken.jl` — Van Keken et al. subduction benchmark.
+- `VanKeken/VanKeken.jl` — van Keken et al. (1997) thermochemical Rayleigh-Taylor benchmark.
 - `Volcano2D/` — caldera/volcano collapse (`Caldera2D.jl`, `Caldera2D_DYREL.jl`; setup and rheology alongside).
+- `bending_beam/BendingBeam2D_DYREL.jl` — viscoelastic beam bending under gravity and recovering once gravity is removed (Keller et al., 2013), with DYREL: beam-tip deflection against time.
 - `elastic_buildup/` — viscoelastic stress build-up under constant strain rate,
   with and without phases (`Elastic_BuildUp.jl`, `Elastic_BuildUp_phases_incompressible.jl`).
 - `free_surface_stabilization/` — free-surface stabilization schemes: Crameri et al.
   benchmark (`Crameri2D.jl`), Rayleigh-Taylor instability (`RayleighTaylor2D.jl` and a
   variational-Stokes variant), and a plume rising to a free surface (`PlumeFreeSurface_2D.jl`
   and a variational-Stokes variant).
+- `polydiapirs/Polydiapirs_DYREL.jl` — polydiapirism, a three-layer Rayleigh-Taylor instability
+  (Weinberg & Schmeling, 1992), with DYREL and particles; `aspect_vrms.dat` holds the ASPECT Vrms curve.
 - `shear_band/` — localized shear band formation: Drucker-Prager (`ShearBand2D.jl`),
   Drucker-Prager cap (`ShearBand2D_DPCap.jl`), power-law rheology (`ShearBand2D_PowerLaw.jl`),
   strain softening (`ShearBand2D_softening.jl`), MPI (`ShearBand2D_MPI.jl`), variational
@@ -48,18 +51,22 @@ the corresponding page.
   `Shearheating2D_Plitho.jl`; rheology in `Shearheating_rheology.jl`).
 - `sinking_block/` — dense block sinking through a viscous medium (`SinkingBlock2D.jl`,
   and a WENO5-advection variant).
+- `slab_detachment/SlabDetachment2D_DYREL.jl` — Schmalholz (2011) slab detachment with DYREL: necking width of a power-law slab against time.
+- `tosi/Tosi2D_DYREL.jl` — Tosi et al. (2015) viscoplastic thermal convection, cases 1 and 2, solved with DYREL; steady-state diagnostics vs published values.
 - `solcx/`, `solkz/`, `solvi/` — SolCx, SolKz, SolVi analytical Stokes solutions used
-  as convergence benchmarks (each folder has the driver, the analytical `_solution.jl`,
-  and a `viz*.jl` plotting script; `SolViEl.jl` adds elasticity).
+  as convergence benchmarks (each folder has the solver script
+  and a `viz*.jl` script with the analytical solution, error norms, and plots; `SolViEl.jl` adds elasticity).
 
 ## `benchmarks/stokes3D/` — 3D Stokes flow benchmarks
 
 - `RunStokesBench3D.jl` — entry point that dispatches across the 3D Stokes benchmark suite.
 - `StickyAirSubduction/Subduction3D.jl` — 3D sticky-air subduction (setup/rheology alongside).
 - `burstedde/Burstedde.jl` — Burstedde manufactured-solution benchmark (with `vizBurstedde.jl`).
+- `nsinker/NSinker_DYREL.jl` — NSinker solver-robustness test with DYREL: dense, viscous spheres in a no-slip unit cube; iterations vs viscosity contrast.
 - `shear_band/` — 3D shear localization (`ShearBand3D.jl`, MPI variant, and `MultipleInclusions3D.jl`).
 - `shear_heating/Shearheating3D.jl` — 3D shear heating (rheology in `Shearheating_rheology.jl`).
 - `solvi/SolVi3D.jl` — 3D SolVi analytical benchmark (with `vizSolVi3D.jl`).
+- `stokes_law/StokesLaw_DYREL.jl` — sphere sinking in a free-slip box with DYREL, compared with Stokes' law and its wall correction.
 - `taylor_green/TaylorGreen.jl` — 3D Taylor-Green vortex benchmark (with `vizTaylorGreen.jl`).
 
 ## `benchmarks/thermal_diffusion/diffusion/` — pure heat diffusion
@@ -103,15 +110,24 @@ instead of manually-tuned pseudo-transient parameters (see the "Self-tuned APT
 solver" docs page).
 
 - `StickyAirSubduction/` — sticky-air subduction (`Subduction2D.jl` and DYREL/non-dimensionalized variants; setup/rheology alongside).
+- `Blankenbach2D/Benchmark2D_DYREL.jl` — Blankenbach et al. (1989) case 1a, Nusselt number and Vrms vs resolution.
 - `convection/` — layered convection with DYREL (`GlobalConvection2D_DYREL_refined.jl`,
   `Layered_convection2D_DYREL.jl`, `Layered_convection2D_DYREL_refined.jl`; rheology in
   `Layered_rheology.jl`/`GlobalConvection_rheology.jl`).
+- `convection_onset/ConvectionOnset_DYREL.jl` — onset of convection: Vrms growth rate and critical Rayleigh number compared with linear stability.
+- `donea_huerta/DoneaHuerta_DYREL.jl` — Donea & Huerta manufactured solution with a resolution sweep.
+- `mms/MMS_DYREL.jl` — manufactured solution with variable viscosity and a volumetric source.
+- `channel_flow/PowerLawChannel_DYREL.jl` — power-law flow in a periodic channel against the analytical velocity profile.
+- `variable_viscosity/VariableViscosity_DYREL.jl` — layered flow and viscosity grooves, two analytical solutions with a prescribed viscosity.
+- `rayleigh_taylor/RayleighTaylorRamberg_DYREL.jl` — Rayleigh-Taylor growth rate compared with Ramberg (1968).
 - `shear_band/` — shear localization with DYREL (`ShearBand2D_DYREL.jl`, MPI and
   simple-shear-periodic variants, power-law variant).
 - `shear_heating/Shearheating2D_DYREL.jl` — shear heating with DYREL (rheology in `Shearheating_rheology.jl`).
+- `free_surface_stabilization/` — free-surface models, including `Crameri2D_DYREL.jl`, cases 1 and 2 of Crameri et al. (2012).
 - `sinking_block/SinkingBlock2D.jl` — sinking block with DYREL.
 - `subduction/` — subduction with DYREL (`Subduction2D_DYREL.jl`; setup/rheology alongside), and
   the same model pushed by an interior velocity box (`Subduction2D_VelocityBox.jl`, and
   `Subduction2D_VelocityBox_VariationalDYREL.jl` with a marker-chain free surface).
 - `thermal_stress/Thermal_Stress_Magma_Chamber_nondim.jl` — magma chamber thermal stress with DYREL.
+- `viscoelastic_relaxation/ViscoelasticRelaxation_DYREL.jl` — Maxwell stress relaxation compared with the analytical decay.
 - `volcano/Caldera2D.jl` — caldera collapse with DYREL (setup/rheology alongside).

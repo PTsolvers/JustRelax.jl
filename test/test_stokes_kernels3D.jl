@@ -66,6 +66,11 @@ edge_cells(ni, e, I) = [I .+ o for o in EDGE_OFFSETS[e] if all(1 .≤ I .+ o .�
 emean(A, e, I) = mean(A[c...] for c in edge_cells(size(A), e, I))
 eharm(A, e, I) = (cs = edge_cells(size(A), e, I); length(cs) / sum(inv(A[c...]) for c in cs))
 
+# means of the viscosity, extrapolated to the walls
+include("helpers_wall_viscosity.jl")
+ηmean(η, e, I) = wall_mean(η, EDGE_OFFSETS[e], I)
+ηharm(η, e, I) = wall_harm(η, EDGE_OFFSETS[e], I)
+
 sample(f, X, Y, Z) = [f(x, y, z) for x in X, y in Y, z in Z]
 
 @parallel_indices (I...) function fill_phase1!(phases)
@@ -181,7 +186,7 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         for (d, e) in zip(4:6, (:yz, :xz, :xy))
             τh = Array(τ[d])
             ref = [
-                pt_step(τ0[d][I], τo_edge[d - 3][I], ε_stag[d][I], emean(η_c, e, Tuple(I)), emean(G_c, e, Tuple(I)), dt, θ)
+                pt_step(τ0[d][I], τo_edge[d - 3][I], ε_stag[d][I], ηmean(η_c, e, Tuple(I)), emean(G_c, e, Tuple(I)), dt, θ)
                     for I in CartesianIndices(τh)
             ]
             @test τh ≈ ref
@@ -336,7 +341,7 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
             nyield_e = 0
             for I in CartesianIndices(ranges)
                 x = getindex.(X, Tuple(I))
-                ηe = ηve(eharm(η_c, e, Tuple(I)), G0, dt)
+                ηe = ηve(ηharm(η_c, e, Tuple(I)), G0, dt)
                 ε_ve = ntuple(c -> εf[c](x...) + τof[c](x...) / (2G0 * dt), 6)
                 τM = 2ηe .* ε_ve
                 P = Pf(x...)
@@ -710,7 +715,7 @@ end
         @test maximum(abs, Array(stokes.P)) < 1.0e-8
     end
 
-    @testset "phase-ratio form, regularised Drucker-Prager" begin
+    @testset "phase-ratio form, regularised Drucker-Prager, dt = $dt" for dt in (dt, Inf)
         C, ϕ, ηvp = 0.4, 30.0, 0.2
         pl = DruckerPrager_regularised(; C, ϕ, Ψ = 0.0, η_vp = ηvp)
         rheo_pl = SetMaterialParams(;

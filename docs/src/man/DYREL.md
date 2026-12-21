@@ -45,12 +45,12 @@ e_\eta = \frac{1}{\nu}\,\Bigl\lVert \log\frac{\eta^{k}}{\eta^{k-1}} \Bigr\rVert,
 where $\nu$ is `viscosity_relaxation` and $\eta^{k}$ the viscosity after the update of Powell--Hestenes pass $k$. The viscosity error is the larger of the values at cell centers and at vertices, and it is zero for a linear rheology. The stress and velocity scales are
 
 ```math
-\sigma = \max\!\Bigl(\max \tau_{II},\ \min\!\Bigl(1, \frac{10\,\varepsilon_m}{\epsilon}\frac{L}{\Delta x_{\min}}\Bigr)\sigma_{\mathrm{ref}}\Bigr),
+\sigma = \max\!\Bigl(\tau_{\max},\ \min\!\Bigl(1, \frac{10\,\varepsilon_m}{\epsilon}\frac{L}{\Delta x_{\min}}\Bigr)\max\Bigl(\sigma_{\mathrm{ref}}, \frac{\max \eta\,|v|}{\Delta x_{\min}}\Bigr)\Bigr),
 \qquad
-V = \max\!\Bigl(\max_i \hat v_i,\ \min\!\Bigl(1, \frac{10\,\varepsilon_m}{\epsilon}\Bigr)\frac{\sigma_{\mathrm{ref}} L}{\eta_{\max}}\Bigr),
+V = \max\!\Bigl(\max_i \hat v_i,\ \min\!\Bigl(1, \frac{10\,\varepsilon_m}{\epsilon}\frac{L}{\Delta x_{\min}}\Bigr)\frac{\sigma_{\mathrm{ref}} L}{\eta_{\max}}\Bigr),
 ```
 
-where $\varepsilon_m$ is the machine epsilon, $\Delta x_{\min}$ the smallest grid spacing, $\eta_{\max}$ the largest cell viscosity, and $\hat v_i = \max(v_i^{\max} - v_i^{\min}, |v_i^{\max}|, |v_i^{\min}|)$ the magnitude of velocity component $i$, so a uniform translation has a nonzero scale. The deviatoric stress, rather than the pressure, sets $\sigma$, because the pressure span under gravity is lithostatic and would loosen `ϵ` by the ratio of the two. The floor reference $\sigma_{\mathrm{ref}}$ is the largest $\tau_{II}$ or pressure span $P^{\max} - P^{\min}$ that the solve has met so far, so a field at rest, or one that decays to rest, has finite errors. A scale that is still zero is replaced by 1. A solve converges after at least one pressure update, once
+where $\varepsilon_m$ is the machine epsilon, $\Delta x_{\min}$ the smallest grid spacing, $\eta_{\max}$ the largest cell viscosity, and $\hat v_i = \max(v_i^{\max} - v_i^{\min}, |v_i^{\max}|, |v_i^{\min}|)$ the magnitude of velocity component $i$, so a uniform translation has a nonzero scale. $\tau_{\max}$ is the largest stored deviatoric stress component on the nodes the momentum residual reads it from: the normal components at the cell centers and the shear components at the vertices (2D) or on the cell edges (3D), in rock only for the variational solver. The center invariant $\tau_{II}$ is not an operand of the residual; next to a viscosity jump that lies on the vertices it combines the center viscosity with the interpolated vertex shear strain rate and can exceed every stress the residual balances by orders of magnitude. The deviatoric stress, rather than the pressure, sets $\sigma$, because the pressure span under gravity is lithostatic and would loosen `ϵ` by the ratio of the two. The floor reference $\sigma_{\mathrm{ref}}$ is the largest $\tau_{\max}$ or pressure span $P^{\max} - P^{\min}$ that the solve has met so far, so a field at rest, or one that decays to rest, has finite errors. Both floors grow with $L / \Delta x_{\min}$, as the roundoff of the two residuals does, so it reads below `ϵ` at every resolution. The viscous stress $\max \eta\,|v| / \Delta x_{\min}$, the largest product of a cell viscosity and the speed on its faces, extends the stress floor to stress-free motion: a rigid translation or rotation has $\tau_{\max} = 0$ and a momentum residual of roundoff $\approx \varepsilon_m \eta |v| / \Delta x^2$. A scale that is still zero is replaced by 1. A solve converges after at least one pressure update, once
 
 ```math
 \max\bigl(e_{v_1}, \dots, e_{v_d},\ e_P,\ e_\eta\bigr) < \epsilon .
@@ -97,6 +97,7 @@ solve_DYREL!(
         linear_viscosity     = true,
         viscosity_cutoff     = (-Inf, Inf),
         free_surface         = false,
+        allow_unconverged    = true,
     )
 );
 ```
@@ -110,6 +111,7 @@ where the solver keyword arguments are:
 - `verbose_DR` $\rightarrow$ print solver metrics during the inner Dynamic Relaxation loop.
 - `viscosity_relaxation` $\rightarrow$ relaxation coefficient $\nu$ for the viscosity, applied in log space: $\eta \leftarrow \eta_{old}^{1-\nu}\,\eta_{new}^{\nu}$, so stiffening and weakening by the same factor relax equally fast. `viscosity_relaxation=1` means no relaxation.
 - `linear_viscosity` $\rightarrow$ if the rheology is linear (viscosity will not be updated during the solver iterations).
+- `allow_unconverged` $\rightarrow$ if `true` (default), the solver warns when it stops at its iteration limit without converging and returns the unconverged solution; if `false`, it throws an error. See [Unconverged solves](@ref).
 - `viscosity_cutoff` $\rightarrow$ viscosity is clamped so that `viscosity_cutoff[1]` $\leq \eta \leq$ `viscosity_cutoff[2]`.
 - `free_surface` $\rightarrow$ include the [free-surface stabilization](@ref "Free-surface stabilization") in the momentum residual, the vertical diagonal preconditioner `Dy` and its Gershgorin row bound. The default is `false`.
 - `anderson_PH` $\rightarrow$ depth $m$ of the Anderson acceleration of the Powell--Hestenes pressure update. The default `0` takes the plain update.
@@ -202,7 +204,8 @@ The 3D variational path requires a uniform, nonperiodic grid. Its shear stresses
 live on `yz`, `xz`, and `xy` edges. The Gershgorin diagonal and row bound use
 the Maxwell viscosity `η / (1 + η / (G * dt))` at cell centers and each shear
 edge, with the phase ratios and harmonic creep-viscosity averages used by the
-stress update. Bulk elasticity enters through `ηb = Kb * dt` and `γ_eff`.
+stress update, [extrapolated to the walls](@ref "Viscosity at the shear-stress nodes").
+Bulk elasticity enters through `ηb = Kb * dt` and `γ_eff`.
 
 Standard `solve_DYREL!` remains available for unweighted problems.
 
@@ -216,13 +219,11 @@ independent of the `free_surface` stabilization keyword and requires
 for the mask operator, prescribed-field extension, and update lifecycle.
 
 A velocity row whose preconditioner diagonal comes out zero is decoupled from
-its neighbours and is preconditioned with the identity. A diagonal that comes
-out negative or non-finite is not: it means the free-surface term is large
-enough to invert the row, or that a degenerate phase sample produced a
-non-finite viscosity, and it is propagated as `NaN` so the solve reports a
-failure rather than continuing with an arbitrary substitute. Reaching it with
-`free_surface = true` indicates the timestep is too large for the density
-contrast at the surface.
+its neighbors and is preconditioned with the identity. A diagonal that comes
+out negative or non-finite is not: it means that a degenerate phase sample produced an
+invalid viscosity, and it is propagated as `NaN` so the solve reports a
+failure rather than continuing with an arbitrary substitute. The free-surface
+stabilization cannot cause it, because its diagonal contribution is never negative.
 
 See [variational Stokes](./variational_stokes.md) for marker-chain ordering,
 mask construction, and the mathematical reference.

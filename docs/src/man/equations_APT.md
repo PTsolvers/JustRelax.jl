@@ -55,27 +55,28 @@ where the P-wave $\widetilde{V}=V_p$ is the characteristic velocity scale for St
 
 ### Free-surface stabilization
 
-For a vertically stratified 2D model, the free-surface stabilization used by the
-standard Stokes and DYREL solvers adds
+The free-surface stabilization of the Stokes solvers, enabled with the keyword `free_surface`,
+adds
 
 $\begin{align}
-R_y^{FS} = R_y + \theta\Delta t\,v_y\frac{\partial(\rho g_y)}{\partial y}
+R_n^{FS} = R_n + \theta\Delta t\left[v_n\min\!\left(\frac{\partial(\rho g_n)}{\partial n}, 0\right) + \boldsymbol{v}_h\cdot\nabla_h(\rho g_n)\right]
 \end{align}$
 
-to the vertical momentum residual. This velocity-dependent term contributes the
-local operator diagonal
+to the vertical momentum residual, where $n$ is the vertical direction and $h$ the horizontal
+ones. Only the stabilizing sign of the vertical gradient enters. `free_surface = true` sets
+$\theta = 1$, which is first order in time and monotone; a number in $[1/2, 1]$ sets $\theta$
+itself. $\theta = 1/2$ is second order, but the topography alternates in sign when $\Delta t$
+exceeds twice the relaxation time of the surface. The term contributes the local operator diagonal
 
 $\begin{align}
-c_{FS} = -\theta\Delta t\frac{\partial(\rho g_y)}{\partial y}.
+c_{FS} = -\theta\Delta t\min\!\left(\frac{\partial(\rho g_n)}{\partial n}, 0\right) \ge 0.
 \end{align}$
 
 The standard APT update uses
 $\eta_{d\tau}/(\eta_\tau + \eta_{d\tau}c_{FS})$ for the stabilized vertical
 pseudo-time step. DYREL adds the same $c_{FS}$ to its vertical diagonal
-preconditioner and Gershgorin eigenvalue bound. This keeps the iterative
-coefficients consistent with the stabilized residual. A non-positive standard APT
-denominator is rejected through the solver's non-finite residual check because it
-indicates that the physical timestep is too large for the local density inversion.
+preconditioner and Gershgorin eigenvalue bound, and the horizontal couplings to the bound.
+This keeps the iterative coefficients consistent with the stabilized residual.
 
 <!--
 ### Physical parameters
@@ -113,8 +114,10 @@ indicates that the physical timestep is too large for the local density inversio
 ## Convergence
 
 `solve!` evaluates the residuals every `nout` iterations and stops once the
-largest of the momentum and continuity residual norms falls below `ϵ_abs`, or
-below `ϵ_rel` relative to its first evaluation. The damping coefficients stay
+largest of the momentum and continuity errors falls below `ϵ_abs`, or
+below `ϵ_rel` relative to its first evaluation. The errors are dimensionless: the residuals
+are scaled by the domain length and by the current largest deviatoric stress or velocity, as in
+[DYREL](./DYREL.md). The damping coefficients stay
 fixed during the solve, so the error decays at a rate set by the `CFL` and `Re`
 choices; the [self-tuned DYREL solver](@ref "Using the APT method with auto tuned damping coefficients")
 recomputes them from the current viscosity instead.
@@ -122,6 +125,30 @@ recomputes them from the current viscosity instead.
 ![Error against iteration count for one plastic time step of the shear-band benchmark: the accelerated pseudo-transient solver decays steadily and reaches the tolerance after about 1500 iterations, DYREL after about 1300 with a sawtooth from its Powell–Hestenes pressure updates, and DYREL with Anderson acceleration after about 900](../assets/residual_convergence.svg)
 
 *Error history of one plastic time step of the 32 × 32 shear-band benchmark, each solver measured by its own convergence criterion against the tolerance 10⁻⁶ (dashed).*
+
+### Unconverged solves
+
+The keyword `allow_unconverged` sets what a Stokes solver does when it stops at its iteration
+limit without reaching the tolerance. It applies to `solve!`, `solve_VariationalStokes!`,
+`solve_DYREL!`, and `solve_VariationalDYREL!`:
+
+| Value | Behavior |
+|---|---|
+| `true` (default) | Warns with the final residuals and returns; `stokes` holds the unconverged solution. |
+| `false` | Throws an error with the final residuals. |
+
+In MPI runs the warning is printed on rank 0 only, and the error is thrown on every rank.
+
+In both cases the solver has already updated `stokes`. With the default, a time loop continues
+from the unconverged solution, so check the `converged` field of the returned `NamedTuple`
+where accuracy matters, or stop the run at the first failed solve:
+
+```julia
+out = solve!(
+    stokes, pt_stokes, grid, flow_bcs, ρg, phase_ratios, rheology, args, dt, igg;
+    kwargs = (; iterMax = 50.0e3, nout = 500, allow_unconverged = false)
+)
+```
 
 ## Reference
 

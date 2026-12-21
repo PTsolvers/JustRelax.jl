@@ -41,7 +41,7 @@ function init_phases!(phase_ratios, xci, xvi, circle)
 end
 
 function solVi_DYREL(;
-        Δη = 1.0e-3, nx = 255, ny = 255, lx = 2.0e0, ly = 2.0e0, rc = 0.2, εbg = 1.0e0,
+        Δη = 1.0e3, nx = 255, ny = 255, lx = 2.0e0, ly = 2.0e0, rc = 0.2, εbg = 1.0e0,
         init_MPI = true, finalize_MPI = false, figdir = nothing
     )
 
@@ -84,18 +84,23 @@ function solVi_DYREL(;
     args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt = dt)
     compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
 
-    # Boundary conditions: background pure shear ---------
+    # Boundary conditions: analytical velocity on every wall, ghost nodes included. Pure-shear
+    # free slip would add a finite-domain error that does not converge with resolution.
+    # No face is free_slip nor no_slip, so `flow_bcs!` leaves the values written below untouched.
     flow_bcs = VelocityBoundaryConditions(;
-        free_slip = (left = true, right = true, top = true, bot = true),
+        free_slip = (left = false, right = false, top = false, bot = false),
+        no_slip = (left = false, right = false, top = false, bot = false),
     )
-    stokes.V.Vx .= PTArray(backend)([-x * εbg for x in xvi[1], _ in 1:(ny + 2)])
-    stokes.V.Vy .= PTArray(backend)([ y * εbg for _ in 1:(nx + 2), y in xvi[2]])
+    params = (mm = 1.0, mc = Δη, rc, gr = 0.0, er = -εbg)
+    V(x, y) = Stokes2D_Schmid2003_circle([x - lx / 2, y - ly / 2]; params).V
+    stokes.V.Vx .= PTArray(backend)([V(x, y)[1] for x in grid.xi_vel[1][1], y in grid.xi_vel[1][2]])
+    stokes.V.Vy .= PTArray(backend)([V(x, y)[2] for x in grid.xi_vel[2][1], y in grid.xi_vel[2][2]])
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
 
     # Solve ----------------------------------------------
     !isnothing(figdir) && take(figdir)
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8, global_penalty = false)
     iters = solve_DYREL!(
         stokes,
         ρg,
@@ -113,6 +118,7 @@ function solVi_DYREL(;
             iterMax = 100.0e3,
             total_iterMax = 200.0e3,
             nout = 100,
+            anderson_PH = 3,
             linear_viscosity = true,
             viscosity_cutoff = (-Inf, Inf),
         )
@@ -140,22 +146,22 @@ function solVi_DYREL(;
     return (ni = ni, xci = xci, xvi = xvi, li = li, di = di), stokes, iters
 end
 
-function multiple_solVi_DYREL(; Δη = 1.0e-3, lx = 1.0e1, ly = 1.0e1, rc = 1.0e0, εbg = 1.0e0, nrange::UnitRange = 4:8)
+function multiple_solVi_DYREL(; Δη = 1.0e3, lx = 2.0e0, ly = 2.0e0, rc = 0.2, εbg = 1.0e0, nrange::UnitRange = 4:8)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
-        nx = ny = 2^i - 1
+        nx = ny = 2^i
         geometry, stokes, = solVi_DYREL(;
             Δη = Δη, nx = nx, ny = ny, lx = lx, ly = ly, rc = rc, εbg = εbg,
             init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false,
         )
-        L2_vxi, L2_vyi, L2_pi = Li_error(geometry, stokes, Δη, εbg, rc; order = 2)
+        L2_vxi, L2_vyi, L2_pi = Li_error(geometry, stokes, Δη, εbg, rc; order = 1)
         push!(L2_vx, L2_vxi)
         push!(L2_vy, L2_vyi)
         push!(L2_p, L2_pi)
     end
 
-    nx = @. 2^nrange - 1
-    h = @. (1 / nx)
+    nx = @. 2^nrange
+    h = @. (lx / nx)
     f = Figure(; fontsize = 28)
     ax = Axis(
         f[1, 1];
@@ -169,7 +175,7 @@ function multiple_solVi_DYREL(; Δη = 1.0e-3, lx = 1.0e1, ly = 1.0e1, rc = 1.0e
     lines!(ax, h, (L2_p); linewidth = 3, label = "P")
     axislegend(ax; position = :lt)
     ax.xlabel = "h"
-    ax.ylabel = "L2 norm"
+    ax.ylabel = "L1 norm"
 
     save(joinpath(@__DIR__, "SolVi_DYREL_error.png"), f)
 

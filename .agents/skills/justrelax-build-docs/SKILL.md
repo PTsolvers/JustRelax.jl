@@ -31,7 +31,7 @@ generated pages, API lists, and warning policy. Run commands from the repository
    - `:missing_docs` and `:cross_references` are warn-only in `docs/make.jl`, but do not add new ones. For a missing docstring on a new export: write it, then make sure the source file is listed in the `Pages` of the matching `docs/src/man/api/*.md` `@autodocs` block.
    - Real failures: a Literate generation error (the three miniapps use `execute = false`, so this does not validate their runtime), a page missing from `pages`, malformed `@autodocs`/`@ref` syntax.
 
-4. **Review what the build rewrote.** `git status docs/src`. The build regenerates `man/license.md`, `security.md`, `authors.md`, `code_of_conduct.md`, `contributing.md` (from the repo-root files) and the Literate pages `man/diffusion2D_periodic.md`, `man/ShearBand2D.md`, `man/Blankenbach.md` (from miniapps). Edit the sources, not these pages, and commit a regenerated page only when its source changed.
+4. **Review what the build rewrote.** `git status docs/src`. The build regenerates `man/license.md`, `security.md`, `authors.md`, `code_of_conduct.md`, `contributing.md` (from the repo-root files) and the Literate pages `man/diffusion2D_periodic.md`, `man/benchmarks/ShearBand2D.md`, `man/benchmarks/Blankenbach.md` (from miniapps). Edit the sources, not these pages, and commit a regenerated page only when its source changed.
 
 5. **Never commit** `docs/build/`, `docs/site/` or `docs/Manifest*.toml`.
 

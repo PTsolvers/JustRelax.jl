@@ -183,6 +183,7 @@ function Sinking_Block2D()
         igg;
         kwargs = (
             iterMax = 150.0e3,
+            allow_unconverged = false,
             nout = 1.0e3,
             viscosity_cutoff = η_cutoff,
             verbose = false,

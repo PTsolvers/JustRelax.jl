@@ -105,7 +105,7 @@ For local development, activate the repository and run the same command:
 
 The [`miniapps/`](miniapps) directory contains small, focused examples and benchmark problems covering convection, thermal diffusion, Stokes flow, shear heating, subduction, and more. They are intended as starting points for application codes and as reference cases for performance experiments.
 
-Most examples run on a single node. They can be extended to multiple nodes with [MPI.jl](https://github.com/JuliaParallel/MPI.jl) and [ImplicitGlobalGrid.jl](https://github.com/omlins/ImplicitGlobalGrid.jl). The documentation also includes guided examples for [Blankenbach convection](https://ptsolvers.github.io/JustRelax.jl/dev/man/Blankenbach), [shear bands](https://ptsolvers.github.io/JustRelax.jl/dev/man/ShearBand2D), and [2D subduction](https://ptsolvers.github.io/JustRelax.jl/dev/man/subduction2D/setup).
+Most examples run on a single node. They can be extended to multiple nodes with [MPI.jl](https://github.com/JuliaParallel/MPI.jl) and [ImplicitGlobalGrid.jl](https://github.com/omlins/ImplicitGlobalGrid.jl). The documentation also includes guided examples for [Blankenbach convection](https://ptsolvers.github.io/JustRelax.jl/dev/man/benchmarks/Blankenbach), [shear bands](https://ptsolvers.github.io/JustRelax.jl/dev/man/benchmarks/ShearBand2D), and [2D subduction](https://ptsolvers.github.io/JustRelax.jl/dev/man/subduction2D/setup).
 
 ## Contributing
 

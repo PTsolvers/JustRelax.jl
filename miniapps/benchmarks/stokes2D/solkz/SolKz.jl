@@ -123,15 +123,15 @@ end
 function multiple_solKz(; Δη = 1.0e6, km = 2, nrange::UnitRange = 4:10)
     L2_vx, L2_vy, L2_p = Float64[], Float64[], Float64[]
     for i in nrange
-        nx = ny = 2^i - 1
+        nx = ny = 2^i
         geometry, stokes, = solKz(; Δη = Δη, km = km, nx = nx, ny = ny, init_MPI = !JustRelax.MPI.Initialized(), finalize_MPI = false)
-        L2_vxi, L2_vyi, L2_pi = Li_error(geometry, stokes; order = 1, Δη = Δη, km = km)
+        L2_vxi, L2_vyi, L2_pi = Li_error(geometry, stokes; order = 1, Δη, km)
         push!(L2_vx, L2_vxi)
         push!(L2_vy, L2_vyi)
         push!(L2_p, L2_pi)
     end
 
-    nx = @. 2^nrange - 1
+    nx = @. 2^nrange
     h = @. (1 / nx)
 
     f = Figure(; fontsize = 28)

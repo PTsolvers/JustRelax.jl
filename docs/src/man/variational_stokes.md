@@ -208,21 +208,24 @@ When the solver keyword `free_surface` is enabled, the vertical momentum row
 contains the density-gradient correction
 
 ```math
-c_f=u_y\,\partial_y(\rho g_y)\,\Delta t.
+c_f=\theta\Delta t\left(g_n\,u_y+\boldsymbol{u}_h\cdot\nabla_h(\rho g_y)\right),
+\qquad g_n=\min\left(\partial_y(\rho g_y),0\right),
 ```
-This term is nonzero near a liquid/air density jump. Treating it explicitly is
-unstable for geodynamic timesteps because $\Delta t$ is a physical timestep,
+with $\theta$ the value of `free_surface` (`true` is 1) and $h$ the horizontal directions; see
+[Free-surface stabilization](@ref). The density gradients are taken from $\rho g_y$ weighted by
+the center fractions, so the term is nonzero near the surface. Treating its vertical part
+explicitly is unstable for geodynamic timesteps because $\Delta t$ is a physical timestep,
 not the small pseudo-time increment. The variational implementation therefore
-incorporates it into the face-local diagonal:
+incorporates that part into the face-local diagonal:
 
 ```math
 u_y^{k+1}=u_y^k+
- \frac{\eta_{d\tau}\left(R_y^0+u_y^k\,\partial_y(\rho g_y)\Delta t\right)}
+ \frac{\eta_{d\tau}\left(R_y^0+c_f^k\right)}
  {\widehat w_y^u\eta_{\tau,y}
-  -\eta_{d\tau}\partial_y(\rho g_y)\Delta t},
+  -\eta_{d\tau}\,\theta\Delta t\,g_n},
 ```
 where $R_y^0$ is the momentum residual without the correction. This is the
-matrix-free equivalent of treating the correction implicitly in the local
+matrix-free equivalent of treating the vertical correction implicitly in the local
 face row, and it uses the same liquid face mass as the variational velocity
 operator.
 

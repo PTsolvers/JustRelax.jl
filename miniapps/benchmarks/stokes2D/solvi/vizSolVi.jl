@@ -6,73 +6,74 @@ using ExactFieldSolutions
 
 function solvi_solution(geometry, Δη, rc, εbg)
     params = (mm = 1.0, mc = Δη, rc, gr = 0.0, er = -εbg)
+    # inclusion centre = domain centre (vertex extent; cell centres are offset by di/2)
+    cx, cy = sum(extrema(geometry.xvi[1])) / 2, sum(extrema(geometry.xvi[2])) / 2
 
     # Pressure
     x = geometry.xci[1]
-    x = x .- (x[end] - x[1]) / 2
+    x = x .- cx
     y = geometry.xci[2]
-    y = y .- (y[end] - y[1]) / 2
+    y = y .- cy
     X = [x for x in x, y in y]
     Y = [y for x in x, y in y]
 
     P = zeros(size(X))
 
     for i in eachindex(P)
-        sol = Stokes2D_Schmid2003([X[i], Y[i]]; params)
+        sol = Stokes2D_Schmid2003_circle([X[i], Y[i]]; params)
         P[i] = sol.p
     end
 
     # Vx
     x = geometry.xvi[1]
-    x = x .- (x[end] - x[1]) / 2
+    x = x .- cx
     y = geometry.xci[2]
-    y = y .- (y[end] - y[1]) / 2
+    y = y .- cy
     X = [x for x in x, y in y]
     Y = [y for x in x, y in y]
 
     Vx = zeros(size(X))
 
     for i in eachindex(Vx)
-        sol = Stokes2D_Schmid2003([X[i], Y[i]]; params)
+        sol = Stokes2D_Schmid2003_circle([X[i], Y[i]]; params)
         Vx[i] = sol.V[1]
     end
 
     # Vy
     x = geometry.xci[1]
-    x = x .- (x[end] - x[1]) / 2
+    x = x .- cx
     y = geometry.xvi[2]
-    y = y .- (y[end] - y[1]) / 2
+    y = y .- cy
     X = [x for x in x, y in y]
     Y = [y for x in x, y in y]
 
     Vy = zeros(size(X))
 
     for i in eachindex(Vy)
-        sol = Stokes2D_Schmid2003([X[i], Y[i]]; params)
+        sol = Stokes2D_Schmid2003_circle([X[i], Y[i]]; params)
         Vy[i] = sol.V[2]
     end
     return (p = P, vx = Vx, vy = Vy)
 end
 
-function Li_error(geometry, stokes, Δη, εbg, rc; order = 2)
+# Discrete Lp error (Σ|e|ᵖ ΔA)^(1/p) at the staggered locations. Pressure is compared with the
+# mean removed: velocity boundary conditions on every wall leave it defined up to a constant.
+function Li_error(geometry, stokes, Δη, εbg, rc; order = 2, sol = solvi_solution(geometry, Δη, rc, εbg))
+    ΔA = prod(geometry.di)
 
-    # analytical solution
-    sol = solvi_solution(geometry, Δη, rc, εbg)
-    gridsize = reduce(*, geometry.di)
+    Li(A, B) = norm(A .- B, order) * ΔA^(1 / order)
+    demean(A) = A .- sum(A) / length(A)
 
-    Li(A, B; order = 2) = norm(A .- B, order)
-
-    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], PTArray(backend)(sol.vx); order = order) * gridsize
-    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], PTArray(backend)(sol.vy); order = order) * gridsize
-    L2_p = Li(stokes.P, PTArray(backend)(sol.p); order = order) * gridsize
+    L2_vx = Li(stokes.V.Vx[:, 2:(end - 1)], PTArray(backend)(sol.vx))
+    L2_vy = Li(stokes.V.Vy[2:(end - 1), :], PTArray(backend)(sol.vy))
+    L2_p = Li(demean(stokes.P), demean(PTArray(backend)(sol.p)))
 
     return L2_vx, L2_vy, L2_p
 end
 
-function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
-
-    # analytical solution
-    sol = solvi_solution(geometry, Δη, rc, εbg)
+function plot_solVi_error(geometry, stokes, Δη, εbg, rc; sol = solvi_solution(geometry, Δη, rc, εbg))
+    # host copies, so that the figure also works on a GPU backend
+    P, Vx, Vy = Array(stokes.P), Array(stokes.V.Vx), Array(stokes.V.Vy)
 
     cx, cy = (geometry.xvi[1][end] - geometry.xvi[1][1]) / 2,
         (geometry.xvi[2][end] - geometry.xvi[2][1]) / 2
@@ -87,8 +88,8 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xci[2],
-        stokes.P;
-        colorrange = extrema(stokes.P),
+        P;
+        colorrange = extrema(P),
         colormap = :romaO,
     )
     lines!(ax1, ix, iy; linewidth = 3, color = :black)
@@ -100,8 +101,8 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xci[2],
-        sol.p';
-        colorrange = extrema(stokes.P),
+        sol.p;
+        colorrange = extrema(P),
         colormap = :romaO,
     )
     lines!(ax1, ix, iy; linewidth = 3, color = :black)
@@ -115,7 +116,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xci[2],
-        @.(log10(sqrt((stokes.P' - sol.p)^2)));
+        @.(log10(sqrt((P - sol.p)^2)));
         colormap = Reverse(:batlow),
         colorrange = (-7, 1),
     )
@@ -131,7 +132,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xvi[1],
         geometry.xci[2],
-        stokes.V.Vx[:, 2:(end - 1)];
+        Vx[:, 2:(end - 1)];
         # colorrange=(-1, 1),
         colormap = :romaO,
     )
@@ -159,7 +160,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xvi[1],
         geometry.xci[2],
-        log10.(err2(Array(stokes.V.Vx[:, 2:(end - 1)]), sol.vx));
+        log10.(err2(Vx[:, 2:(end - 1)], sol.vx));
         colormap = :batlow,
     )
     lines!(ax1, ix, iy; linewidth = 3, color = :black)
@@ -174,7 +175,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xvi[2],
-        stokes.V.Vy[2:(end - 1), :];
+        Vy[2:(end - 1), :];
         # colorrange=(-1, 1),
         colormap = :romaO,
     )
@@ -198,7 +199,7 @@ function plot_solVi_error(geometry, stokes, Δη, εbg, rc)
         ax1,
         geometry.xci[1],
         geometry.xvi[2],
-        log10.(err2(Array(stokes.V.Vy[2:(end - 1), :]), sol.vy));
+        log10.(err2(Vy[2:(end - 1), :], sol.vy));
         colormap = :batlow,
     )
     lines!(ax1, ix, iy; linewidth = 3, color = :black)

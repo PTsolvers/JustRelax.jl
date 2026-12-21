@@ -181,7 +181,8 @@ function thermal_convection2D(igg; ar = 8, ny = 16, nx = ny * 8, thermal_perturb
     # STOKES ---------------------------------------------
     # Allocate arrays needed for every Stokes problem
     stokes = StokesArrays(backend, ni)
-    pt_stokes = PTStokesCoeffs(li, di; ϵ_rel = 1.0e-4, CFL = 0.8 / √2.1)
+    # A warm-started step starts near its round-off floor (err ≈ 1e-11), out of reach of ϵ_rel alone
+    pt_stokes = PTStokesCoeffs(li, di; ϵ_abs = 1.0e-8, ϵ_rel = 1.0e-4, CFL = 0.8 / √2.1)
 
     # Buoyancy forces
     args = (; T = thermal.T, P = stokes.P, dt = Inf)
@@ -197,7 +198,7 @@ function thermal_convection2D(igg; ar = 8, ny = 16, nx = ny * 8, thermal_perturb
 
     # PT coefficients for thermal diffusion
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 1.0e-3 / √2.1
+        backend, rheology, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.9 / √2.1
     )
 
     # Boundary conditions
@@ -235,6 +236,7 @@ function thermal_convection2D(igg; ar = 8, ny = 16, nx = ny * 8, thermal_perturb
             igg;
             kwargs = (;
                 iterMax = 150.0e3,
+                allow_unconverged = false,
                 nout = 1.0e3,
                 viscosity_cutoff = viscosity_cutoff,
             )
@@ -263,7 +265,7 @@ function thermal_convection2D(igg; ar = 8, ny = 16, nx = ny * 8, thermal_perturb
         center2vertex!(T_WENO, thermal.T[2:(end - 1), 2:(end - 1)])
         velocity2vertex!(Vx_v, Vy_v, @velocity(stokes)...)
         WENO_advection!(T_WENO, (Vx_v, Vy_v), weno, di, dt)
-        vertex2center!(thermal.T[2:(end - 1), 2:(end - 1)], T_WENO)
+        vertex2center!(thermal.T, T_WENO; ghost_x = true, ghost_y = true)
         # ------------------------------
 
         it += 1
@@ -284,7 +286,7 @@ end
         init_mpi = JustRelax.MPI.Initialized() ? false : true
         igg = IGG(init_global_grid(nx, ny, 1; init_MPI = init_mpi)...)
 
-        iters = thermal_convection2D(igg; ar = 8, ny = ny, nx = nx, thermal_perturbation = :circular)
+        iters = thermal_convection2D(igg; ar = 1, ny = ny, nx = nx, thermal_perturbation = :circular)
         @test passed = iters.err_evo1[end] < 5.0e-4
 
     end

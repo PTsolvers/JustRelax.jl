@@ -168,6 +168,7 @@ function ShearBand2D()
             kwargs = (
                 verbose = false,
                 iterMax = 50.0e3,
+                allow_unconverged = false,
                 nout = 1.0e2,
                 viscosity_cutoff = (-Inf, Inf),
             )

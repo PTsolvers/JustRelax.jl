@@ -6,8 +6,11 @@ iz = "iz"
 pn = "pn"
 nd = "nd"
 Heros = "Heros"
+Doin = "Doin"
+Numer = "Numer"
 Normale = "Normale"
 Monserrat = "Monserrat" # misspelling corrected by _pubbot (author_fixes)
+Comput = "Comput"
 
 [default]
 extend-ignore-words-re = [

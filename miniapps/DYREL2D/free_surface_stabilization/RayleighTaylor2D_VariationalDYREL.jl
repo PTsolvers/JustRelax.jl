@@ -73,18 +73,18 @@ function init_phases!(phases, particles, A)
 end
 ## END OF HELPER FUNCTION ------------------------------------------------------------
 
-# (Path)/folder where output data and figures are stored
-n = 64
-nx = n
-ny = n
-igg = if !(JustRelax.MPI.Initialized()) # initialize (or not) MPI grid
-    IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
-else
-    igg
-end
 
 ## BEGIN OF MAIN SCRIPT --------------------------------------------------------------
-function main(igg, nx, ny)
+# `fixed_dt` keeps `dt` constant instead of following the Courant condition, and `free_surface` switches
+# the free-surface stabilization. Returns, after each step, the time [yr], the highest surface elevation and the depth of
+# the deepest dense-layer particle [m], both relative to the initial surface.
+# `history` collects the time [yr], the highest surface elevation [m] and the depth of the dense
+# layer [m] of every step; pass it in to keep the steps of a run that stops with an error.
+function main(
+        igg, nx, ny;
+        nsteps = 200, dt = 10.0e3 * (3600 * 24 * 365.25), fixed_dt = false, free_surface = true,
+        figdir = "RayleighTaylor2D_VariationalDYREL", history = (Float64[], Float64[], Float64[])
+    )
 
     # Physical domain ------------------------------------
     thick_air = 100.0e3             # thickness of sticky air layer
@@ -186,16 +186,15 @@ function main(igg, nx, ny)
     Vx_v = @zeros(ni .+ 1...)
     Vy_v = @zeros(ni .+ 1...)
 
-    figdir = "RayleighTaylor2D_VariationalDYREL"
-    take(figdir)
+    isnothing(figdir) || take(figdir)
 
     # Time loop
     t, it = 0.0, 0
-    dt = 10.0e3 * (3600 * 24 * 365.25)
     dt_max = 25.0e3 * (3600 * 24 * 365.25)
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6, γfact = 50)
 
-    while it < 200
+    times, topography, drip_depth = history
+    while it < nsteps
 
         # Stokes solver ----------------
         result = solve_VariationalDYREL!(
@@ -217,12 +216,12 @@ function main(igg, nx, ny)
                 viscosity_relaxation = 1.0e-2,
                 nout = 200,
                 anderson_PH = 3,
-                free_surface = true,
+                free_surface,
                 viscosity_cutoff = viscosity_cutoff,
             ),
         )
         result.converged || error("Variational DYREL did not converge (err=$(result.err))")
-        dt = compute_dt(stokes, di, dt_max)
+        fixed_dt || (dt = compute_dt(stokes, di, dt_max))
         println("dt = $(round(dt / (3600 * 24 * 365.25); digits = 3)) yrs")
         # ------------------------------
 
@@ -253,7 +252,12 @@ function main(igg, nx, ny)
         @show it += 1
         t += dt
 
-        if it == 1 || rem(it, 2) == 0
+        push!(times, t / (3600 * 24 * 365.25))
+        push!(topography, maximum(chain.h_vertices) - initial_elevation)
+        dense = particles.index.data .& (pPhases.data .== 2)
+        push!(drip_depth, initial_elevation - minimum(ifelse.(dense, particles.coords[2].data, Inf)))
+
+        if !isnothing(figdir) && (it == 1 || rem(it, 2) == 0)
             px, py = particles.coords
             chain_x, chain_y = chain.coords
 
@@ -276,8 +280,12 @@ function main(igg, nx, ny)
 
         end
     end
-    return nothing
+    return times, topography, drip_depth
 end
 
 ## END OF MAIN SCRIPT ----------------------------------------------------------------
-main(igg, nx, ny)
+if abspath(PROGRAM_FILE) == @__FILE__
+    nx = ny = 64
+    igg = IGG(init_global_grid(nx, ny, 1; init_MPI = true)...)
+    main(igg, nx, ny)
+end

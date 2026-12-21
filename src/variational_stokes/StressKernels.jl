@@ -133,7 +133,7 @@
             end
             @inbounds τII[I...] = τII_ij
             @inbounds η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
-            @inbounds Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+            @inbounds Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
         else
             Pr_c[I...] = zero(eltype(T))
             η_vep[I...] = zero(eltype(T))
@@ -451,7 +451,7 @@ end
         end
         η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
         # augmented pressure: -K dt λ dQdP  (≡ K dt λ sinψ for DP)
-        Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
     elseif S === :center
         if all(I .≤ ni)
             Pr_c[I...] = zero(eltype(T))
@@ -615,7 +615,7 @@ end
             @inbounds τII[I...] = τII_ij
             @inbounds η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
             # augmented pressure: -K dt λ dQdP  (≡ K dt λ sinψ for DP)
-            @inbounds Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+            @inbounds Pr_c[I...] = Pr[I...] - (isinf(K * dt) ? 0.0 : K * dt * λ[I...] * dQdP)
         else
             Pr_c[I...] = zero(eltype(T))
             η_vep[I...] = zero(eltype(T))

@@ -15,6 +15,22 @@ function init_rheologies()
     )
 end
 
+# Boussinesq approximation: buoyancy uses the temperature-dependent density of
+# `rheology`, while the heat equation uses the constant reference density `ρ0`.
+function init_thermal_rheologies(rheology = init_rheologies())
+    return map(rheology) do r
+        SetMaterialParams(;
+            Phase = r.Phase,
+            Density = ConstantDensity(; ρ = r.Density[1].ρ0),
+            HeatCapacity = r.HeatCapacity,
+            Conductivity = r.Conductivity,
+            CompositeRheology = r.CompositeRheology,
+            RadioactiveHeat = r.RadioactiveHeat,
+            Gravity = r.Gravity,
+        )
+    end
+end
+
 function init_phases!(phases, particles)
     ni = size(phases)
 

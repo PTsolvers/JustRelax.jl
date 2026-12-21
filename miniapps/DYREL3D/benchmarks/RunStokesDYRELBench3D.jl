@@ -75,17 +75,17 @@ elseif benchmark == :Burstedde
 
 elseif benchmark == :solvi
     # Benchmark reference:
-    #   D. W. Schmid and Y. Y. Podladchikov. Analytical solutions for deformable elliptical inclusions in
-    #   general shear. Geophysical Journal International, 155(1):269–288, 2003.
+    #   J. D. Eshelby. The determination of the elastic field of an ellipsoidal inclusion, and related
+    #   problems. Proceedings of the Royal Society of London A, 241:376–396, 1957.
 
     # include benchmark
     include("solvi/SolVi_DYREL_3D.jl") # need to call this again if we switch from gpu <-/-> cpu
 
     # model specific parameters
-    Δη = 1.0e-3 # viscosity ratio between matrix and inclusion
-    rc = 1.0e0 # radius of the inclusion
+    Δη = 1.0e3 # viscosity ratio between inclusion and matrix
+    rc = 0.4 # radius of the inclusion
     εbg = 1.0e0 # background strain rate
-    lx, ly, lz = 1.0e1, 1.0e1, 1.0e1 # domain siye in x and y directions
+    lx, ly, lz = 2.0e0, 2.0e0, 2.0e0 # domain size
 
     # run model
     geometry, stokes, iters = solVi3D(;
@@ -102,9 +102,12 @@ elseif benchmark == :solvi
         finalize_MPI = finalize_MPI,
     )
     # plot results
-    f = plot(stokes, geometry, rc; cmap = :vik)
+    f = plot(stokes, geometry, Δη, εbg, rc; cmap = :vik)
 
     display(f)
+
+    # compute error
+    L1_vx, L1_vy, L1_vz, L1_p = Li_error(geometry, stokes, Δη, εbg, rc; order = 1)
 
 else
     throw("Benchmark not available.")

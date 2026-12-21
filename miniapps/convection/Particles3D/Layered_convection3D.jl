@@ -37,27 +37,27 @@ include(joinpath(@__DIR__, "Layered_rheology.jl"))
 
 ## SET OF HELPER FUNCTIONS PARTICULAR FOR THIS SCRIPT --------------------------------
 
-# Initial thermal profile
+# Initial thermal profile at the cell centers; `T` carries one ghost cell on each side
 @parallel_indices (I...) function init_T!(T, z)
     depth = -z[I[3]]
 
     if depth < 0.0e0
-        T[I...] = 273.0
+        T[(I .+ 1)...] = 273.0
 
     elseif 0.0e0 ≤ (depth) < 35.0e3
         dTdZ = (923 - 273) / 35.0e3
         offset = 273.0e0
-        T[I...] = (depth) * dTdZ + offset
+        T[(I .+ 1)...] = (depth) * dTdZ + offset
 
     elseif 110.0e3 > (depth) ≥ 35.0e3
         dTdZ = (1492 - 923) / 75.0e3
         offset = 923
-        T[I...] = (depth - 35.0e3) * dTdZ + offset
+        T[(I .+ 1)...] = (depth - 35.0e3) * dTdZ + offset
 
     elseif (depth) ≥ 110.0e3
         dTdZ = (1837 - 1492) / 590.0e3
         offset = 1492.0e0
-        T[I...] = (depth - 110.0e3) * dTdZ + offset
+        T[(I .+ 1)...] = (depth - 110.0e3) * dTdZ + offset
 
     end
 
@@ -65,19 +65,20 @@ include(joinpath(@__DIR__, "Layered_rheology.jl"))
 end
 
 # Thermal rectangular perturbation
-function rectangular_perturbation!(T, xc, yc, zc, r, xvi)
+function rectangular_perturbation!(T, xc, yc, zc, r, xci)
 
     @parallel_indices (i, j, k) function _rectangular_perturbation!(T, xc, yc, zc, r, x, y, z)
         @inbounds if (abs(x[i] - xc) ≤ r) && (abs(y[j] - yc) ≤ r) && (abs(z[k] - zc) ≤ r)
             depth = abs(z[k])
             dTdZ = (2047 - 2017) / 50.0e3
             offset = 2017
-            T[i, j, k] = (depth - 585.0e3) * dTdZ + offset
+            T[i + 1, j + 1, k + 1] = (depth - 585.0e3) * dTdZ + offset
         end
         return nothing
     end
 
-    return @parallel _rectangular_perturbation!(T, xc, yc, zc, r, xvi...)
+    ni = length.(xci)
+    return @parallel (@idx ni) _rectangular_perturbation!(T, xc, yc, zc, r, xci...)
 end
 ## END OF HELPER FUNCTION ------------------------------------------------------------
 
@@ -98,7 +99,7 @@ function main3D(igg; ar = 1, nx = 16, ny = 16, nz = 16, figdir = "figs3D", do_vt
     # Physical properties using GeoParams ----------------
     rheology = init_rheologies()
     κ = (10 / (rheology[1].HeatCapacity[1].Cp * rheology[1].Density[1].ρ0))
-    dt = dt_diff = 0.5 * min(di...)^3 / κ / 3.01 # diffusive CFL timestep limiter
+    dt = dt_diff = 0.5 * min(di...)^2 / κ / 3.01 # diffusive CFL timestep limiter
     # ----------------------------------------------------
 
     # Initialize particles -------------------------------
@@ -134,12 +135,15 @@ function main3D(igg; ar = 1, nx = 16, ny = 16, nz = 16, figdir = "figs3D", do_vt
 
     # TEMPERATURE PROFILE --------------------------------
     thermal = ThermalArrays(backend, ni)
+    # initialize thermal profile - Half space cooling
+    @parallel (@idx ni) init_T!(thermal.T, xci[3])
+    # boundary temperatures of the unperturbed profile
+    Ttop, Tbot = extrema(@views thermal.T[2:(end - 1), 2:(end - 1), 2:(end - 1)])
     thermal_bc = TemperatureBoundaryConditions(;
         no_flux = (left = true, right = true, top = false, bot = false, front = true, back = true),
+        constant_value = (left = false, right = false, top = Ttop, bot = Tbot, front = false, back = false),
     )
-    # initialize thermal profile - Half space cooling
-    @parallel init_T!(thermal.T, xvi[3])
-    rectangular_perturbation!(thermal.T, xc_anomaly, yc_anomaly, zc_anomaly, r_anomaly, xvi)
+    rectangular_perturbation!(thermal.T, xc_anomaly, yc_anomaly, zc_anomaly, r_anomaly, xci)
     thermal_bcs!(thermal, thermal_bc)
     # ----------------------------------------------------
 
@@ -155,7 +159,7 @@ function main3D(igg; ar = 1, nx = 16, ny = 16, nz = 16, figdir = "figs3D", do_vt
 
     # PT coefficients for thermal diffusion
     pt_thermal = PTThermalCoeffs(
-        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 1.0e-3 / √3
+        backend, rheology, phase_ratios, args, dt, ni, di, li; ϵ = 1.0e-5, CFL = 0.9 / √3
     )
 
     # Boundary conditions
@@ -177,12 +181,11 @@ function main3D(igg; ar = 1, nx = 16, ny = 16, nz = 16, figdir = "figs3D", do_vt
 
     # Plot initial T and η profiles
     fig = let
-        Zv = [z for x in xvi[1], y in xvi[2], z in xvi[3]][:]
         Z = [z for x in xci[1], y in xci[2], z in xci[3]][:]
         fig = Figure(size = (1200, 900))
         ax1 = Axis(fig[1, 1], aspect = 2 / 3, title = "T")
         ax2 = Axis(fig[1, 2], aspect = 2 / 3, title = "log10(η)")
-        lines!(ax1, Array(thermal.T[:]), Zv ./ 1.0e3)
+        lines!(ax1, Array(thermal.T[2:(end - 1), 2:(end - 1), 2:(end - 1)][:]), Z ./ 1.0e3)
         lines!(ax2, Array(log10.(stokes.viscosity.η[:])), Z ./ 1.0e3)
         ylims!(ax1, minimum(xvi[3]) ./ 1.0e3, 0)
         ylims!(ax2, minimum(xvi[3]) ./ 1.0e3, 0)
@@ -331,7 +334,7 @@ function main3D(igg; ar = 1, nx = 16, ny = 16, nz = 16, figdir = "figs3D", do_vt
             ax3 = Axis(fig[1, 3], aspect = ar, title = "log10(εII)")
             ax4 = Axis(fig[2, 3], aspect = ar, title = "log10(η)")
             # Plot temperature
-            h1 = heatmap!(ax1, xvi[1] .* 1.0e-3, xvi[3] .* 1.0e-3, Array(thermal.T[:, slice_j, :]), colormap = :lajolla)
+            h1 = heatmap!(ax1, xci[1] .* 1.0e-3, xci[3] .* 1.0e-3, Array(thermal.T[2:(end - 1), slice_j + 1, 2:(end - 1)]), colormap = :lajolla)
             # Plot particles phase
             h2 = heatmap!(ax2, xci[1] .* 1.0e-3, xci[3] .* 1.0e-3, Array(stokes.τ.II[:, slice_j, :] .* 1.0e-6), colormap = :batlow)
             # Plot 2nd invariant of strain rate

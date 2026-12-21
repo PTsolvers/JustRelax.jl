@@ -32,6 +32,7 @@ connectivity rule the weights encode.
 - `nout`: Output frequency for residuals. Default: `500`.
 - `verbose`: Print iteration info. Default: `true`.
 - `b_width`: Halo width used to overlap communication with computation. Default: `(4, 4, 4)`.
+- `allow_unconverged`: If `true`, warn when the iterations stop at `iterMax` without converging; if `false`, throw an error. The returned `NamedTuple` includes `converged`. Default: `true`.
 - `free_surface`: Factor θ of the density-gradient free-surface stabilization: `false` (off), `true` (θ = 1, first order and monotone), or a real in [1/2, 1]; θ = 1/2 is second order but alternates in sign when `dt` exceeds twice the surface relaxation time. Default: `false`.
 - `surface_pressure`: Prescribed compressive pressure on the embedded rock–air interface;
   `nothing` (default), a real scalar, or a cell-centered field shaped like `stokes.P`.
@@ -76,6 +77,7 @@ function _solve_VS!(
         free_surface = false,
         surface_pressure = nothing,
         timer = nothing,
+        allow_unconverged = true,
         kwargs...,
     ) where {N}
 
@@ -219,7 +221,7 @@ function _solve_VS!(
             )
             velocity2displacement!(stokes, dt)
             flow_bcs!(stokes, flow_bcs)
-            update_halo!(@velocity(stokes)...)
+            update_velocity_halo!(stokes, dt * free_surface)
         end
 
         iter += 1
@@ -228,7 +230,7 @@ function _solve_VS!(
                 push!(norm_Ri, masked_rms_mpi(weightRi, Ri, nRi))
             end
             push!(norm_∇V, masked_rms_mpi(weightRP, stokes.R.RP, nRP))
-            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel, last(scales1))
+            scales = residual_scales(stokes, Vi, weightRP, (weightRx, weightRy, weightRz), lx, lx_dx, ϵ_rel, last(scales1); ϕ)
             isempty(err_evo1) && (scales1 = scales)
             err = stokes_error((norm_Rx[end], norm_Ry[end], norm_Rz[end], norm_∇V[end]), lx, scales)
             push!(err_evo1, err)
@@ -281,7 +283,10 @@ function _solve_VS!(
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
 
-    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
+    converged = rel_err ≤ ϵ_rel || err ≤ ϵ_abs
+    check_convergence(converged, allow_unconverged, "solve_VariationalStokes!", iter, (; err, rel_err), (; ϵ_abs, ϵ_rel), igg)
+
+    return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time, converged)
 end
 
 function _solve_VS!(

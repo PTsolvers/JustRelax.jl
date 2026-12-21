@@ -212,9 +212,9 @@ end
         # the last run finalizes MPI
         iters, τII, sol, extrema_τII = ShearBand2D(; anderson_PH = m, finalize_MPI = iszero(m))
         @test iters.converged
-        @test extrema_τII[1] ≈ 1.5443419501214892 atol = 1.0e-3
-        @test extrema_τII[2] ≈ 1.6392107249658066 atol = 1.0e-3
-        @test τII[end] ≈ 1.638803924349033 atol = 1.0e-4
+        @test extrema_τII[1] ≈ 1.5439872631289675 atol = 1.0e-3
+        @test extrema_τII[2] ≈ 1.639686985915161 atol = 1.0e-3
+        @test τII[end] ≈ 1.6392744053798383 atol = 1.0e-4
         @test sol[end] ≈ 1.8358 atol = 1.0e-4
     end
 end

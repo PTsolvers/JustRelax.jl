@@ -222,28 +222,6 @@ end
 end
 
 @inline function cache_tensors(
-        τ::NTuple{3, Any}, τ_old::NTuple{3, Any}, ε::NTuple{3, Any}, ε_pl::NTuple{3, Any}, Δε::NTuple{3, Any}, I::Vararg{Integer, 2}
-    )
-    Base.@propagate_inbounds @inline av_shear(A) = sum(_gather(A, I...)) / 4
-
-    # unpack
-    εxx, εyy, εxy = ε
-    εxx_pl, εyy_pl, εxy_pl = ε_pl
-    Δεxx, Δεyy, Δεxy = Δε
-    τxx, τyy, τxy = τ
-    τxx_old, τyy_old, τxy_old = τ_old
-    # index
-    εij = @inbounds εxx[I...], εyy[I...], av_shear(εxy)
-    εij_pl = @inbounds εxx_pl[I...], εyy_pl[I...], av_shear(εxy_pl)
-    Δεij = @inbounds Δεxx[I...], Δεyy[I...], av_shear(Δεxy)
-    τij = @inbounds τxx[I...], τyy[I...], τxy[I...]
-    τij_o = @inbounds τxx_old[I...], τyy_old[I...], τxy_old[I...]
-
-    return τij, τij_o, εij, εij_pl, Δεij
-end
-
-
-@inline function cache_tensors(
         τ::NTuple{6, Any}, τ_old::NTuple{6, Any}, ε::NTuple{6, Any}, I::Vararg{Integer, 3}
     )
     Base.@propagate_inbounds @inline av_yz(A) = _av_yz(A, I...)
@@ -567,3 +545,176 @@ For composite rheologies without a plastic element, all three return values are 
 @inline compute_plastic_gradients_phase(rheology, ratio::SVector{N}, τij; kwargs...) where {N} =
     compute_plastic_gradients_phase(rheology, (; kwargs...), ratio, τij)
 @inline effective_viscosity(τII, εII, η) = iszero(εII) ? η : τII * 0.5 * inv(εII)
+
+## Trial stresses
+
+# η_ve = η / (1 + η / (G dt)) and 1 / (G dt); G = Inf gives η_ve = η.
+@inline function visco_elastic(η, G, dt)
+    inv_Gdt = inv(G * dt)
+    return η / @muladd(1 + η * inv_Gdt), inv_Gdt
+end
+
+# Trial stress 2 η_ve (ε + τ_o / (2 G dt)) of one component; halving 1 / (G dt) is exact.
+@inline visco_elastic_trial(ε, τ_o, η_ve, inv_Gdt) = 2 * η_ve * (ε + τ_o * (inv_Gdt / 2))
+
+# Visco-elastic trial stress of one stress component at a point with phase ratios `phase_ratio`:
+# a single Maxwell element with viscosity `η` (harmonic phase mean, computed by the caller) and
+# the arithmetic phase mean of the shear modulus, Ḡ = Σ_p r_p G_p.
+@inline function trial_stress(ε, τ_o, η, rheology, phase_ratio, dt)
+    η_ve, inv_Gdt = visco_elastic(η, fn_ratio(get_shear_modulus, rheology, phase_ratio), dt)
+    return visco_elastic_trial(ε, τ_o, η_ve, inv_Gdt)
+end
+
+# η_ve of `trial_stress` and η / (Ḡ dt): a stress relaxing toward the trial stress with these
+# has the fixed point T - 2 η_ve λ ∂Q/∂τ.
+@inline function trial_viscosity(η, rheology, phase_ratio, dt)
+    η_ve, inv_Gdt = visco_elastic(η, fn_ratio(get_shear_modulus, rheology, phase_ratio), dt)
+    return η_ve, η * inv_Gdt
+end
+
+# The trial stress tensor with the entries of `given` that are not `nothing` substituted.
+@inline with_trial(τij, ::Nothing) = τij
+@inline with_trial(τij::NTuple{N, Any}, given::NTuple{N, Any}) where {N} = map(_with_trial, τij, given)
+@inline _with_trial(τ, ::Nothing) = τ
+@inline _with_trial(_, g) = g
+
+# Mean of `A` over the cells `c1` to `c4` that are valid in `ϕ`; zero when none is.
+Base.@propagate_inbounds @inline function _av_valid(A, ϕ, c1, c2, c3, c4)
+    v1, v2, v3, v4 = isvalid_c(ϕ, c1...), isvalid_c(ϕ, c2...), isvalid_c(ϕ, c3...), isvalid_c(ϕ, c4...)
+    z = zero(eltype(A))
+    s = ifelse(v1, A[c1...], z) + ifelse(v2, A[c2...], z) + ifelse(v3, A[c3...], z) + ifelse(v4, A[c4...], z)
+    n = v1 + v2 + v3 + v4
+    return iszero(n) ? z : s / n
+end
+
+# Mean of the cells around a vertex (2D) or an edge (3D, `av_valid_yz`, `_xz`, `_xy`) over
+# those that are valid in `ϕ`, from the stencil of `clamped_indices`.
+Base.@propagate_inbounds @inline av_valid(A, ::Nothing, i0, j0, ic, jc) = av_clamped(A, i0, j0, ic, jc)
+Base.@propagate_inbounds @inline av_valid(A, ϕ::JustRelax.RockRatio, i0, j0, ic, jc) =
+    _av_valid(A, ϕ, (i0, j0), (ic, jc), (i0, jc), (ic, j0))
+
+Base.@propagate_inbounds @inline av_valid_yz(A, ::Nothing, Ic::Vararg{Integer, 12}) = av_clamped_yz(A, Ic...)
+Base.@propagate_inbounds @inline av_valid_yz(A, ϕ::JustRelax.RockRatio, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, 6}) =
+    _av_valid(A, ϕ, (ic, j0, k0), (ic, jc, k0), (ic, j0, kc), (ic, jc, kc))
+Base.@propagate_inbounds @inline av_valid_xz(A, ::Nothing, Ic::Vararg{Integer, 12}) = av_clamped_xz(A, Ic...)
+Base.@propagate_inbounds @inline av_valid_xz(A, ϕ::JustRelax.RockRatio, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, 6}) =
+    _av_valid(A, ϕ, (i0, jc, k0), (ic, jc, k0), (i0, jc, kc), (ic, jc, kc))
+Base.@propagate_inbounds @inline av_valid_xy(A, ::Nothing, Ic::Vararg{Integer, 12}) = av_clamped_xy(A, Ic...)
+Base.@propagate_inbounds @inline av_valid_xy(A, ϕ::JustRelax.RockRatio, i0, j0, k0, ic, jc, kc, ::Vararg{Integer, 6}) =
+    _av_valid(A, ϕ, (i0, j0, kc), (ic, j0, kc), (i0, jc, kc), (ic, jc, kc))
+
+"""
+    trial_buffers(stokes)
+
+Arrays for the trial stress of the components each location owns: the normal components at
+the cell centers (2D `xx`, `yy`; 3D `xx`, `yy`, `zz`) and the shear components at the
+vertices (2D `xy`) or on the edges (3D `yz`, `xz`, `xy`).
+"""
+trial_buffers(stokes) = _trial_buffers(stokes.τ, stokes.τ.zz)
+# 2D: `τ.zz` is `nothing`
+_trial_buffers(τ, ::Nothing) = (; xx = similar(τ.xx), yy = similar(τ.yy), xy = similar(τ.xy))
+_trial_buffers(τ, zz) = (;
+    xx = similar(τ.xx), yy = similar(τ.yy), zz = similar(zz), yz = similar(τ.yz), xz = similar(τ.xz), xy = similar(τ.xy),
+)
+
+"""
+    compute_trial_stress!(τ_trial, stokes, η_shear, rheology, phase_ratios, dt, ϕ, air_phase)
+
+Visco-elastic trial stress (see `trial_stress`) of the owned components (see `trial_buffers`):
+the normal components at the cell centers with the viscosity `stokes.viscosity.η`, the shear
+components with the viscosity of their location: in 2D the vertex viscosity `η_shear = ηv`,
+in 3D the harmonic mean of the four cells around each edge from the reciprocal center
+viscosity `η_shear = η_inv`. Each with the phase ratios of its location, `air_phase` dropped.
+Points masked in `ϕ` (`nothing` keeps all) get zero.
+"""
+function compute_trial_stress!(τ_trial, stokes, ηv, rheology, phase_ratios, dt, ϕ, air_phase)
+    @parallel (@idx size(phase_ratios.vertex)) compute_trial_stress!(
+        τ_trial,
+        (stokes.ε.xx, stokes.ε.yy, stokes.ε.xy),
+        (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.xy),
+        stokes.viscosity.η, ηv, ϕ, air_phase, rheology, phase_ratios.center, phase_ratios.vertex, dt,
+    )
+    return nothing
+end
+
+@parallel_indices (I...) function compute_trial_stress!(
+        τ_trial, ε, τ_o, η, ηv, ϕ, air_phase, rheology, phase_ratios_center, phase_ratios_vertex, dt
+    )
+    if all(I .≤ size(τ_trial.xx))
+        τ_trial.xx[I...], τ_trial.yy[I...] = if valid_stress(ϕ, Val(:center), I...)
+            ratio = viscosity_phase_ratio(air_phase, phase_ratios_center[I...])
+            ηij = η[I...]
+            trial_stress(ε[1][I...], τ_o[1][I...], ηij, rheology, ratio, dt), trial_stress(ε[2][I...], τ_o[2][I...], ηij, rheology, ratio, dt)
+        else
+            zero(eltype(η)), zero(eltype(η))
+        end
+    end
+    τ_trial.xy[I...] = if valid_stress(ϕ, Val(:vertex), I...)
+        ratio = viscosity_phase_ratio(air_phase, phase_ratios_vertex[I...])
+        trial_stress(ε[3][I...], τ_o[3][I...], ηv[I...], rheology, ratio, dt)
+    else
+        zero(eltype(η))
+    end
+    return nothing
+end
+
+function compute_trial_stress!(
+        τ_trial::NamedTuple{(:xx, :yy, :zz, :yz, :xz, :xy)}, stokes, η_inv, rheology, phase_ratios, dt, ϕ, air_phase
+    )
+    (; ε, τ_o) = stokes
+    @parallel (@idx size(phase_ratios.vertex)) compute_trial_stress!(
+        τ_trial,
+        (ε.xx, ε.yy, ε.zz, ε.yz, ε.xz, ε.xy),
+        (τ_o.xx, τ_o.yy, τ_o.zz, τ_o.yz, τ_o.xz, τ_o.xy),
+        stokes.viscosity.η, η_inv, ϕ, air_phase, rheology,
+        phase_ratios.center, (phase_ratios.yz, phase_ratios.xz, phase_ratios.xy), dt, periodic_dims(stokes),
+    )
+    return nothing
+end
+
+@parallel_indices (I...) function compute_trial_stress!(
+        τ_trial, ε, τ_o, η, η_inv, ϕ, air_phase, rheology, phase_ratios_center, phase_ratios_edge, dt, periodic
+    )
+    ni = size(η)
+    z = zero(eltype(η))
+    if all(I .≤ ni)
+        τ_trial.xx[I...], τ_trial.yy[I...], τ_trial.zz[I...] = if valid_stress(ϕ, Val(:center), I...)
+            ratio = viscosity_phase_ratio(air_phase, phase_ratios_center[I...])
+            ηij = η[I...]
+            (
+                trial_stress(ε[1][I...], τ_o[1][I...], ηij, rheology, ratio, dt),
+                trial_stress(ε[2][I...], τ_o[2][I...], ηij, rheology, ratio, dt),
+                trial_stress(ε[3][I...], τ_o[3][I...], ηij, rheology, ratio, dt),
+            )
+        else
+            z, z, z
+        end
+    end
+    # edges: harmonic mean of the four cells around them; the stencil wraps across a periodic seam
+    Ic = clamped_indices(ni, periodic, I...)
+    if all(I .≤ size(τ_trial.yz))
+        τ_trial.yz[I...] = if valid_stress(ϕ, Val(:yz), I...)
+            ratio = viscosity_phase_ratio(air_phase, phase_ratios_edge[1][I...])
+            trial_stress(ε[4][I...], τ_o[4][I...], harm_inv_clamped_yz(η_inv, Ic...), rheology, ratio, dt)
+        else
+            z
+        end
+    end
+    if all(I .≤ size(τ_trial.xz))
+        τ_trial.xz[I...] = if valid_stress(ϕ, Val(:xz), I...)
+            ratio = viscosity_phase_ratio(air_phase, phase_ratios_edge[2][I...])
+            trial_stress(ε[5][I...], τ_o[5][I...], harm_inv_clamped_xz(η_inv, Ic...), rheology, ratio, dt)
+        else
+            z
+        end
+    end
+    if all(I .≤ size(τ_trial.xy))
+        τ_trial.xy[I...] = if valid_stress(ϕ, Val(:xy), I...)
+            ratio = viscosity_phase_ratio(air_phase, phase_ratios_edge[3][I...])
+            trial_stress(ε[6][I...], τ_o[6][I...], harm_inv_clamped_xy(η_inv, Ic...), rheology, ratio, dt)
+        else
+            z
+        end
+    end
+    return nothing
+end

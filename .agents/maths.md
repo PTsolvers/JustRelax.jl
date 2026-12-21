@@ -109,7 +109,47 @@ appears in momentum. Yield function, flow potential, dilation, regularization,
 and cap branches are not interchangeable; verify their gradients and supported
 compressibility limits rather than treating every law as Drucker–Prager.
 
-Phase/property mixing is quantity- and location-specific. Inspect
+Every staggered location needs the full stress tensor (yield function, plastic
+multiplier, τII viscosity), but owns only some components: centers own the normal
+ones, vertices (2D) or edges (3D) the shear ones. A location forms the visco-elastic
+trial stress of the components it owns, with its own viscosity and phase-mean modulus:
+
+```text
+T = 2 η_ve (ε + τ_o/(2 Ḡ dt)),   η_ve = η/(1 + η/(Ḡ dt)),   Ḡ = Σ_p r_p G_p.
+```
+
+A component it does not own is the arithmetic mean of the four nearest owners' `T`
+(edges → edge for the other shear components in 3D); the return mapping then acts on
+that trial tensor with `η_ve`, in APT and DYREL alike: once per phase (that phase's plastic law,
+`η_vp` and `K_p dt`; `phase_plastic_return`), weighting λ, `λ ∂Q/∂τ`, the volumetric rate and
+the pressure correction by `r_p`. APT relaxes the summed λ of the phases without a tensile cap
+and scales their terms by the relaxed share, so its fixed point is DYREL's
+(`plastic_return_APT`). **Never multiply an averaged strain rate by the
+viscosity or modulus of another location**: next to weak neighbors a stiff location
+then carries about `2 η_ve av(ε)` (`≈ 2 G dt av(ε)` when `η ≫ G dt`) that no owner carries, and yields falsely. Strain rates
+are averaged across locations only for `η_vep` (`cache_tensors`) and the
+strain-rate viscosity of `compute_viscosity!` (shear components at centers; in 2D, normal
+components at vertices).
+The shear location uses `ηv` in 2D and the harmonic mean of the four cells around an
+edge in 3D. With a `RockRatio`, a masked shear owner contributes zero (divisor stays 4)
+and masked centers are left out of the normal mean (`av_valid`). Helpers: `trial_stress`,
+`trial_viscosity` (the `η_ve` of the APT relaxation), `with_trial`, `av_valid`, `trial_buffers` in [StressUpdate.jl](../src/rheology/StressUpdate.jl).
+User-facing summary and interpolation table: [field interpolations](../docs/src/man/field_interpolations.md).
+
+The old stress follows the same ownership: the cell-centered shear components of
+`τ_o` are the mean of the vertex or edge old stress (`shear2center!`, called by
+`stress2grid!` and after the copy into `τ_o` of every solve but the single-`MaterialParams`
+`solve!` methods, whose centers compute their own shear stress), so `τ - τ_o` pairs like with
+like in shear heating and the particle stress update. 3D boundary edges of `τ_o` keep
+their own value; do not fill them from the interior (free slip would gain a wall stress).
+
+**Mixture rule at a point with several phases: only the viscosity is a harmonic mean over the
+phases (`compute_phase_viscosity`); every other material parameter is the arithmetic mean
+weighted by the phase ratios (`fn_ratio`)** — shear modulus, thermal expansivity, density,
+shear-heating efficiency. The plastic return is per phase instead (above); only the older
+single-location paths (`compute_τ_nonlinear!`) average bulk modulus and plastic parameters. A phase with `G = Inf` (no elasticity)
+makes `Ḡ` infinite. Location averaging of a viscosity (3D edges, Gershgorin) is a separate rule.
+Phase/property mixing is otherwise quantity- and location-specific. Inspect
 [Viscosity.jl](../src/rheology/Viscosity.jl),
 [Viscosity_VS.jl](../src/rheology/Viscosity_VS.jl), and
 [BuoyancyForces.jl](../src/rheology/BuoyancyForces.jl) before replacing arithmetic,
@@ -133,10 +173,14 @@ sources. `qT*2` fields and damped `qT*` fields have different roles; trace which
 ones each residual uses before changing convergence checks. Thermal storage has
 a ghost ring; compare the interior with physical reference coordinates.
 
-[ShearHeating.jl](../src/thermal_diffusion/ShearHeating.jl) computes an elastic
-strain-rate contribution from `(τ - τ_old)/(2 G dt)`, delegates material heating
-to GeoParams, and clamps the result nonnegative. Do not replace it with an
-unqualified `τ:ε` expression. Adiabatic and other sources require matching units
+[ShearHeating.jl](../src/thermal_diffusion/ShearHeating.jl) heats a cell with the
+dissipation `τ:(ε - ε_el)`, `ε_el = (τ - τ_old)/(2 Ḡ dt)`: normal components at the center,
+each shear component as the mean over its four owners (vertices, edges) of the owner's own
+`2 τ (ε - ε_el)` with the owner's `Ḡ`, never a product of means (which is negative across a
+viscosity contrast). GeoParams applies the efficiency. Each term is `τ²/η + τ ε_pl ≥ 0` for a
+stress satisfying its constitutive update with the same `dt`; the clamp to nonnegative only
+removes round-off and convergence-tolerance residue. Do not replace it with an unqualified
+`τ:ε` expression. Adiabatic and other sources require matching units
 and signs. Background: [APT equations](../docs/src/man/equations_APT.md).
 
 ## Spatial discretization
@@ -298,8 +342,6 @@ global reductions in the same collective order; see [mpi.md](mpi.md).
 The manual is useful derivation context, not a substitute for tracing the method.
 Known examples to reconcile when working in those areas:
 
-- [Spatial/time discretization](../docs/src/man/equations_discretization.md)
-  displays a heat-flux temperature sum where current kernels use a difference.
 - [Variational Stokes](../docs/src/man/variational_stokes.md) distinguishes target
   and implemented operators, but its displayed fraction-weighted strains differ
   from the current 2D kernel and regression test requiring unscaled active strains.

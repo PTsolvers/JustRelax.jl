@@ -56,7 +56,7 @@ function solve!(stokes::JustRelax.StokesArrays, args...; kwargs)
     return solve!(backend(stokes), stokes, args...; kwargs)
 end
 
-solve!(::CPUBackendTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
+solve!(::ModuleTrait, stokes, args...; kwargs) = _solve!(stokes, args...; kwargs...)
 
 # The 3D kernels take every derivative with `_di.center`, indexed by cell. On a nonuniform
 # grid that vector holds one spacing fewer than there are cells.
@@ -221,6 +221,8 @@ function _solve!(
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
+    # center shear old stress: mean of the old stress at the vertices or edges that own it
+    shear2center!(stokes.τ_o)
 
     return (; iter, err_evo1, err_evo2, norm_Rx, norm_Ry, norm_Rz, norm_∇V, time = wtime0, av_time)
 end
@@ -423,6 +425,8 @@ function _solve!(
         end
     end
 
+    stokes.P .= θ # θ = P + plastic_overpressure
+
     av_time = wtime0 / (iter - 1)
 
     @parallel (@idx ni .+ 1) compute_vorticity!(
@@ -516,6 +520,8 @@ function _solve!(
     λv_yz = @zeros(size(stokes.τ.yz)...)
     λv_xz = @zeros(size(stokes.τ.xz)...)
     λv_xy = @zeros(size(stokes.τ.xy)...)
+    τ_trial = trial_buffers(stokes)
+    η_inv = similar(stokes.viscosity.η)
 
     wtime0 = 0.0
     ητ = deepcopy(η)
@@ -574,33 +580,40 @@ function _solve!(
                 end
 
                 @timed_section timer "stress" begin
+                    # edge viscosity: harmonic mean of the four cells around the edge
+                    @. η_inv = inv(stokes.viscosity.η)
+                    compute_trial_stress!(τ_trial, stokes, η_inv, rheology, phase_ratios, dt, nothing, 0)
+                    # the cells next to the rank boundary read the edge trial stress
+                    update_halo!(τ_trial.yz, τ_trial.xz, τ_trial.xy)
                     # Fixed 256-thread blocks avoid heuristic rounding above the GPU kernel limit.
-                    @parallel (@idx ni .+ 1) cld.(ni .+ 1, (32, 8, 1)) (32, 8, 1) update_stresses_center_vertex_ps!(
-                        @strain(stokes),
-                        @plastic_strain(stokes),
-                        stokes.EII_pl,
-                        stokes.ε_vol_pl,
-                        @tensor_center(stokes.τ),
-                        (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-                        @tensor_center(stokes.τ_o),
-                        (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-                        θ,
-                        stokes.P,
-                        fluid_pressure(args, stokes.P),
-                        stokes.viscosity.η,
-                        λ,
-                        (λv_yz, λv_xz, λv_xy),
-                        stokes.τ.II,
-                        stokes.viscosity.η_vep,
-                        λ_relaxation,
-                        dt,
-                        pt_stokes.θ_dτ,
-                        rheology,
-                        phase_ratios.center,
-                        phase_ratios.xy,
-                        phase_ratios.yz,
-                        phase_ratios.xz,
-                    )
+                    foreach(STRESS_PASSES_3D) do pass
+                        @parallel (@idx ni .+ 1) cld.(ni .+ 1, (32, 8, 1)) (32, 8, 1) update_stresses_center_vertex_ps!(
+                            pass,
+                            @strain(stokes),
+                            @plastic_strain(stokes),
+                            stokes.EII_pl,
+                            stokes.ε_vol_pl,
+                            @tensor_center(stokes.τ),
+                            (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                            τ_trial,
+                            θ,
+                            stokes.P,
+                            fluid_pressure(args, stokes.P),
+                            stokes.viscosity.η,
+                            λ,
+                            (λv_yz, λv_xz, λv_xy),
+                            stokes.τ.II,
+                            stokes.viscosity.η_vep,
+                            λ_relaxation,
+                            dt,
+                            pt_stokes.θ_dτ,
+                            rheology,
+                            phase_ratios.center,
+                            phase_ratios.xy,
+                            phase_ratios.yz,
+                            phase_ratios.xz,
+                        )
+                    end
                 end
                 @timed_section timer "halo exchange" begin
                     update_halo!(stokes.τ.yz)
@@ -680,6 +693,8 @@ function _solve!(
 
     accumulate_tensor!(stokes.EII_pl, stokes.ε_pl, dt)
     stokes.λ .= λ
+    # the outermost edges of a rank hold multipliers from one-sided stencils
+    update_halo!(λv_yz, λv_xz, λv_xy)
     stokes.λv_yz .= λv_yz
     stokes.λv_xz .= λv_xz
     stokes.λv_xy .= λv_xy
@@ -687,6 +702,8 @@ function _solve!(
 
     @parallel (@idx ni .+ 1) multi_copy!(@tensor(stokes.τ_o), @tensor(stokes.τ))
     @parallel (@idx ni) multi_copy!(@tensor_center(stokes.τ_o), @tensor_center(stokes.τ))
+    # center shear old stress: mean of the old stress at the vertices or edges that own it
+    shear2center!(stokes.τ_o)
 
     solve_end!(timer, solve_section, () -> @synchronize, !(rel_err > ϵ_rel && err > ϵ_abs), iter)
 

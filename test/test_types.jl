@@ -165,13 +165,13 @@ end
     )
     stokes.τ.xx .= 2.0
     stokes.τ.yy .= -2.0
-    stokes.τ.xy_c .= 3.0
+    stokes.τ.xy .= 3.0
     stokes.τ_o.xx .= 0.0
     stokes.τ_o.yy .= 0.0
-    stokes.τ_o.xy_c .= 0.0
-    # Incompressible strain rate (εzz = 0) with non-uniform vertex shear, which the
-    # kernel averages onto centers. ε_el = (τ - τ_o) / (2 G dt) and
-    # H = Χ τij (εij - ε_el,ij), with the xy term counted twice.
+    stokes.τ_o.xy .= 0.0
+    # Incompressible strain rate (εzz = 0) with non-uniform vertex shear. ε_el = (τ - τ_o) / (2 G dt)
+    # and H = Χ τij (εij - ε_el,ij), with the xy term the mean over the four vertices of each
+    # vertex's 2 τxy (εxy - ε_el,xy).
     εxy_v = [0.25 * (i + 2j) for i in 1:(nx + 1), j in 1:(ny + 1)]
     stokes.ε.xx .= 0.5
     stokes.ε.yy .= -0.5

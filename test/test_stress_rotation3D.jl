@@ -4,6 +4,7 @@ elseif ENV["JULIA_JUSTRELAX_BACKEND"] === "CUDA"
     import CUDA
 end
 using Test
+using GeoParams
 using JustRelax, JustRelax.JustRelax3D
 using ParallelStencil, ParallelStencil.FiniteDifferences3D
 
@@ -131,13 +132,130 @@ active_values(p, particles) = Array(p.data)[Array(particles.index.data)]
     @testset "shear history on cell edges" begin
         pτ = StressParticles(particles)
         foreach(p -> fill!(p.data, 1.0), (JustRelax.normal_stress(pτ)..., JustRelax.shear_stress(pτ)...))
-        for A in (stokes.τ_o.xy, stokes.τ_o.yz, stokes.τ_o.xz)
-            fill!(A, NaN)
+        # boundary edges are not written by `stress2grid!`; they hold zeros as after a solve
+        fill!.((stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy), 0.0)
+        view(stokes.τ_o.yz, :, 2:ni[2], 2:ni[3]) .= NaN
+        view(stokes.τ_o.xz, 2:ni[1], :, 2:ni[3]) .= NaN
+        view(stokes.τ_o.xy, 2:ni[1], 2:ni[2], :) .= NaN
+        stress2grid!(stokes, pτ, particles)
+        @test all(A -> all(isfinite, Array(A)), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy))
+    end
+
+    @testset "center shear history is the mean of the edges" begin
+        pτ = StressParticles(particles)
+        for p in (JustRelax.normal_stress(pτ)..., JustRelax.shear_stress(pτ)...)
+            p.data .= PTArray(backend)(rand(size(p.data)...))
         end
         stress2grid!(stokes, pτ, particles)
-        @test all(isfinite, Array(stokes.τ_o.xy)[2:(end - 1), 2:(end - 1), :])
-        @test all(isfinite, Array(stokes.τ_o.yz)[:, 2:(end - 1), 2:(end - 1)])
-        @test all(isfinite, Array(stokes.τ_o.xz)[2:(end - 1), :, 2:(end - 1)])
+        yz, xz, xy = Array.((stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy))
+        yz_c = [(yz[i, j, k] + yz[i, j + 1, k] + yz[i, j, k + 1] + yz[i, j + 1, k + 1]) / 4 for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
+        xz_c = [(xz[i, j, k] + xz[i + 1, j, k] + xz[i, j, k + 1] + xz[i + 1, j, k + 1]) / 4 for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
+        xy_c = [(xy[i, j, k] + xy[i + 1, j, k] + xy[i, j + 1, k] + xy[i + 1, j + 1, k]) / 4 for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
+        @test Array(stokes.τ_o.yz_c) ≈ yz_c
+        @test Array(stokes.τ_o.xz_c) ≈ xz_c
+        @test Array(stokes.τ_o.xy_c) ≈ xy_c
+        # and is the reference of the FLIP update
+        @test Array(JustRelax.grid_stress(pτ)[4]) == Array(stokes.τ_o.yz_c)
+        @test Array(JustRelax.grid_stress(pτ)[6]) == Array(stokes.τ_o.xy_c)
+    end
+end
+
+@parallel_indices (I...) function set_rock_ratio!(ratios, z, z_surface)
+    r = z[I[3]] ≤ z_surface ? 1.0 : 0.0
+    @index ratios[1, I...] = r
+    @index ratios[2, I...] = 1.0 - r
+    return nothing
+end
+
+# Rock up to `z_surface`, air (phase 2) above. Each field's z coordinates follow from its
+# extent along z: cell centers, vertices, or cell centers with one ghost on either side.
+function rock_air_ratios(grid, ni, z_surface)
+    pr = PhaseRatios(backend_JP, 2, ni)
+    zc, zv = Array(grid.xci[3]), Array(grid.xvi[3])
+    dz = zv[2] - zv[1]
+    for f in (:center, :vertex, :Vx, :Vy, :Vz, :yz, :xz, :xy)
+        A = getfield(pr, f)
+        n = size(A, 3)
+        z = n == ni[3] ? zc : n == ni[3] + 1 ? zv : [zc[1] + (k - 2) * dz for k in 1:n]
+        @parallel (@idx size(A)) set_rock_ratio!(A, PTArray(backend)(z), z_surface)
+    end
+    return pr
+end
+
+# With zero strain rate and a viscosity so high that the stress update returns the old
+# stress, repeated `stress2grid!`, stress update and `rotate_stress!` must leave the particle
+# stress untouched.
+@testset "Particle stress held through stress updates 3D" begin
+    ni = (5, 4, 4)
+    grid = Geometry(ni, (1.0, 1.0, 1.0))
+    dt = 1.0
+    el = ConstantElasticity(; G = 1.0, Kb = 1.0)
+    rheology = ntuple(
+        p -> SetMaterialParams(;
+            Phase = p, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0e30), el)), Elasticity = el,
+        ),
+        2,
+    )
+    z_surface = 0.75
+
+    # APT; with a free surface, the variational APT kernel
+    function apt_update!(stokes, pr, ϕ)
+        θ, λ = @zeros(ni...), @zeros(ni...)
+        λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
+        τ_trial = JR3K.trial_buffers(stokes)
+        JR3K.compute_trial_stress!(τ_trial, stokes, inv.(stokes.viscosity.η), rheology, pr, dt, ϕ, isnothing(ϕ) ? 0 : 2)
+        common = (
+            @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
+            @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy), τ_trial,
+            θ, stokes.P, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+            1.0, dt, 1.0, rheology, pr.center, pr.xy, pr.yz, pr.xz,
+        )
+        for _ in 1:3, pass in JR3K.STRESS_PASSES_3D
+            if isnothing(ϕ)
+                @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(pass, common...)
+            else
+                @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex!(pass, common..., ϕ, 2)
+            end
+        end
+        return nothing
+    end
+    dyrel_update!(stokes, pr, ϕ) = JR3K.compute_stress_DYREL!(stokes, rheology, pr, 1.0, dt; ϕ, air_phase = isnothing(ϕ) ? 0 : 2)
+
+    @testset "$name, free surface = $free_surface" for (name, update!) in (("DYREL", dyrel_update!), ("APT", apt_update!)),
+            free_surface in (false, true)
+
+        particles = init_particles(backend_JP, 9, 18, 3, grid.xi_vel...)
+        stokes = StokesArrays(backend, ni)
+        stokes.viscosity.η .= 1.0e30
+        pr = rock_air_ratios(grid, ni, free_surface ? z_surface : Inf)
+        ϕ = if free_surface
+            ϕ = RockRatio(backend, ni)
+            update_rock_ratio!(ϕ, pr, 2)
+            ϕ
+        else
+            nothing
+        end
+        pτ = StressParticles(particles)
+        components = (JustRelax.normal_stress(pτ)..., JustRelax.shear_stress(pτ)...)
+        for p in components
+            p.data .= PTArray(backend)(rand(size(p.data)...))
+        end
+        before = map(p -> active_values(p, particles), components)
+
+        for _ in 1:20
+            stress2grid!(stokes, pτ, particles, ϕ)
+            update!(stokes, pr, ϕ)
+            rotate_stress!(pτ, stokes, particles, dt)
+        end
+
+        # with a free surface, only particles that interpolate from rock cells alone
+        zp = active_values(particles.coords[3], particles)
+        zc = Array(grid.xci[3])
+        held = free_surface ? zp .< zc[findlast(<(z_surface), zc)] : trues(length(zp))
+        @test count(held) > 0
+        for (p, τ0) in zip(components, before)
+            @test maximum(abs, active_values(p, particles)[held] .- τ0[held]) ≤ 1.0e-8 * maximum(abs, τ0)
+        end
     end
 end
 

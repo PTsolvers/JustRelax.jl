@@ -461,64 +461,72 @@ else
     # Launched over `ni .+ 1` by default, as the solver does, so every edge including
     # those on the far boundary planes is updated.
     function vs_stress!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt, θ_dτ, relλ, range = ni .+ 1)
-        @parallel (@idx range) JR3.update_stresses_center_vertex!(
-            @strain(stokes),
-            @plastic_strain(stokes),
-            stokes.EII_pl,
-            stokes.ε_vol_pl,
-            @tensor_center(stokes.τ),
-            (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-            @tensor_center(stokes.τ_o),
-            (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-            Pin,
-            stokes.P,
-            nothing,
-            stokes.viscosity.η,
-            λ,
-            λv,
-            stokes.τ.II,
-            stokes.viscosity.η_vep,
-            relλ,
-            dt,
-            θ_dτ,
-            rheology,
-            pr.center,
-            pr.xy,
-            pr.yz,
-            pr.xz,
-            ϕ,
-            0,
-        )
+        τ_trial = JR3.trial_buffers(stokes)
+        JR3.compute_trial_stress!(τ_trial, stokes, inv.(stokes.viscosity.η), rheology, pr, dt, ϕ, 0)
+        foreach(JR3.STRESS_PASSES_3D) do pass
+            @parallel (@idx range) JR3.update_stresses_center_vertex!(
+                pass,
+                @strain(stokes),
+                @plastic_strain(stokes),
+                stokes.EII_pl,
+                stokes.ε_vol_pl,
+                @tensor_center(stokes.τ),
+                (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                τ_trial,
+                Pin,
+                stokes.P,
+                nothing,
+                stokes.viscosity.η,
+                λ,
+                λv,
+                stokes.τ.II,
+                stokes.viscosity.η_vep,
+                relλ,
+                dt,
+                θ_dτ,
+                rheology,
+                pr.center,
+                pr.xy,
+                pr.yz,
+                pr.xz,
+                ϕ,
+                0,
+            )
+        end
         return nothing
     end
 
     function reference_stress!(stokes, Pin, λ, λv, rheology, pr; dt, θ_dτ, relλ)
-        @parallel (@idx ni .+ 1) JR3.update_stresses_center_vertex_ps!(
-            @strain(stokes),
-            @plastic_strain(stokes),
-            stokes.EII_pl,
-            stokes.ε_vol_pl,
-            @tensor_center(stokes.τ),
-            (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-            @tensor_center(stokes.τ_o),
-            (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-            Pin,
-            stokes.P,
-            nothing,
-            stokes.viscosity.η,
-            λ,
-            λv,
-            stokes.τ.II,
-            stokes.viscosity.η_vep,
-            relλ,
-            dt,
-            θ_dτ,
-            rheology,
-            pr.center,
-            pr.xy,
-            pr.yz,
-            pr.xz,
-        )
+        τ_trial = JR3.trial_buffers(stokes)
+        JR3.compute_trial_stress!(τ_trial, stokes, inv.(stokes.viscosity.η), rheology, pr, dt, nothing, 0)
+        foreach(JR3.STRESS_PASSES_3D) do pass
+            @parallel (@idx ni .+ 1) JR3.update_stresses_center_vertex_ps!(
+                pass,
+                @strain(stokes),
+                @plastic_strain(stokes),
+                stokes.EII_pl,
+                stokes.ε_vol_pl,
+                @tensor_center(stokes.τ),
+                (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                τ_trial,
+                Pin,
+                stokes.P,
+                nothing,
+                stokes.viscosity.η,
+                λ,
+                λv,
+                stokes.τ.II,
+                stokes.viscosity.η_vep,
+                relλ,
+                dt,
+                θ_dτ,
+                rheology,
+                pr.center,
+                pr.xy,
+                pr.yz,
+                pr.xz,
+            )
+        end
         return nothing
     end
 
@@ -579,6 +587,13 @@ else
         Gdt = G_el * dt_el
         # Maxwell body: τ = 2 η_ve (ε + τ_o / (2 G Δt)), η_ve = (1/η + 1/(G Δt))⁻¹
         maxwell(ηij, εij, τoij) = 2 / (inv(ηij) + inv(Gdt)) * (εij + τoij / (2Gdt))
+        # Edge viscosity is the harmonic mean of the four cells sharing the edge, clamped
+        # onto the domain at the boundary.
+        ηyz(i, j, k) = harmonic((η[i, cl(j + dj, ny), cl(k + dk, nz)] for dj in -1:0, dk in -1:0)...)
+        ηxz(i, j, k) = harmonic((η[cl(i + di, nx), j, cl(k + dk, nz)] for di in -1:0, dk in -1:0)...)
+        ηxy(i, j, k) = harmonic((η[cl(i + di, nx), cl(j + dj, ny), k] for di in -1:0, dj in -1:0)...)
+        # trial stress on the edges; masked edges carry none
+        T_e(n, I...) = (active_yz, active_xz, active_xy)[n](I...) ? maxwell((ηyz, ηxz, ηxy)[n](I...), ε[3 + n][I...], τo_e[n][I...]) : 0.0
 
         for I in CartesianIndices(η)
             i, j, k = I.I
@@ -594,7 +609,13 @@ else
                 (ε[5][i, j, k] + ε[5][i + 1, j, k] + ε[5][i, j, k + 1] + ε[5][i + 1, j, k + 1]) / 4,
                 (ε[6][i, j, k] + ε[6][i + 1, j, k] + ε[6][i, j + 1, k] + ε[6][i + 1, j + 1, k]) / 4,
             )
-            τ_exp = ntuple(n -> maxwell(η[I], εc[n], τo_c[n][I]), 6)
+            # shear stress at the center: mean of the trial stress of the four surrounding edges
+            τ_exp = (
+                ntuple(n -> maxwell(η[I], εc[n], τo_c[n][I]), 3)...,
+                (T_e(1, i, j, k) + T_e(1, i, j + 1, k) + T_e(1, i, j, k + 1) + T_e(1, i, j + 1, k + 1)) / 4,
+                (T_e(2, i, j, k) + T_e(2, i + 1, j, k) + T_e(2, i, j, k + 1) + T_e(2, i + 1, j, k + 1)) / 4,
+                (T_e(3, i, j, k) + T_e(3, i + 1, j, k) + T_e(3, i, j + 1, k) + T_e(3, i + 1, j + 1, k)) / 4,
+            )
             @test all(n -> isapprox(τ_c[n][I], τ_exp[n]; rtol = 1.0e-10), 1:6)
             @test τII[I] ≈ invariant(τ_exp) rtol = 1.0e-10
             @test η_vep[I] ≈ invariant(τ_exp) / (2 * invariant(εc)) rtol = 1.0e-10
@@ -602,11 +623,6 @@ else
             @test Pc[I] == Array(Pin)[I]
         end
 
-        # Edge viscosity is the harmonic mean of the four cells sharing the edge, clamped
-        # onto the domain at the boundary.
-        ηyz(i, j, k) = harmonic((η[i, cl(j + dj, ny), cl(k + dk, nz)] for dj in -1:0, dk in -1:0)...)
-        ηxz(i, j, k) = harmonic((η[cl(i + di, nx), j, cl(k + dk, nz)] for di in -1:0, dk in -1:0)...)
-        ηxy(i, j, k) = harmonic((η[cl(i + di, nx), cl(j + dj, ny), k] for di in -1:0, dj in -1:0)...)
         # `vs_stress!` is launched over `ni .+ 1`, so this covers every edge entry,
         # including those on the far boundary planes.
         for (n, ηe, active) in ((1, ηyz, active_yz), (2, ηxz, active_xz), (3, ηxy, active_xy))
@@ -666,6 +682,16 @@ else
             ε_pl = Array.(@plastic_strain(stokes))
             τII, λh, P = Array(stokes.τ.II), Array(λ), Array(Pin)
             Gdt = G_el * dt_el
+            maxwell(ηij, εij, τoij) = 2 / (inv(ηij) + inv(Gdt)) * (εij + τoij / (2Gdt))
+            # trial stress on the edges, with the harmonic mean of the viscosity of the four cells
+            # sharing the edge
+            τo_e = Array.((stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy))
+            ηe = (
+                (i, j, k) -> harmonic((η[i, cl(j + dj, ny), cl(k + dk, nz)] for dj in -1:0, dk in -1:0)...),
+                (i, j, k) -> harmonic((η[cl(i + di, nx), j, cl(k + dk, nz)] for di in -1:0, dk in -1:0)...),
+                (i, j, k) -> harmonic((η[cl(i + di, nx), cl(j + dj, ny), k] for di in -1:0, dj in -1:0)...),
+            )
+            T_e(n, I...) = maxwell(ηe[n](I...), ε[3 + n][I...], τo_e[n][I...])
             for I in CartesianIndices(η)
                 i, j, k = I.I
                 εc = (
@@ -674,7 +700,13 @@ else
                     (ε[5][i, j, k] + ε[5][i + 1, j, k] + ε[5][i, j, k + 1] + ε[5][i + 1, j, k + 1]) / 4,
                     (ε[6][i, j, k] + ε[6][i + 1, j, k] + ε[6][i, j + 1, k] + ε[6][i + 1, j + 1, k]) / 4,
                 )
-                τ_trial = ntuple(n -> 2 / (inv(η[I]) + inv(Gdt)) * (εc[n] + τo_c[n][I] / (2Gdt)), 6)
+                # shear: mean of the trial stress of the four surrounding edges
+                τ_trial = (
+                    ntuple(n -> maxwell(η[I], εc[n], τo_c[n][I]), 3)...,
+                    (T_e(1, i, j, k) + T_e(1, i, j + 1, k) + T_e(1, i, j, k + 1) + T_e(1, i, j + 1, k + 1)) / 4,
+                    (T_e(2, i, j, k) + T_e(2, i + 1, j, k) + T_e(2, i, j, k + 1) + T_e(2, i + 1, j, k + 1)) / 4,
+                    (T_e(3, i, j, k) + T_e(3, i + 1, j, k) + T_e(3, i, j + 1, k) + T_e(3, i + 1, j + 1, k)) / 4,
+                )
                 # Drucker-Prager, F = τII - C cosφ - P sinφ, with viscoplastic regularisation:
                 # the converged stress sits at τII = C cosφ + P sinφ + η_vp λ
                 Y = C_dp * cosd(φ_dp) + P[I] * sind(φ_dp) + η_vp * λh[I]
@@ -692,6 +724,8 @@ else
             ϕ = layered_rock_ratio()
             λ = @zeros(ni...)
             λv = shear_multipliers()
+            # stale plastic strain rates must be cleared at eliminated points (#619)
+            foreach(A -> fill!(A, 1.0), @plastic_strain(stokes))
             for _ in 1:5
                 vs_stress!(stokes, Pin, λ, λv, rheology, pr, ϕ; kw...)
             end
@@ -703,6 +737,11 @@ else
             dead = [I for I in CartesianIndices(τ_c[1]) if !active_c(I.I...)]
             @test all(A -> all(iszero(A[I]) for I in dead), τ_c)
             @test all(iszero(Array(stokes.viscosity.η_vep)[I]) for I in dead)
+            ε_pl = Array.(@plastic_strain(stokes))
+            @test all(A -> all(iszero(A[I]) for I in dead), ε_pl[1:3])
+            for (A, active) in zip(ε_pl[4:6], (active_yz, active_xz, active_xy))
+                @test all(iszero(A[I]) for I in CartesianIndices(ni) if !active(I.I...))
+            end
 
             # A live, yielding yz edge follows the flow rule, ε_pl ∝ τ, so its plastic strain
             # rate is non-zero with the sign of τyz. The edges on level kc+1 and the edge at
@@ -759,15 +798,12 @@ else
         return pr
     end
 
-    function stress_state2(dt; ε_scale = 1.0)
+    function stress_state2(; ε_scale = 1.0)
         stokes = StokesArrays(backend, ni2)
         s = ε_scale
         fill_dev!(stokes.ε.xx, (i, j) -> s * (0.3 + 0.1i - 0.07j))
         fill_dev!(stokes.ε.yy, (i, j) -> s * (-0.25 + 0.05i * j))
         fill_dev!(stokes.ε.xy, (i, j) -> s * (0.2 - 0.04i + 0.09j))
-        for (Δ, e) in zip(@strain_increment(stokes), @strain(stokes))
-            copyto!(Δ, Array(e) .* dt)
-        end
         for (A, a) in zip(@tensor_center(stokes.τ_o), (0.2, -0.15, 0.1))
             fill_dev!(A, (i, j) -> a * (1 + 0.1i - 0.08j))
         end
@@ -776,39 +812,37 @@ else
         return stokes
     end
 
-    stress_args2(stokes, Pin, λ, λv) = (
-        @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
-        @tensor_center(stokes.τ), (stokes.τ.xy,), @tensor_center(stokes.τ_o), (stokes.τ_o.xy,),
-        Pin, stokes.P, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-    )
-
-    function rate_stress2!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt, θ_dτ = 1.0, relλ = 1.0)
-        @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(
-            @strain(stokes), stress_args2(stokes, Pin, λ, λv)...,
-            relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ, 0,
-        )
-        return nothing
+    # vertex viscosity: harmonic mean of the four cells around the vertex
+    function fill_vertex_viscosity2!(stokes)
+        η = Array(stokes.viscosity.η)
+        nx2, ny2 = ni2
+        fill_dev!(stokes.viscosity.ηv, (i, j) -> harmonic((η[cl(i + di, nx2), cl(j + dj, ny2)] for di in -1:0, dj in -1:0)...))
+        return stokes
     end
 
-    function increment_stress2!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt, θ_dτ = 1.0, relλ = 1.0)
-        @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(
-            @strain(stokes), @strain_increment(stokes), stress_args2(stokes, Pin, λ, λv)...,
-            relλ, dt, θ_dτ, rheology, pr.center, pr.vertex, ϕ, 0,
-        )
-        return nothing
-    end
-
-    function reference_increment_stress2!(stokes, Pin, λ, λv, rheology, pr; dt, θ_dτ = 1.0, relλ = 1.0)
-        @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex_ps!(
-            @strain(stokes), @strain_increment(stokes), stress_args2(stokes, Pin, λ, λv)...,
-            relλ, dt, θ_dτ, rheology, pr.center, pr.vertex,
-        )
+    # the variational kernel with a `RockRatio`, the unmasked kernel with `ϕ = nothing`
+    function stress2!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt, θ_dτ = 1.0, relλ = 1.0)
+        τ_trial = JR2.trial_buffers(stokes)
+        JR2.compute_trial_stress!(τ_trial, stokes, stokes.viscosity.ηv, rheology, pr, dt, ϕ, 0)
+        foreach(JR2.STRESS_PASSES_2D) do pass
+            args = (
+                pass, @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
+                @tensor_center(stokes.τ), @tensor_vertex(stokes.τ), τ_trial,
+                Pin, stokes.P, nothing, stokes.viscosity.η, stokes.viscosity.ηv, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                relλ, dt, θ_dτ, rheology, pr.center, pr.vertex,
+            )
+            if isnothing(ϕ)
+                @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex_ps!(args...)
+            else
+                @parallel (@idx ni2 .+ 1) JR2.update_stresses_center_vertex!(args..., ϕ, 0)
+            end
+        end
         return nothing
     end
 
     pressure_field2() = copyto!(@zeros(ni2...), [0.5 + 0.1i + 0.2j for i in 1:ni2[1], j in 1:ni2[2]])
 
-    @testset "2D variational stress update, rate and increment forms" begin
+    @testset "2D variational stress update" begin
         nx2, ny2 = ni2
         pr = single_phase_ratios2()
         Pin = pressure_field2()
@@ -816,13 +850,13 @@ else
         @testset "visco-elastic, air above the surface" begin
             ϕ = layered_rock_ratio2()
             rheology = viscoelastic_rheology()
-            rate = stress_state2(dt_el)
-            incr = stress_state2(dt_el)
-            λr, λi = @zeros(ni2...), @zeros(ni2...)
-            λvr, λvi = @zeros((ni2 .+ 1)...), @zeros((ni2 .+ 1)...)
+            rate = fill_vertex_viscosity2!(stress_state2())
+            λr = @zeros(ni2...)
+            λvr = @zeros((ni2 .+ 1)...)
+            # stale plastic strain rates must be cleared at eliminated points (#619)
+            foreach(A -> fill!(A, 1.0), @plastic_strain(rate))
             for _ in 1:60
-                rate_stress2!(rate, Pin, λr, λvr, rheology, pr, ϕ; dt = dt_el)
-                increment_stress2!(incr, Pin, λi, λvi, rheology, pr, ϕ; dt = dt_el)
+                stress2!(rate, Pin, λr, λvr, rheology, pr, ϕ; dt = dt_el)
             end
 
             η = Array(rate.viscosity.η)
@@ -833,16 +867,22 @@ else
             τxy = Array(rate.τ.xy)
             Gdt = G_el * dt_el
             maxwell(ηij, εij, τoij) = 2 / (inv(ηij) + inv(Gdt)) * (εij + τoij / (2Gdt))
+            ηv(i, j) = harmonic((η[cl(i + di, nx2), cl(j + dj, ny2)] for di in -1:0, dj in -1:0)...)
+            # trial stress at the vertices; masked vertices carry none
+            Tv(i, j) = active2_v(i, j) ? maxwell(ηv(i, j), εxy[i, j], τo_xy[i, j]) : 0.0
             for I in CartesianIndices(η)
                 i, j = I.I
                 if active2_c(i, j)
-                    εc = (εxx[I], εyy[I], (εxy[i, j] + εxy[i + 1, j] + εxy[i, j + 1] + εxy[i + 1, j + 1]) / 4)
-                    @test all(n -> isapprox(τ[n][I], maxwell(η[I], εc[n], τo[n][I]); rtol = 1.0e-10), 1:3)
+                    # shear: mean of the trial stress of the four vertices
+                    τ_exp = (
+                        maxwell(η[I], εxx[I], τo[1][I]), maxwell(η[I], εyy[I], τo[2][I]),
+                        (Tv(i, j) + Tv(i + 1, j) + Tv(i, j + 1) + Tv(i + 1, j + 1)) / 4,
+                    )
+                    @test all(n -> isapprox(τ[n][I], τ_exp[n]; rtol = 1.0e-10), 1:3)
                 else
                     @test all(A -> iszero(A[I]), τ)
                 end
             end
-            ηv(i, j) = harmonic((η[cl(i + di, nx2), cl(j + dj, ny2)] for di in -1:0, dj in -1:0)...)
             @test all(
                 active2_v(I.I...) ?
                     isapprox(τxy[I], maxwell(ηv(I.I...), εxy[I], τo_xy[I]); rtol = 1.0e-10) :
@@ -850,13 +890,9 @@ else
                     for I in CartesianIndices(τxy)
             )
 
-            # Δε = ε Δt makes the increment form the same update as the rate form
-            for (a, b) in zip(
-                    (@tensor_center(incr.τ)..., incr.τ.xy, incr.τ.II, incr.viscosity.η_vep, incr.P),
-                    (@tensor_center(rate.τ)..., rate.τ.xy, rate.τ.II, rate.viscosity.η_vep, rate.P),
-                )
-                @test Array(a) ≈ Array(b) rtol = 1.0e-10
-            end
+            εxx_pl, εyy_pl, εxy_pl = Array.(@plastic_strain(rate))
+            @test all(iszero(εxx_pl[I]) && iszero(εyy_pl[I]) for I in CartesianIndices(η) if !active2_c(I.I...))
+            @test all(iszero(εxy_pl[I]) for I in CartesianIndices(εxy_pl) if !active2_v(I.I...))
         end
 
         # Neighbouring entries are read while the same launch updates them, so kernels are
@@ -864,20 +900,18 @@ else
         @testset "Drucker-Prager, full rock" begin
             ϕ = full_rock_ratio2()
             rheology = plastic_rheology()
-            function converge(update!, dt)
-                stokes = stress_state2(dt; ε_scale = 3.0)
+            function converge(ϕ, dt)
+                stokes = fill_vertex_viscosity2!(stress_state2(; ε_scale = 3.0))
                 λ, λv = @zeros(ni2...), @zeros((ni2 .+ 1)...)
                 for _ in 1:300
-                    update!(stokes, λ, λv, dt)
+                    stress2!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt)
                 end
                 return stokes, Array(λ), Array(λv)
             end
-            vs!(stokes, λ, λv, dt) = increment_stress2!(stokes, Pin, λ, λv, rheology, pr, ϕ; dt)
-            ref!(stokes, λ, λv, dt) = reference_increment_stress2!(stokes, Pin, λ, λv, rheology, pr; dt)
 
-            # with a unit time step the masked and unmasked increment forms coincide
-            vs, λ_vs, λv_vs = converge(vs!, 1.0)
-            ref, λ_ref, λv_ref = converge(ref!, 1.0)
+            # in full rock the masked and unmasked kernels coincide
+            vs, λ_vs, λv_vs = converge(ϕ, 1.0)
+            ref, λ_ref, λv_ref = converge(nothing, 1.0)
             @test minimum(λ_ref) > 0 && minimum(λv_ref) > 0
             @test λ_vs ≈ λ_ref rtol = 1.0e-8
             @test λv_vs ≈ λv_ref rtol = 1.0e-8
@@ -889,15 +923,15 @@ else
             end
 
             # Converged centre stress sits at τII = C cosφ + P sinφ + η_vp λ, for any time
-            # step, in both the unmasked kernel and the masked increment form.
+            # step, in both the unmasked and the masked kernel.
             P = Array(Pin)
             on_yield_surface(stokes, λ) = all(
                 isapprox(Array(stokes.τ.II)[I], C_dp * cosd(φ_dp) + P[I] * sind(φ_dp) + η_vp * λ[I]; rtol = 1.0e-8)
                     for I in CartesianIndices(P)
             )
-            ref, λ_ref, _ = converge(ref!, dt_el)
+            ref, λ_ref, _ = converge(nothing, dt_el)
             @test on_yield_surface(ref, λ_ref)
-            vs, λ_vs, _ = converge(vs!, dt_el)
+            vs, λ_vs, _ = converge(ϕ, dt_el)
             @test on_yield_surface(vs, λ_vs)
         end
 

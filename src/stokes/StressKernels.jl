@@ -15,22 +15,6 @@ function compute_stress_increment(
     return dτij
 end
 
-function compute_stress_increment(τij::Real, τij_o::Real, ηij, Δεij::Real, _G, dτ_r, dt)
-    dτij = dτ_r * fma(2.0 * ηij, Δεij, fma(-(τij - τij_o) * ηij, _G, -τij * dt))
-    return dτij
-end
-
-function compute_stress_increment(
-        τij::NTuple{N}, τij_o::NTuple{N}, ηij, Δεij::NTuple{N}, _G, dτ_r, dt
-    ) where {N}
-    dτij = ntuple(Val(N)) do i
-        Base.@_inline_meta
-        return dτ_r *
-            fma(2.0 * ηij, Δεij[i], fma(-((τij[i] - τij_o[i])) * ηij, _G, -τij[i] * dt))
-    end
-    return dτij
-end
-
 @parallel_indices (i, j) function compute_τ!(
         τxx::AbstractArray{T, 2}, τyy, τxy, εxx, εyy, εxy, η, θ_dτ
     ) where {T}
@@ -382,7 +366,7 @@ function accumulate_tensor!(II, A::JustRelax.SymmetricTensor, dt)
     return accumulate_tensor!(backend(A), II, A, dt)
 end
 
-function accumulate_tensor!(::CPUBackendTrait, II, A::JustRelax.SymmetricTensor, dt)
+function accumulate_tensor!(::ModuleTrait, II, A::JustRelax.SymmetricTensor, dt)
     _accumulate_tensor!(II, A, dt)
     return nothing
 end
@@ -440,7 +424,7 @@ function accumulate_vol!(EVol_pl::AbstractArray, ε_vol_pl::AbstractArray, dt)
     return accumulate_vol!(backend(EVol_pl), EVol_pl, ε_vol_pl, dt)
 end
 
-function accumulate_vol!(::CPUBackendTrait, EVol_pl, ε_vol_pl, dt)
+function accumulate_vol!(::ModuleTrait, EVol_pl, ε_vol_pl, dt)
     _accumulate_vol!(EVol_pl, ε_vol_pl, dt)
     return nothing
 end
@@ -471,7 +455,7 @@ function tensor_invariant!(A::JustRelax.SymmetricTensor)
     return nothing
 end
 
-function tensor_invariant!(::CPUBackendTrait, A::JustRelax.SymmetricTensor)
+function tensor_invariant!(::ModuleTrait, A::JustRelax.SymmetricTensor)
     return _tensor_invariant!(A)
 end
 
@@ -625,16 +609,37 @@ Base.@propagate_inbounds @inline function av_clamped_xy_x(A, i0, j0, k0, ic, jc,
     return 0.25 * (A[i0, j, k] + A[ic, j, k] + A[i0, j, k + 1] + A[ic, j, k + 1])
 end
 
-# 3D kernel
+# Passes of `update_stresses_center_vertex_ps!` and `update_stresses_center_vertex!`, one launch
+# each. A pass reads only the trial stress and the stress of its own location.
+const STRESS_PASSES_2D = (Val(:vertex), Val(:center))
+const STRESS_PASSES_3D = (Val(:yz), Val(:xz), Val(:xy), Val(:center))
+
+# Return mapping at an edge on its trial tensor `Tij`; the stored shear stress `τ`, the owned
+# component `k` of `Tij`, relaxes in pseudo-time toward its result T - 2 η_ve Σ_p r_p λ_p ∂Q_p/∂τ.
+Base.@propagate_inbounds @inline function edge_stress_APT!(
+        τ, ε_pl, λ, Tij, k, η, P, Pf, EII, phase, rheology, relλ, dt, θ_dτ, I::Vararg{Integer, 3}
+    )
+    η_ve, η_Gdt = trial_viscosity(η, rheology, phase, dt)
+    dτ_r = inv(θ_dτ + η_Gdt + 1.0)
+    λ[I...], εij_pl, _, _ = plastic_return_APT(rheology, phase, Tij, P, EII, η_ve, dt, λ[I...], relλ; Pf)
+    ε_pl_k = εij_pl[k]
+    τ[I...] += dτ_r * ((1 + η_Gdt) * (Tij[k] - τ[I...]) - 2 * η * ε_pl_k)
+    ε_pl[I...] = ε_pl_k
+    return nothing
+end
+
+# 3D kernel: return mapping on the trial tensor of each location (see `compute_trial_stress!`),
+# as the 2D kernel. An edge takes its normal components from the trial stress of the four cells
+# around it and its other shear components from the four nearest edges of that component.
 @parallel_indices (I...) function update_stresses_center_vertex_ps!(
-        ε::NTuple{6},         # normal components @ centers; shear components @ vertices
+        pass::Val{S},         # :yz, :xz, :xy or :center (`STRESS_PASSES_3D`)
+        ε::NTuple{6},         # normal components @ centers; shear components @ edges
         ε_pl::NTuple{6},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
         τ::NTuple{6},         # whole Voigt tensor @ centers
-        τshear_v::NTuple{3},  # shear tensor components @ vertices
-        τ_o::NTuple{6},
-        τshear_ov::NTuple{3}, # shear tensor components @ vertices
+        τshear_v::NTuple{3},  # shear tensor components @ edges
+        τ_trial,              # trial stress of the owned components (`trial_buffers`)
         Pr,
         Pr_c,
         Pf,
@@ -651,243 +656,83 @@ end
         phase_xy,
         phase_yz,
         phase_xz,
-    )
-    τyzv, τxzv, τxyv = τshear_v
-    τyzv_old, τxzv_old, τxyv_old = τshear_ov
-
+    ) where {S}
     ni = size(Pr)
     Ic = clamped_indices(ni, I...)
 
     ## yz
-    @inbounds if all(I .≤ size(ε[4]))
-        # interpolate to ith vertex
-        ηv_ij = harm_clamped_yz(η, Ic...)
-        Pv_ij = av_clamped_yz(Pr, Ic...)
-        Pfv_ij = sample_Pf(Pf, av_clamped_yz, Pv_ij, Ic...)
-        EIIv_ij = av_clamped_yz(EII, Ic...)
-        εxxv_ij = av_clamped_yz(ε[1], Ic...)
-        εyyv_ij = av_clamped_yz(ε[2], Ic...)
-        εzzv_ij = av_clamped_yz(ε[3], Ic...)
-        εyzv_ij = ε[4][I...]
-        εxzv_ij = av_clamped_yz_y(ε[5], Ic...)
-        εxyv_ij = av_clamped_yz_z(ε[6], Ic...)
-
-        ε_plyzv_ij = ε_pl[4][I...]
-
-        τxxv_ij = av_clamped_yz(τ[1], Ic...)
-        τyyv_ij = av_clamped_yz(τ[2], Ic...)
-        τzzv_ij = av_clamped_yz(τ[3], Ic...)
-        τyzv_ij = τyzv[I...]
-        τxzv_ij = av_clamped_yz_y(τxzv, Ic...)
-        τxyv_ij = av_clamped_yz_z(τxyv, Ic...)
-
-        τxxv_old_ij = av_clamped_yz(τ_o[1], Ic...)
-        τyyv_old_ij = av_clamped_yz(τ_o[2], Ic...)
-        τzzv_old_ij = av_clamped_yz(τ_o[3], Ic...)
-        τyzv_old_ij = τyzv_old[I...]
-        τxzv_old_ij = av_clamped_yz_y(τxzv_old, Ic...)
-        τxyv_old_ij = av_clamped_yz_z(τxyv_old, Ic...)
-
-        # vertex parameters
-        phase = @inbounds phase_yz[I...]
-        is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
-        _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
-        Kv = fn_ratio(get_bulk_modulus, rheology, phase)
-        dτ_rv = inv(θ_dτ + ηv_ij * _Gvdt + 1.0)
-
-        # stress increments @ vertex
-        dτxxv = compute_stress_increment(τxxv_ij, τxxv_old_ij, ηv_ij, εxxv_ij, _Gvdt, dτ_rv)
-        dτyyv = compute_stress_increment(τyyv_ij, τyyv_old_ij, ηv_ij, εyyv_ij, _Gvdt, dτ_rv)
-        dτzzv = compute_stress_increment(τzzv_ij, τzzv_old_ij, ηv_ij, εzzv_ij, _Gvdt, dτ_rv)
-        dτyzv = compute_stress_increment(τyzv_ij, τyzv_old_ij, ηv_ij, εyzv_ij, _Gvdt, dτ_rv)
-        dτxzv = compute_stress_increment(τxzv_ij, τxzv_old_ij, ηv_ij, εxzv_ij, _Gvdt, dτ_rv)
-        dτxyv = compute_stress_increment(τxyv_ij, τxyv_old_ij, ηv_ij, εxyv_ij, _Gvdt, dτ_rv)
-
-        dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
-        τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
-        τIIv_ij = second_invariant(τijv .+ dτijv)
-
-        # Solve the cap return map; retain the analytical DP correction.
-        λv[1][I...], dQdτijv, dQdPv = plastic_correction(
-            rheology, phase, τijv .+ dτijv, Pv_ij, EIIv_ij,
-            ηv_ij * dτ_rv, Kv * dt, η_regv, λv[1][I...], relλ, is_pl; Pf = Pfv_ij,
+    @inbounds if S === :yz && all(I .≤ size(τshear_v[1]))
+        Tij = (
+            av_clamped_yz(τ_trial.xx, Ic...), av_clamped_yz(τ_trial.yy, Ic...), av_clamped_yz(τ_trial.zz, Ic...),
+            τ_trial.yz[I...], av_clamped_yz_y(τ_trial.xz, Ic...), av_clamped_yz_z(τ_trial.xy, Ic...),
         )
-
-        if !iszero(λv[1][I...])
-
-            ε_plyzv_ij = λv[1][I...] * dQdτijv[4]   # slot 4 = yz
-            τyzv[I...] += @muladd dτyzv - 2.0 * ηv_ij * ε_plyzv_ij * dτ_rv
-            ε_pl[4][I...] = ε_plyzv_ij
-        else
-            # stress correction @ vertex
-            τyzv[I...] += dτyzv
-            ε_pl[4][I...] = 0.0
-        end
+        Pv_ij = av_clamped_yz(Pr, Ic...)
+        edge_stress_APT!(
+            τshear_v[1], ε_pl[4], λv[1], Tij, 4, harm_clamped_yz(η, Ic...), Pv_ij,
+            sample_Pf(Pf, av_clamped_yz, Pv_ij, Ic...), av_clamped_yz(EII, Ic...), phase_yz[I...],
+            rheology, relλ, dt, θ_dτ, I...
+        )
     end
 
     ## xz
-    @inbounds if all(I .≤ size(ε[5]))
-        # interpolate to ith vertex
-        ηv_ij = harm_clamped_xz(η, Ic...)
-        EIIv_ij = av_clamped_xz(EII, Ic...)
-        Pv_ij = av_clamped_xz(Pr, Ic...)
-        Pfv_ij = sample_Pf(Pf, av_clamped_xz, Pv_ij, Ic...)
-        εxxv_ij = av_clamped_xz(ε[1], Ic...)
-        εyyv_ij = av_clamped_xz(ε[2], Ic...)
-        εzzv_ij = av_clamped_xz(ε[3], Ic...)
-        εyzv_ij = av_clamped_xz_x(ε[4], Ic...)
-        εxzv_ij = ε[5][I...]
-        εxyv_ij = av_clamped_xz_z(ε[6], Ic...)
-        τxxv_ij = av_clamped_xz(τ[1], Ic...)
-        τyyv_ij = av_clamped_xz(τ[2], Ic...)
-        τzzv_ij = av_clamped_xz(τ[3], Ic...)
-        τyzv_ij = av_clamped_xz_x(τyzv, Ic...)
-        τxzv_ij = τxzv[I...]
-        τxyv_ij = av_clamped_xz_z(τxyv, Ic...)
-        τxxv_old_ij = av_clamped_xz(τ_o[1], Ic...)
-        τyyv_old_ij = av_clamped_xz(τ_o[2], Ic...)
-        τzzv_old_ij = av_clamped_xz(τ_o[3], Ic...)
-        τyzv_old_ij = av_clamped_xz_x(τyzv_old, Ic...)
-        τxzv_old_ij = τxzv_old[I...]
-        τxyv_old_ij = av_clamped_xz_z(τxyv_old, Ic...)
-        ε_plxzv_ij = ε_pl[5][I...]
-
-        # vertex parameters
-        phase = @inbounds phase_xz[I...]
-        is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
-        _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
-        Kv = fn_ratio(get_bulk_modulus, rheology, phase)
-        dτ_rv = inv(θ_dτ + ηv_ij * _Gvdt + 1.0)
-
-        # stress increments @ vertex
-        dτxxv = compute_stress_increment(τxxv_ij, τxxv_old_ij, ηv_ij, εxxv_ij, _Gvdt, dτ_rv)
-        dτyyv = compute_stress_increment(τyyv_ij, τyyv_old_ij, ηv_ij, εyyv_ij, _Gvdt, dτ_rv)
-        dτzzv = compute_stress_increment(τzzv_ij, τzzv_old_ij, ηv_ij, εzzv_ij, _Gvdt, dτ_rv)
-        dτyzv = compute_stress_increment(τyzv_ij, τyzv_old_ij, ηv_ij, εyzv_ij, _Gvdt, dτ_rv)
-        dτxzv = compute_stress_increment(τxzv_ij, τxzv_old_ij, ηv_ij, εxzv_ij, _Gvdt, dτ_rv)
-        dτxyv = compute_stress_increment(τxyv_ij, τxyv_old_ij, ηv_ij, εxyv_ij, _Gvdt, dτ_rv)
-
-        dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
-        τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
-        τIIv_ij = second_invariant(τijv .+ dτijv)
-
-        # Solve the cap return map; retain the analytical DP correction.
-        λv[2][I...], dQdτijv, dQdPv = plastic_correction(
-            rheology, phase, τijv .+ dτijv, Pv_ij, EIIv_ij,
-            ηv_ij * dτ_rv, Kv * dt, η_regv, λv[2][I...], relλ, is_pl; Pf = Pfv_ij,
+    @inbounds if S === :xz && all(I .≤ size(τshear_v[2]))
+        Tij = (
+            av_clamped_xz(τ_trial.xx, Ic...), av_clamped_xz(τ_trial.yy, Ic...), av_clamped_xz(τ_trial.zz, Ic...),
+            av_clamped_xz_x(τ_trial.yz, Ic...), τ_trial.xz[I...], av_clamped_xz_z(τ_trial.xy, Ic...),
         )
-
-        if !iszero(λv[2][I...])
-
-            ε_plxzv_ij = λv[2][I...] * dQdτijv[5]   # slot 5 = xz
-            τxzv[I...] += @muladd dτxzv - 2.0 * ηv_ij * ε_plxzv_ij * dτ_rv
-            ε_pl[5][I...] = ε_plxzv_ij
-        else
-            # stress correction @ vertex
-            τxzv[I...] += dτxzv
-            ε_pl[5][I...] = 0.0
-        end
+        Pv_ij = av_clamped_xz(Pr, Ic...)
+        edge_stress_APT!(
+            τshear_v[2], ε_pl[5], λv[2], Tij, 5, harm_clamped_xz(η, Ic...), Pv_ij,
+            sample_Pf(Pf, av_clamped_xz, Pv_ij, Ic...), av_clamped_xz(EII, Ic...), phase_xz[I...],
+            rheology, relλ, dt, θ_dτ, I...
+        )
     end
 
     ## xy
-    if all(I .≤ size(ε[6]))
-        # interpolate to ith vertex
-        ηv_ij = harm_clamped_xy(η, Ic...)
-        EIIv_ij = av_clamped_xy(EII, Ic...)
-        Pv_ij = av_clamped_xy(Pr, Ic...)
-        Pfv_ij = sample_Pf(Pf, av_clamped_xy, Pv_ij, Ic...)
-        εxxv_ij = av_clamped_xy(ε[1], Ic...)
-        εyyv_ij = av_clamped_xy(ε[2], Ic...)
-        εzzv_ij = av_clamped_xy(ε[3], Ic...)
-        εyzv_ij = av_clamped_xy_x(ε[4], Ic...)
-        εxzv_ij = av_clamped_xy_y(ε[5], Ic...)
-        εxyv_ij = ε[6][I...]
-        ε_plxyv_ij = ε_pl[6][I...]
-
-        τxxv_ij = av_clamped_xy(τ[1], Ic...)
-        τyyv_ij = av_clamped_xy(τ[2], Ic...)
-        τzzv_ij = av_clamped_xy(τ[3], Ic...)
-        τyzv_ij = av_clamped_xy_x(τyzv, Ic...)
-        τxzv_ij = av_clamped_xy_y(τxzv, Ic...)
-        τxyv_ij = τxyv[I...]
-
-        τxxv_old_ij = av_clamped_xy(τ_o[1], Ic...)
-        τyyv_old_ij = av_clamped_xy(τ_o[2], Ic...)
-        τzzv_old_ij = av_clamped_xy(τ_o[3], Ic...)
-        τyzv_old_ij = av_clamped_xy_x(τyzv_old, Ic...)
-        τxzv_old_ij = av_clamped_xy_y(τxzv_old, Ic...)
-        τxyv_old_ij = τxyv_old[I...]
-
-        # vertex parameters
-        phase = @inbounds phase_xy[I...]
-        is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
-        _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
-        Kv = fn_ratio(get_bulk_modulus, rheology, phase)
-        dτ_rv = inv(θ_dτ + ηv_ij * _Gvdt + 1.0)
-
-        # stress increments @ vertex
-        dτxxv = compute_stress_increment(τxxv_ij, τxxv_old_ij, ηv_ij, εxxv_ij, _Gvdt, dτ_rv)
-        dτyyv = compute_stress_increment(τyyv_ij, τyyv_old_ij, ηv_ij, εyyv_ij, _Gvdt, dτ_rv)
-        dτzzv = compute_stress_increment(τzzv_ij, τzzv_old_ij, ηv_ij, εzzv_ij, _Gvdt, dτ_rv)
-        dτyzv = compute_stress_increment(τyzv_ij, τyzv_old_ij, ηv_ij, εyzv_ij, _Gvdt, dτ_rv)
-        dτxzv = compute_stress_increment(τxzv_ij, τxzv_old_ij, ηv_ij, εxzv_ij, _Gvdt, dτ_rv)
-        dτxyv = compute_stress_increment(τxyv_ij, τxyv_old_ij, ηv_ij, εxyv_ij, _Gvdt, dτ_rv)
-        dτijv = dτxxv, dτyyv, dτzzv, dτyzv, dτxzv, dτxyv
-        τijv = τxxv_ij, τyyv_ij, τzzv_ij, τyzv_ij, τxzv_ij, τxyv_ij
-        τIIv_ij = second_invariant(τijv .+ dτijv)
-
-        # Solve the cap return map; retain the analytical DP correction.
-        λv[3][I...], dQdτijv, dQdPv = plastic_correction(
-            rheology, phase, τijv .+ dτijv, Pv_ij, EIIv_ij,
-            ηv_ij * dτ_rv, Kv * dt, η_regv, λv[3][I...], relλ, is_pl; Pf = Pfv_ij,
+    @inbounds if S === :xy && all(I .≤ size(τshear_v[3]))
+        Tij = (
+            av_clamped_xy(τ_trial.xx, Ic...), av_clamped_xy(τ_trial.yy, Ic...), av_clamped_xy(τ_trial.zz, Ic...),
+            av_clamped_xy_x(τ_trial.yz, Ic...), av_clamped_xy_y(τ_trial.xz, Ic...), τ_trial.xy[I...],
         )
-
-        if !iszero(λv[3][I...])
-
-            ε_plxyv_ij = λv[3][I...] * dQdτijv[6]   # slot 6 = xy
-            τxyv[I...] += @muladd dτxyv - 2.0 * ηv_ij * ε_plxyv_ij * dτ_rv
-            ε_pl[6][I...] = ε_plxyv_ij
-        else
-            # stress correction @ vertex
-            τxyv[I...] += dτxyv
-            ε_pl[6][I...] = 0.0
-        end
+        Pv_ij = av_clamped_xy(Pr, Ic...)
+        edge_stress_APT!(
+            τshear_v[3], ε_pl[6], λv[3], Tij, 6, harm_clamped_xy(η, Ic...), Pv_ij,
+            sample_Pf(Pf, av_clamped_xy, Pv_ij, Ic...), av_clamped_xy(EII, Ic...), phase_xy[I...],
+            rheology, relλ, dt, θ_dτ, I...
+        )
     end
 
     ## center
-    if all(I .≤ ni)
+    if S === :center && all(I .≤ ni)
         # Material properties
         phase = @inbounds phase_center[I...]
-        _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
         EII_ij = @inbounds EII[I...]
-        is_pl, _, _, _, _, η_reg = plastic_params_phase(rheology, EII_ij, phase)
-        K = fn_ratio(get_bulk_modulus, rheology, phase)
         ηij = η[I...]
-        dτ_r = inv(θ_dτ + ηij * _Gdt + 1.0)
+        η_ve, η_Gdt = trial_viscosity(ηij, rheology, phase, dt)
+        dτ_r = inv(θ_dτ + η_Gdt + 1.0)
 
-        # cache strain rates for center calculations
-        τij, τij_o, εij, εij_pl = cache_tensors(τ, τ_o, ε, ε_pl, I...)
+        τij = τ[1][I...], τ[2][I...], τ[3][I...], τ[4][I...], τ[5][I...], τ[6][I...]
+        εij = ε[1][I...], ε[2][I...], ε[3][I...], _av_yz(ε[4], I...), _av_xz(ε[5], I...), _av_xy(ε[6], I...)
+        # shear: mean of the trial stress of the four edges
+        Tij = (
+            τ_trial.xx[I...], τ_trial.yy[I...], τ_trial.zz[I...],
+            _av_yz(τ_trial.yz, I...), _av_xz(τ_trial.xz, I...), _av_xy(τ_trial.xy, I...),
+        )
 
-        # visco-elastic strain rates @ center
-        εij_ve = @. εij + 0.5 * τij_o * _Gdt
-        εII_ve = second_invariant(εij_ve)
         # stress increments @ center
-        dτij = @. (-(τij - τij_o) * ηij * _Gdt - τij + 2.0 * ηij * εij) * dτ_r
+        dτij = @. dτ_r * (1 + η_Gdt) * (Tij - τij)
         τII_ij = second_invariant(dτij .+ τij)
 
-        # Solve the cap return map; retain the analytical DP correction.
-        λ[I...], dQdτij, dQdP = plastic_correction(
-            rheology, phase, τij .+ dτij, Pr[I...], EII_ij,
-            ηij * dτ_r, K * dt, η_reg, λ[I...], relλ, is_pl; Pf = sample_Pf(Pf, getindex, Pr[I...], I...),
+        λ[I...], εij_pl, ε_vol_pl_ij, ΔPψ = plastic_return_APT(
+            rheology, phase, Tij, Pr[I...], EII_ij, η_ve, dt, λ[I...], relλ; Pf = sample_Pf(Pf, getindex, Pr[I...], I...),
         )
 
         τII_ij = if !iszero(λ[I...])
-            εij_pl = λ[I...] .* dQdτij
             dτij = @. dτij - 2.0 * ηij * εij_pl * dτ_r
             τij = dτij .+ τij
 
             # volumetric plastic strain rate (accumulated by accumulate_vol!)
-            ε_vol_pl[I...] = -λ[I...] * dQdP
+            ε_vol_pl[I...] = ε_vol_pl_ij
 
             Base.@nexprs 6 i -> begin
                 @inbounds τ[i][I...] = τij[i]
@@ -908,27 +753,31 @@ end
             τII[I...] = τII_ij
         end
         η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
-        # augmented pressure: -K dt λ dQdP  (≡ K dt λ sinψ for DP)
-        Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        # augmented pressure: Σ_p r_p (-K_p dt λ_p ∂Q_p/∂P)  (≡ K dt λ sinψ for one DP phase)
+        Pr_c[I...] = Pr[I...] + ΔPψ
     end
 
     return nothing
 end
 
-# 2D kernel
+# 2D kernel: return mapping on the trial tensor of each location (see `compute_trial_stress!`).
+# The stored stresses (center tensor, vertex shear) relax in pseudo-time toward its result
+# T - 2 η_ve Σ_p r_p λ_p ∂Q_p/∂τ (see `plastic_return_APT`). The strain-increment solver passes
+# ε = Δε/dt, so the same update applies.
 @parallel_indices (I...) function update_stresses_center_vertex_ps!(
+        pass::Val{S},         # :vertex or :center (`STRESS_PASSES_2D`)
         ε::NTuple{3},         # normal components @ centers; shear components @ vertices
         ε_pl::NTuple{3},      # whole Voigt tensor @ centers
         EII,                  # accumulated plastic strain rate @ centers
         ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
         τ::NTuple{3},         # whole Voigt tensor @ centers
-        τshear_v::NTuple{1},  # shear tensor components @ vertices
-        τ_o::NTuple{3},
-        τshear_ov::NTuple{1}, # shear tensor components @ vertices
+        τ_v::NTuple{3},       # whole Voigt tensor @ vertices
+        τ_trial,              # trial stress of the owned components (`trial_buffers`)
         Pr,
         Pr_c,
         Pf,
         η,
+        ηv,
         λ,
         λv,
         τII,
@@ -939,92 +788,61 @@ end
         rheology,
         phase_center,
         phase_vertex,
-    )
-    τxyv = τshear_v[1]
-    τxyv_old = τshear_ov[1]
-    εij_plv = ε_pl[3]
+    ) where {S}
     ni = size(Pr)
     Ic = clamped_indices(ni, I...)
 
-    # interpolate to ith vertex
-    Pv_ij = @inbounds av_clamped(Pr, Ic...)
-    Pfv_ij = sample_Pf(Pf, av_clamped, Pv_ij, Ic...)
-    εxxv_ij = @inbounds av_clamped(ε[1], Ic...)
-    εyyv_ij = @inbounds av_clamped(ε[2], Ic...)
-    τxxv_ij = @inbounds av_clamped(τ[1], Ic...)
-    τyyv_ij = @inbounds av_clamped(τ[2], Ic...)
-    τxxv_old_ij = @inbounds av_clamped(τ_o[1], Ic...)
-    τyyv_old_ij = @inbounds av_clamped(τ_o[2], Ic...)
-    EIIv_ij = @inbounds av_clamped(EII, Ic...)
+    if S === :vertex
+        # interpolate to ith vertex
+        Pv_ij = av_clamped(Pr, Ic...)
+        Pfv_ij = sample_Pf(Pf, av_clamped, Pv_ij, Ic...)
+        EIIv_ij = av_clamped(EII, Ic...)
+        # normal components: mean of the trial stress of the four cells around the vertex
+        Tij = av_clamped(τ_trial.xx, Ic...), av_clamped(τ_trial.yy, Ic...), τ_trial.xy[I...]
 
-    ## vertex
-    phase = @inbounds phase_vertex[I...]
-    is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
-    _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
-    Kv = fn_ratio(get_bulk_modulus, rheology, phase)
-    ηv_ij = @inbounds harm_clamped(η, Ic...)
-    dτ_rv = inv(θ_dτ + ηv_ij * _Gvdt + 1.0)
+        ## vertex
+        phase = @inbounds phase_vertex[I...]
+        ηv_ij = ηv[I...]
+        η_ve, ηv_Gdt = trial_viscosity(ηv_ij, rheology, phase, dt)
+        dτ_rv = inv(θ_dτ + ηv_Gdt + 1.0)
 
-    # stress increments @ vertex
-    dτxxv = compute_stress_increment(τxxv_ij, τxxv_old_ij, ηv_ij, εxxv_ij, _Gvdt, dτ_rv)
-    dτyyv = compute_stress_increment(τyyv_ij, τyyv_old_ij, ηv_ij, εyyv_ij, _Gvdt, dτ_rv)
-    dτxyv = @inbounds compute_stress_increment(
-        τxyv[I...], τxyv_old[I...], ηv_ij, ε[3][I...], _Gvdt, dτ_rv
-    )
-    τijv = τxxv_ij, τyyv_ij, τxyv[I...]
-    dτijv = dτxxv, dτyyv, dτxyv
-    τIIv_ij = second_invariant(dτijv .+ τijv)
-
-    # Solve the cap return map; retain the analytical DP correction.
-    λv[I...], dQdτijv, dQdPv = plastic_correction(
-        rheology, phase, τijv .+ dτijv, Pv_ij, EIIv_ij,
-        ηv_ij * dτ_rv, Kv * dt, η_regv, λv[I...], relλ, is_pl; Pf = Pfv_ij,
-    )
-
-    @inbounds if !iszero(λv[I...])
-        εij_plv = λv[I...] * dQdτijv[3]
-        τxyv[I...] += @muladd dτxyv - 2.0 * ηv_ij * εij_plv * dτ_rv
-        ε_pl[3][I...] = εij_plv
-    else
-        # stress correction @ vertex
-        τxyv[I...] += dτxyv
-        ε_pl[3][I...] = 0.0
+        λv[I...], εij_plv, _, _ = plastic_return_APT(
+            rheology, phase, Tij, Pv_ij, EIIv_ij, η_ve, dt, λv[I...], relλ; Pf = Pfv_ij,
+        )
+        τ_v[1][I...] = Tij[1] - 2 * η_ve * εij_plv[1]
+        τ_v[2][I...] = Tij[2] - 2 * η_ve * εij_plv[2]
+        τ_v[3][I...] += dτ_rv * ((1 + ηv_Gdt) * (Tij[3] - τ_v[3][I...]) - 2 * ηv_ij * εij_plv[3])
+        ε_pl[3][I...] = εij_plv[3]
     end
 
     ## center
-    if all(I .≤ ni)
+    if S === :center && all(I .≤ ni)
         # Material properties
         phase = @inbounds phase_center[I...]
-        _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
         EII_ij = @inbounds EII[I...]
-        is_pl, _, _, _, _, η_reg = @inbounds plastic_params_phase(rheology, EII_ij, phase)
-        K = fn_ratio(get_bulk_modulus, rheology, phase)
         ηij = η[I...]
-        dτ_r = 1.0 / (θ_dτ + ηij * _Gdt + 1.0)
+        η_ve, η_Gdt = trial_viscosity(ηij, rheology, phase, dt)
+        dτ_r = inv(θ_dτ + η_Gdt + 1.0)
 
-        # cache strain rates for center calculations
-        τij, τij_o, εij, εij_pl = cache_tensors(τ, τ_o, ε, ε_pl, I...)
+        τij = τ[1][I...], τ[2][I...], τ[3][I...]
+        εij = ε[1][I...], ε[2][I...], sum(_gather(ε[3], I...)) / 4
+        # shear: mean of the trial stress of the four vertices
+        Tij = τ_trial.xx[I...], τ_trial.yy[I...], sum(_gather(τ_trial.xy, I...)) / 4
 
-        # visco-elastic strain rates @ center
-        εij_ve = @. εij + 0.5 * τij_o * _Gdt
-        εII_ve = second_invariant(εij_ve)
         # stress increments @ center
-        dτij = compute_stress_increment(τij, τij_o, ηij, εij, _Gdt, dτ_r)
+        dτij = @. dτ_r * (1 + η_Gdt) * (Tij - τij)
         τII_ij = second_invariant(dτij .+ τij)
 
-        # Solve the cap return map; retain the analytical DP correction.
-        λ[I...], dQdτij, dQdP = plastic_correction(
-            rheology, phase, τij .+ dτij, Pr[I...], EII_ij,
-            ηij * dτ_r, K * dt, η_reg, λ[I...], relλ, is_pl; Pf = sample_Pf(Pf, getindex, Pr[I...], I...),
+        λ[I...], εij_pl, ε_vol_pl_ij, ΔPψ = plastic_return_APT(
+            rheology, phase, Tij, Pr[I...], EII_ij, η_ve, dt, λ[I...], relλ; Pf = sample_Pf(Pf, getindex, Pr[I...], I...),
         )
 
         τII_ij = @inbounds if !iszero(λ[I...])
-            εij_pl = λ[I...] .* dQdτij
             dτij = @muladd @. dτij - 2.0 * ηij * εij_pl * dτ_r
             τij = dτij .+ τij
 
             # volumetric plastic strain rate
-            ε_vol_pl[I...] = -λ[I...] * dQdP
+            ε_vol_pl[I...] = ε_vol_pl_ij
 
             Base.@nexprs 3 i -> begin
                 @inbounds τ[i][I...] = τij[i]
@@ -1047,151 +865,7 @@ end
         end
         @inbounds τII[I...] = τII_ij
         @inbounds η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
-        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
-    end
-
-    return nothing
-end
-
-## 2D kernel with strain increment Δε
-@parallel_indices (I...) function update_stresses_center_vertex_ps!(
-        ε::NTuple{3},         # normal components @ centers; shear components @ vertices
-        Δε::NTuple{3},         # normal components @ centers; shear components @ vertices
-        ε_pl::NTuple{3},      # whole Voigt tensor @ centers
-        EII,                  # accumulated plastic strain rate @ centers
-        ε_vol_pl::AbstractArray, # volumetric plastic strain @ centers
-        τ::NTuple{3},         # whole Voigt tensor @ centers
-        τshear_v::NTuple{1},  # shear tensor components @ vertices
-        τ_o::NTuple{3},
-        τshear_ov::NTuple{1}, # shear tensor components @ vertices
-        Pr,
-        Pr_c,
-        Pf,
-        η,
-        λ,
-        λv,
-        τII,
-        η_vep,
-        relλ,
-        dt,
-        θ_dτ,
-        rheology,
-        phase_center,
-        phase_vertex
-    )
-    τxyv = τshear_v[1]
-    τxyv_old = τshear_ov[1]
-    εij_plv = ε_pl[3]
-    ni = size(Pr)
-    Ic = clamped_indices(ni, I...)
-
-    # interpolate to ith vertex
-    Pv_ij = av_clamped(Pr, Ic...)
-    Pfv_ij = sample_Pf(Pf, av_clamped, Pv_ij, Ic...)
-    εxxv_ij = av_clamped(ε[1], Ic...)
-    εyyv_ij = av_clamped(ε[2], Ic...)
-    Δεxxv_ij = av_clamped(Δε[1], Ic...)
-    Δεyyv_ij = av_clamped(Δε[2], Ic...)
-    τxxv_ij = av_clamped(τ[1], Ic...)
-    τyyv_ij = av_clamped(τ[2], Ic...)
-    τxxv_old_ij = av_clamped(τ_o[1], Ic...)
-    τyyv_old_ij = av_clamped(τ_o[2], Ic...)
-    EIIv_ij = av_clamped(EII, Ic...)
-
-    ## vertex
-    phase = @inbounds phase_vertex[I...]
-    is_pl, _, _, _, _, η_regv = plastic_params_phase(rheology, EIIv_ij, phase)
-    _Gv = inv(fn_ratio(get_shear_modulus, rheology, phase))
-    _Gvdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
-    Kv = fn_ratio(get_bulk_modulus, rheology, phase)
-    ηv_ij = harm_clamped(η, Ic...)
-    dτ_rv = inv(θ_dτ * dt + ηv_ij * _Gv + dt)
-    dτ_rv2 = inv(θ_dτ + ηv_ij * _Gvdt + 1.0)
-    # stress increments @ vertex
-    dτxxv = compute_stress_increment(τxxv_ij, τxxv_old_ij, ηv_ij, Δεxxv_ij, _Gv, dτ_rv, dt)
-    dτyyv = compute_stress_increment(τyyv_ij, τyyv_old_ij, ηv_ij, Δεyyv_ij, _Gv, dτ_rv, dt)
-    dτxyv = compute_stress_increment(
-        τxyv[I...], τxyv_old[I...], ηv_ij, Δε[3][I...], _Gv, dτ_rv, dt
-    )
-
-    τijv = τxxv_ij, τyyv_ij, τxyv[I...]
-    dτijv = dτxxv, dτyyv, dτxyv
-    τIIv_ij = second_invariant(dτijv .+ τijv)
-
-    # Solve the cap return map; retain the analytical DP correction.
-    λv[I...], dQdτijv, dQdPv = plastic_correction(
-        rheology, phase, τijv .+ dτijv, Pv_ij, EIIv_ij,
-        ηv_ij * dτ_rv * dt, Kv * dt, η_regv, λv[I...], relλ, is_pl; Pf = Pfv_ij,
-    )
-
-    @inbounds if !iszero(λv[I...])
-        εij_plv = λv[I...] * dQdτijv[3]   # slot 3 = xy
-        τxyv[I...] += @muladd dτxyv - 2.0 * ηv_ij * dt * εij_plv * dτ_rv
-        ε_pl[3][I...] = εij_plv
-    else
-        # stress correction @ vertex
-        τxyv[I...] += dτxyv
-        ε_pl[3][I...] = 0.0
-    end
-
-    ## center
-    if all(I .≤ ni)
-        # Material properties
-        phase = @inbounds phase_center[I...]
-        _G = inv(fn_ratio(get_shear_modulus, rheology, phase))
-        _Gdt = inv(fn_ratio(get_shear_modulus, rheology, phase) * dt)
-        EII_ij = @inbounds EII[I...]
-        is_pl, _, _, _, _, η_reg = @inbounds plastic_params_phase(rheology, EII_ij, phase)
-        K = fn_ratio(get_bulk_modulus, rheology, phase)
-        ηij = η[I...]
-        dτ_r = 1.0 / (θ_dτ * dt + ηij * _G + dt)
-        dτ_r2 = inv(θ_dτ + ηij * _Gdt + 1.0)
-        # cache strain rates for center calculations
-        τij, τij_o, εij, εij_pl, Δεij = cache_tensors(τ, τ_o, ε, ε_pl, Δε, I...)
-
-        # visco-elastic strain rates @ center
-        εij_ve = @. εij + 0.5 * τij_o * _Gdt
-        εII_ve = second_invariant(εij_ve)
-        # stress increments @ center
-        dτij = compute_stress_increment(τij, τij_o, ηij, Δεij, _G, dτ_r, dt)
-        τII_ij = second_invariant(dτij .+ τij)
-
-        # Solve the cap return map; retain the analytical DP correction.
-        λ[I...], dQdτij, dQdP = plastic_correction(
-            rheology, phase, τij .+ dτij, Pr[I...], EII_ij,
-            ηij * dτ_r * dt, K * dt, η_reg, λ[I...], relλ, is_pl; Pf = sample_Pf(Pf, getindex, Pr[I...], I...),
-        )
-
-        τII_ij = @inbounds if !iszero(λ[I...])
-            εij_pl = λ[I...] .* dQdτij
-            c_pl = 2.0 * ηij * dt * dτ_r
-            dτij = @muladd @. dτij - c_pl * εij_pl
-            τij = dτij .+ τij
-
-            # volumetric plastic strain rate (accumulated by accumulate_vol!)
-            ε_vol_pl[I...] = -λ[I...] * dQdP
-
-            Base.@nexprs 3 i -> begin
-                @inbounds τ[i][I...] = τij[i]
-            end
-            Base.@nexprs 2 i -> begin
-                @inbounds ε_pl[i][I...] = εij_pl[i]
-            end
-            τII_ij = second_invariant(τij)
-        else
-            ε_vol_pl[I...] = 0.0
-            Base.@nexprs 3 i -> begin
-                @inbounds τ[i][I...] = dτij[i] .+ τij[i]
-            end
-            Base.@nexprs 2 i -> begin
-                @inbounds ε_pl[i][I...] = 0.0
-            end
-            τII_ij
-        end
-
-        @inbounds τII[I...] = τII_ij
-        @inbounds η_vep[I...] = effective_viscosity(τII_ij, second_invariant(εij), ηij)
-        @inbounds Pr_c[I...] = Pr[I...] - (isinf(K) ? 0.0 : K * dt * λ[I...] * dQdP)
+        @inbounds Pr_c[I...] = Pr[I...] + ΔPψ
     end
 
     return nothing

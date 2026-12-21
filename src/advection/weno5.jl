@@ -1,12 +1,4 @@
 using MuladdMacro
-# check if index is on the boundary, if yes take value on the opposite for periodic, if not, don't change the value
-# @inline limit_periodic(a, n) = a > n ? n : (a < 1 ? 1 : a)
-@inline function limit_periodic(a, n)
-    a > n && return n
-    a < 1 && return 1
-    return a
-end
-
 ## Betas
 @inline function weno_betas(u1, u2, u3, u4, u5, weno)
     β0 = @muladd weno.c1 * (u1 - 2 * u2 + u3)^2 + weno.c2 * (u1 - 4 * u2 + 3 * u3)^2

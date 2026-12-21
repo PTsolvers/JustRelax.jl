@@ -1,16 +1,18 @@
-compute_stress_DYREL!(stokes, rheology, phase_ratios, λ_relaxation, dt; Pf = nothing, ϕ = nothing, stress_buffers = nothing, η_inv = nothing, diagnostics = Val(true), air_phase::Integer = 0) =
-    compute_stress_DYREL!(Val(ndims(stokes.P)), stokes, rheology, phase_ratios, λ_relaxation, dt; Pf, ϕ, stress_buffers, η_inv, diagnostics, air_phase)
+# The methods taking `Val(N)` and the trial-stress buffers (`trial_buffers`) are those the solvers
+# call; the others allocate the buffers.
+compute_stress_DYREL!(stokes, rheology, phase_ratios, λ_relaxation, dt; kwargs...) =
+    compute_stress_DYREL!(Val(ndims(stokes.P)), trial_buffers(stokes), stokes, rheology, phase_ratios, λ_relaxation, dt; kwargs...)
 
 compute_stress_DYREL!(stokes, rheology, phase_ratios, ϕ::JustRelax.RockRatio, λ_relaxation, dt; kwargs...) =
     compute_stress_DYREL!(stokes, rheology, phase_ratios, λ_relaxation, dt; ϕ, kwargs...)
 
 compute_stress_viscosity_DYREL!(
     stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-    η_inv = nothing, diagnostics = Val(true),
+    kwargs...
 ) =
     compute_stress_viscosity_DYREL!(
-    Val(ndims(stokes.P)), stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-    η_inv, diagnostics,
+    Val(ndims(stokes.P)), trial_buffers(stokes), stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
+    kwargs...
 )
 
 # Reciprocal center viscosity read by the harmonic means at vertices and edges. The solvers keep a
@@ -76,43 +78,49 @@ end
 
 # 2D Kernel
 function compute_stress_DYREL!(
-        ::Val{2}, stokes, rheology, phase_ratios, λ_relaxation, dt;
-        Pf = nothing, ϕ = nothing, stress_buffers = nothing, η_inv = nothing, diagnostics = Val(true),
-        air_phase::Integer = 0,
+        ::Val{2}, τ_trial, stokes, rheology, phase_ratios, λ_relaxation, dt;
+        P_trial = stokes.P, Pf = nothing, ϕ = nothing, stress_buffers = nothing, η_inv = nothing,
+        diagnostics = Val(true), air_phase::Integer = 0,
     )
     _compute_stress_DYREL2D!(
-        stokes, check_fluid_pressure(Pf, stokes.P), stokes.viscosity.ηv, ϕ, air_phase, nothing,
+        stokes, τ_trial, P_trial, check_fluid_pressure(Pf, stokes.P), stokes.viscosity.ηv, ϕ, air_phase, nothing,
         rheology, phase_ratios, λ_relaxation, dt, diagnostics,
     )
     return nothing
 end
 
 function compute_stress_viscosity_DYREL!(
-        ::Val{2},
+        ::Val{2}, τ_trial,
         stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-        η_inv = nothing, diagnostics = Val(true),
+        P_trial = stokes.P, η_inv = nothing, diagnostics = Val(true),
     )
     (; ηv) = stokes.viscosity
     viscosity_update = (; θc, RP = stokes.R.RP, γ_eff, ηv, ν = viscosity_relaxation, args, cutoff = viscosity_cutoff, linear_viscosity)
     _compute_stress_DYREL2D!(
-        stokes, fluid_pressure(args, stokes.P), ηv, nothing, 0, viscosity_update, rheology, phase_ratios, λ_relaxation, dt, diagnostics,
+        stokes, τ_trial, P_trial, fluid_pressure(args, stokes.P), ηv, nothing, 0, viscosity_update, rheology, phase_ratios, λ_relaxation, dt, diagnostics,
     )
     return nothing
 end
 
-function _compute_stress_DYREL2D!(stokes, Pf, ηv, ϕ, air_phase, viscosity_update, rheology, phase_ratios, λ_relaxation, dt, diagnostics)
+# Every location first forms the trial stress of the components it owns; the stress kernel then
+# takes each other component as the mean of the trial stress of its owners.
+function _compute_stress_DYREL2D!(stokes, τ_trial, P_trial, Pf, ηv, ϕ, air_phase, viscosity_update, rheology, phase_ratios, λ_relaxation, dt, diagnostics)
+    compute_trial_stress!(τ_trial, stokes, ηv, rheology, phase_ratios, dt, ϕ, air_phase)
+    update_halo_synced!(τ_trial.xy)
     ni = size(phase_ratios.vertex)
     @parallel_async (@idx ni) compute_stress_DYREL!(
         (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c),          # centers
         (stokes.τ.xx_v, stokes.τ.yy_v, stokes.τ.xy),        # vertices
-        (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.xy_c),    # centers
-        (stokes.τ_o.xx_v, stokes.τ_o.yy_v, stokes.τ_o.xy),  # vertices
+        (stokes.τ_o.xx, stokes.τ_o.yy),                    # centers
+        stokes.τ_o.xy,                                      # vertices
+        τ_trial,
         stokes.τ.II,
         (stokes.ε.xx, stokes.ε.yy, stokes.ε.xy),            # staggered grid
         (stokes.ε_pl.xx, stokes.ε_pl.yy, stokes.ε_pl.xy),   # centers
         stokes.EII_pl,                                      # accumulated plastic strain rate @ centers
         stokes.ε_vol_pl,                                    # volumetric plastic strain rate @ centers
         stokes.P,
+        P_trial,
         Pf,
         stokes.λ,
         stokes.λv,
@@ -131,13 +139,15 @@ end
         τ,
         τ_v,
         τ_o,
-        τ_ov,
+        τxy_o,
+        τ_trial,
         τII,
         ε,
         ε_pl,
         EII_pl,
         ε_vol_pl,
         P,
+        P_trial,
         Pf,
         λ,
         λv,
@@ -149,29 +159,60 @@ end
         rheology, phase_ratios_center, phase_ratios_vertex, λ_relaxation, dt,
         periodic, diagnostics,
     )
+    compute_stress_DYREL_point!(
+        τ, τ_v, τ_o, τxy_o, τ_trial, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, P_trial, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I...,
+    )
+    return nothing
+end
 
-    Base.@propagate_inbounds @inline av(A) = sum(JustRelax2D._gather(A, I...)) / 4
+# Pointwise form of the 2D kernel: the vertex and the center update at `I`, as separate functions
+# so the update can be evaluated, or differentiated, one point at a time.
+@inline function compute_stress_DYREL_point!(
+        τ, τ_v, τ_o, τxy_o, τ_trial, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, P_trial, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I::Vararg{Integer, 2},
+    )
+    compute_stress_DYREL_vertex!(
+        τ, τ_v, τ_o, τxy_o, τ_trial, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, P_trial, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I...,
+    )
+    all(I .≤ size(phase_ratios_center)) && compute_stress_DYREL_center!(
+        τ, τ_v, τ_o, τxy_o, τ_trial, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, P_trial, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I...,
+    )
+    return nothing
+end
 
-    ni = size(phase_ratios_center)
-
-    ## VERTEX CALCULATION
+@inline function compute_stress_DYREL_vertex!(
+        τ, τ_v, τ_o, τxy_o, τ_trial, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, P_trial, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I::Vararg{Integer, 2},
+    )
     # The cell stencil of a vertex wraps across a periodic seam instead of degenerating onto the
     # cells on one side of it, so both copies of the seam plane see the same material.
     @inbounds begin
         # Masked points skip the stencil loads and get the zero solution.
         τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, _, λ_I, = if valid_stress(ϕ, Val(:vertex), I...)
-            Ic = clamped_indices(ni, periodic, I...)
-            τij_o = τ_ov[1][I...], τ_ov[2][I...], τ_ov[3][I...]
-            εij = av_clamped(ε[1], Ic...), av_clamped(ε[2], Ic...), ε[3][I...]
+            Ic = clamped_indices(size(phase_ratios_center), periodic, I...)
+            z = zero(eltype(P))
+            τij_o = z, z, τxy_o[I...]
+            εij = z, z, ε[3][I...]
+            # normal components: mean of the trial stress of the valid cells around the vertex
+            given = av_valid(τ_trial.xx, ϕ, Ic...), av_valid(τ_trial.yy, ϕ, Ic...), nothing
             λvij = λv[I...]
             # the vertex viscosity is evaluated at the vertex, not averaged from the cells
             ηij = ηv[I...]
-            Pij = av_clamped(P, Ic...)
-            Pfij = sample_Pf(Pf, av_clamped, Pij, Ic...)
-            EIIv = av_clamped(EII_pl, Ic...)
+            Pij = av_valid(P, ϕ, Ic...)
+            P_trial_ij = av_valid(P_trial, ϕ, Ic...)
+            Pfij = sample_Pf(Pf, av_valid, Pij, ϕ, Ic...)
+            EIIv = av_valid(EII_pl, ϕ, Ic...)
             # Air lies outside the rock domain: drop it from the mix, as the viscosity does.
             ratio = viscosity_phase_ratio(air_phase, phase_ratios_vertex[I...])
-            sol = compute_local_stress(εij, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv, Pfij)
+            sol = compute_local_stress(εij, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv, Pfij, Val(:full), P_trial_ij, given)
             update_vertex_viscosity!(viscosity_update, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, periodic, I...)
             sol
         else
@@ -182,48 +223,59 @@ end
         τ_v[1][I...], τ_v[2][I...], τ_v[3][I...] = τxx_I, τyy_I, τxy_I
         stores_diagnostics(diagnostics) && (ε_pl[3][I...] = εxy_pl)
         λv[I...] = λ_I
-
-        ## CENTER CALCULATION
-        if all(I .≤ ni)
-            τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, τII_I, λ_I, ΔPψ_I, ηvep_I, ε_vol_pl_I = if valid_stress(ϕ, Val(:center), I...)
-                τij_o = τ_o[1][I...], τ_o[2][I...], τ_o[3][I...]
-                εij = ε[1][I...], ε[2][I...], av(ε[3])
-                λij = λ[I...]
-                ηij = η[I...]
-                Pij = P[I...]
-                Pfij = sample_Pf(Pf, getindex, Pij, I...)
-                EII = EII_pl[I...]
-                ratio = viscosity_phase_ratio(air_phase, phase_ratios_center[I...])
-                sol = compute_local_stress(εij, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EII, Pfij)
-                update_center_θc_and_viscosity!(viscosity_update, η, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, sol[9], I...)
-                sol
-            else
-                empty_stress_solution(eltype(P), Val(2))
-            end
-            # update arrays
-            τ[1][I...], τ[2][I...], τ[3][I...] = τxx_I, τyy_I, τxy_I
-            if stores_diagnostics(diagnostics)
-                ε_pl[1][I...], ε_pl[2][I...] = εxx_pl, εyy_pl
-                ε_vol_pl[I...] = ε_vol_pl_I
-                τII[I...] = τII_I
-                η_vep[I...] = ηvep_I
-            end
-            λ[I...] = λ_I
-            ΔPψ[I...] = ΔPψ_I
-        end
     end
+    return nothing
+end
 
+@inline function compute_stress_DYREL_center!(
+        τ, τ_v, τ_o, τxy_o, τ_trial, τII, ε, ε_pl, EII_pl, ε_vol_pl, P, P_trial, Pf, λ, λv, η, ηv, η_vep, ΔPψ,
+        ϕ, air_phase, viscosity_update, rheology, phase_ratios_center, phase_ratios_vertex,
+        λ_relaxation, dt, periodic, diagnostics, I::Vararg{Integer, 2},
+    )
+    Base.@propagate_inbounds @inline av(A) = sum(JustRelax2D._gather(A, I...)) / 4
+    @inbounds begin
+        τxx_I, τyy_I, τxy_I, εxx_pl, εyy_pl, εxy_pl, τII_I, λ_I, ΔPψ_I, ηvep_I, ε_vol_pl_I = if valid_stress(ϕ, Val(:center), I...)
+            τij_o = τ_o[1][I...], τ_o[2][I...], zero(eltype(P))
+            εij = ε[1][I...], ε[2][I...], av(ε[3])
+            λij = λ[I...]
+            ηij = η[I...]
+            Pij = P[I...]
+            P_trial_ij = P_trial[I...]
+            Pfij = sample_Pf(Pf, getindex, Pij, I...)
+            EII = EII_pl[I...]
+            ratio = viscosity_phase_ratio(air_phase, phase_ratios_center[I...])
+            # Masked vertices carry zero trial stress.
+            given = nothing, nothing, av(τ_trial.xy)
+            sol = compute_local_stress(εij, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EII, Pfij, Val(:full), P_trial_ij, given)
+            update_center_θc_and_viscosity!(viscosity_update, η, (sol[1], sol[2], sol[3]), ratio, rheology, ηij, sol[9], I...)
+            sol
+        else
+            empty_stress_solution(eltype(P), Val(2))
+        end
+        # update arrays
+        τ[1][I...], τ[2][I...], τ[3][I...] = τxx_I, τyy_I, τxy_I
+        if stores_diagnostics(diagnostics)
+            ε_pl[1][I...], ε_pl[2][I...] = εxx_pl, εyy_pl
+            ε_vol_pl[I...] = ε_vol_pl_I
+            τII[I...] = τII_I
+            η_vep[I...] = ηvep_I
+        end
+        λ[I...] = λ_I
+        ΔPψ[I...] = ΔPψ_I
+    end
     return nothing
 end
 
 # 3D Kernel
 function compute_stress_DYREL!(
         ::Val{3},
+        τ_trial,
         stokes,
         rheology,
         phase_ratios,
         λ_relaxation,
         dt;
+        P_trial = stokes.P,
         Pf = nothing,
         ϕ = nothing,
         stress_buffers = nothing,
@@ -234,12 +286,13 @@ function compute_stress_DYREL!(
 
     ni = size(phase_ratios.vertex)
     η_inv = inverse_viscosity(stokes.viscosity.η, η_inv)
+    trial_stress_DYREL3D!(τ_trial, stokes, η_inv, rheology, phase_ratios, dt, ϕ, air_phase)
     # The tensile-cap return mapping is register-heavy; compiled into the main pass it slows
     # every point down. A trial pass flags the yielding points, and a second pass with the
     # full return mapping updates only those.
     if any(r -> has_tensile_cap(r.CompositeRheology[1].elements), rheology)
         buffers = isnothing(stress_buffers) ? stress_pass_buffers(stokes, phase_ratios) : stress_buffers
-        _compute_stress_DYREL3D!(Val(:trial), buffers.flags, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, nothing, diagnostics)
+        _compute_stress_DYREL3D!(Val(:trial), buffers.flags, stokes, τ_trial, P_trial, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, nothing, diagnostics)
         # The yielding points are sparse and scattered; compacting them into dense lists keeps
         # whole warps busy with the return mapping instead of a few lanes per warp.
         compact_stress_points!(buffers)
@@ -248,11 +301,20 @@ function compute_stress_DYREL!(
             n = Int(buffers.offsets_host[k, end])
             iszero(n) && continue
             list = (view(buffers.list, 1:n, k), points, nothing, nothing)
-            _compute_stress_DYREL3D!(Val(:list), list, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, nothing, diagnostics, location, (n, 1, 1))
+            _compute_stress_DYREL3D!(Val(:list), list, stokes, τ_trial, P_trial, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, nothing, diagnostics, location, (n, 1, 1))
         end
     else
-        _compute_stress_DYREL3D!(Val(:full), ntuple(_ -> nothing, Val(4)), stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, nothing, diagnostics)
+        _compute_stress_DYREL3D!(Val(:full), ntuple(_ -> nothing, Val(4)), stokes, τ_trial, P_trial, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, nothing, diagnostics)
     end
+    return nothing
+end
+
+# Every location first forms the trial stress of the components it owns; the stress kernel then
+# takes each other component as the mean of the trial stress of its owners. The stress kernel
+# reads the edge trial stress in the outermost local cells, so it is exchanged between ranks.
+function trial_stress_DYREL3D!(τ_trial, stokes, η_inv, rheology, phase_ratios, dt, ϕ, air_phase)
+    compute_trial_stress!(τ_trial, stokes, η_inv, rheology, phase_ratios, dt, ϕ, air_phase)
+    update_halo_synced!(τ_trial.yz, τ_trial.xz, τ_trial.xy)
     return nothing
 end
 
@@ -312,15 +374,16 @@ end
     return nothing
 end
 
-function _compute_stress_DYREL3D!(mode, flags, stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, viscosity_update, diagnostics, locations = Val((:center, :yz, :xz, :xy)), ni = size(phase_ratios.vertex))
+function _compute_stress_DYREL3D!(mode, flags, stokes, τ_trial, P_trial, η_inv, rheology, phase_ratios, λ_relaxation, dt, Pf, ϕ, air_phase, viscosity_update, diagnostics, locations = Val((:center, :yz, :xz, :xy)), ni = size(phase_ratios.vertex))
     # small blocks: with plasticity the kernel needs ~140 registers, so 256-thread blocks fit
     # only one per multiprocessor
     nthreads = ni[2] == 1 ? (128, 1, 1) : (32, 4, 1)
     @parallel_async (@idx ni) cld.(ni, nthreads) nthreads compute_stress_DYREL!(
         (stokes.τ.xx, stokes.τ.yy, stokes.τ.zz, stokes.τ.yz_c, stokes.τ.xz_c, stokes.τ.xy_c),  # centers
         (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy), # shear stresses
-        (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.zz, stokes.τ_o.yz_c, stokes.τ_o.xz_c, stokes.τ_o.xy_c),    # centers
+        (stokes.τ_o.xx, stokes.τ_o.yy, stokes.τ_o.zz),  # centers
         (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),  # shear stresses
+        τ_trial,
         stokes.τ.II,
         (stokes.ε.xx, stokes.ε.yy, stokes.ε.zz),
         (stokes.ε.yz, stokes.ε.xz, stokes.ε.xy),
@@ -329,6 +392,7 @@ function _compute_stress_DYREL3D!(mode, flags, stokes, η_inv, rheology, phase_r
         stokes.EII_pl,                                      # accumulated plastic strain rate @ centers
         stokes.ε_vol_pl,                                    # volumetric plastic strain rate @ centers
         stokes.P,
+        P_trial,
         check_fluid_pressure(Pf, stokes.P),
         stokes.λ,
         dyrel_vertex_λ(stokes, Val(3)),
@@ -377,6 +441,7 @@ end
         τ_shear,
         τ_o_c,
         τ_o_shear,
+        τ_trial,
         τII,
         εii,
         εij,
@@ -385,6 +450,7 @@ end
         EII_pl,
         ε_vol_pl,
         P,
+        P_trial,
         Pf,
         λ,
         λv,
@@ -417,36 +483,29 @@ end
     Base.@propagate_inbounds @inline av_yz(A) = _av_yz(A, I...)
     Base.@propagate_inbounds @inline av_xz(A) = _av_xz(A, I...)
     Base.@propagate_inbounds @inline av_xy(A) = _av_xy(A, I...)
+    z = zero(eltype(P))
 
     @inbounds begin
         # Masked points skip the stencil loads and get the zero solution.
         ## yz
         if updates_location(locations, :yz) && all(I .≤ size(εij[1]))
             _, _, _, τyz_I, _, _, _, _, _, εyz_pl, _, _, _, λ_I, = if valid_stress(ϕ, Val(:yz), I...)
-                # interpolate to ith vertex
                 ηij = harm_inv_clamped_yz(η_inv, Ic...)
-                Pij = av_clamped_yz(P, Ic...)
-                Pfij = sample_Pf(Pf, av_clamped_yz, Pij, Ic...)
-                EIIv_ij = av_clamped_yz(EII_pl, Ic...)
-                εxxv_ij = av_clamped_yz(εii[1], Ic...)
-                εyyv_ij = av_clamped_yz(εii[2], Ic...)
-                εzzv_ij = av_clamped_yz(εii[3], Ic...)
-                εyzv_ij = εij[1][I...]
-                εxzv_ij = av_clamped_yz_y(εij[2], Ic...)
-                εxyv_ij = av_clamped_yz_z(εij[3], Ic...)
-                ε = (εxxv_ij, εyyv_ij, εzzv_ij, εyzv_ij, εxzv_ij, εxyv_ij)
-
-                τxxv_old_ij = av_clamped_yz(τ_o_c[1], Ic...)
-                τyyv_old_ij = av_clamped_yz(τ_o_c[2], Ic...)
-                τzzv_old_ij = av_clamped_yz(τ_o_c[3], Ic...)
-                τyzv_old_ij = τ_o_shear[1][I...]
-                τxzv_old_ij = av_clamped_yz_y(τ_o_shear[2], Ic...)
-                τxyv_old_ij = av_clamped_yz_z(τ_o_shear[3], Ic...)
-                τij_o = (τxxv_old_ij, τyyv_old_ij, τzzv_old_ij, τyzv_old_ij, τxzv_old_ij, τxyv_old_ij)
-
+                Pij = av_valid_yz(P, ϕ, Ic...)
+                P_trial_ij = av_valid_yz(P_trial, ϕ, Ic...)
+                Pfij = sample_Pf(Pf, av_valid_yz, Pij, ϕ, Ic...)
+                EIIv_ij = av_valid_yz(EII_pl, ϕ, Ic...)
+                ε = (z, z, z, εij[1][I...], z, z)
+                τij_o = (z, z, z, τ_o_shear[1][I...], z, z)
+                # normal components: mean of the trial stress of the valid cells around the edge;
+                # other shear components: mean of the trial stress of the four nearest edges
+                given = (
+                    av_valid_yz(τ_trial.xx, ϕ, Ic...), av_valid_yz(τ_trial.yy, ϕ, Ic...), av_valid_yz(τ_trial.zz, ϕ, Ic...),
+                    nothing, av_clamped_yz_y(τ_trial.xz, Ic...), av_clamped_yz_z(τ_trial.xy, Ic...),
+                )
                 λvij = λv[1][I...]
                 ratio = viscosity_phase_ratio(air_phase, @inbounds phase_yz[I...])
-                compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode))
+                compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode), P_trial_ij, given)
             else
                 empty_stress_solution(eltype(P), Val(3))
             end
@@ -463,28 +522,19 @@ end
         if updates_location(locations, :xz) && all(I .≤ size(εij[2]))
             _, _, _, _, τxz_I, _, _, _, _, _, εxz_pl, _, _, λ_I, = if valid_stress(ϕ, Val(:xz), I...)
                 ηij = harm_inv_clamped_xz(η_inv, Ic...)
-                Pij = av_clamped_xz(P, Ic...)
-                Pfij = sample_Pf(Pf, av_clamped_xz, Pij, Ic...)
-                EIIv_ij = av_clamped_xz(EII_pl, Ic...)
-                εxxv_ij = av_clamped_xz(εii[1], Ic...)
-                εyyv_ij = av_clamped_xz(εii[2], Ic...)
-                εzzv_ij = av_clamped_xz(εii[3], Ic...)
-                εyzv_ij = av_clamped_xz_x(εij[1], Ic...)
-                εxzv_ij = εij[2][I...]
-                εxyv_ij = av_clamped_xz_z(εij[3], Ic...)
-                ε = (εxxv_ij, εyyv_ij, εzzv_ij, εyzv_ij, εxzv_ij, εxyv_ij)
-
-                τxxv_old_ij = av_clamped_xz(τ_o_c[1], Ic...)
-                τyyv_old_ij = av_clamped_xz(τ_o_c[2], Ic...)
-                τzzv_old_ij = av_clamped_xz(τ_o_c[3], Ic...)
-                τyzv_old_ij = av_clamped_xz_x(τ_o_shear[1], Ic...)
-                τxzv_old_ij = τ_o_shear[2][I...]
-                τxyv_old_ij = av_clamped_xz_z(τ_o_shear[3], Ic...)
-                τij_o = (τxxv_old_ij, τyyv_old_ij, τzzv_old_ij, τyzv_old_ij, τxzv_old_ij, τxyv_old_ij)
-
+                Pij = av_valid_xz(P, ϕ, Ic...)
+                P_trial_ij = av_valid_xz(P_trial, ϕ, Ic...)
+                Pfij = sample_Pf(Pf, av_valid_xz, Pij, ϕ, Ic...)
+                EIIv_ij = av_valid_xz(EII_pl, ϕ, Ic...)
+                ε = (z, z, z, z, εij[2][I...], z)
+                τij_o = (z, z, z, z, τ_o_shear[2][I...], z)
+                given = (
+                    av_valid_xz(τ_trial.xx, ϕ, Ic...), av_valid_xz(τ_trial.yy, ϕ, Ic...), av_valid_xz(τ_trial.zz, ϕ, Ic...),
+                    av_clamped_xz_x(τ_trial.yz, Ic...), nothing, av_clamped_xz_z(τ_trial.xy, Ic...),
+                )
                 λvij = λv[2][I...]
                 ratio = viscosity_phase_ratio(air_phase, @inbounds phase_xz[I...])
-                compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode))
+                compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode), P_trial_ij, given)
             else
                 empty_stress_solution(eltype(P), Val(3))
             end
@@ -500,28 +550,19 @@ end
         if updates_location(locations, :xy) && all(I .≤ size(εij[3]))
             _, _, _, _, _, τxy_I, _, _, _, _, _, εxy_pl, _, λ_I, = if valid_stress(ϕ, Val(:xy), I...)
                 ηij = harm_inv_clamped_xy(η_inv, Ic...)
-                Pij = av_clamped_xy(P, Ic...)
-                Pfij = sample_Pf(Pf, av_clamped_xy, Pij, Ic...)
-                EIIv_ij = av_clamped_xy(EII_pl, Ic...)
-                εxxv_ij = av_clamped_xy(εii[1], Ic...)
-                εyyv_ij = av_clamped_xy(εii[2], Ic...)
-                εzzv_ij = av_clamped_xy(εii[3], Ic...)
-                εyzv_ij = av_clamped_xy_x(εij[1], Ic...)
-                εxzv_ij = av_clamped_xy_y(εij[2], Ic...)
-                εxyv_ij = εij[3][I...]
-                ε = (εxxv_ij, εyyv_ij, εzzv_ij, εyzv_ij, εxzv_ij, εxyv_ij)
-
-                τxxv_old_ij = av_clamped_xy(τ_o_c[1], Ic...)
-                τyyv_old_ij = av_clamped_xy(τ_o_c[2], Ic...)
-                τzzv_old_ij = av_clamped_xy(τ_o_c[3], Ic...)
-                τyzv_old_ij = av_clamped_xy_x(τ_o_shear[1], Ic...)
-                τxzv_old_ij = av_clamped_xy_y(τ_o_shear[2], Ic...)
-                τxyv_old_ij = τ_o_shear[3][I...]
-                τij_o = (τxxv_old_ij, τyyv_old_ij, τzzv_old_ij, τyzv_old_ij, τxzv_old_ij, τxyv_old_ij)
-
+                Pij = av_valid_xy(P, ϕ, Ic...)
+                P_trial_ij = av_valid_xy(P_trial, ϕ, Ic...)
+                Pfij = sample_Pf(Pf, av_valid_xy, Pij, ϕ, Ic...)
+                EIIv_ij = av_valid_xy(EII_pl, ϕ, Ic...)
+                ε = (z, z, z, z, z, εij[3][I...])
+                τij_o = (z, z, z, z, z, τ_o_shear[3][I...])
+                given = (
+                    av_valid_xy(τ_trial.xx, ϕ, Ic...), av_valid_xy(τ_trial.yy, ϕ, Ic...), av_valid_xy(τ_trial.zz, ϕ, Ic...),
+                    av_clamped_xy_x(τ_trial.yz, Ic...), av_clamped_xy_y(τ_trial.xz, Ic...), nothing,
+                )
                 λvij = λv[3][I...]
                 ratio = viscosity_phase_ratio(air_phase, @inbounds phase_xy[I...])
-                compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode))
+                compute_local_stress(ε, τij_o, ηij, Pij, λvij, λ_relaxation, rheology, ratio, dt, EIIv_ij, Pfij, stress_cap_mode(mode), P_trial_ij, given)
             else
                 empty_stress_solution(eltype(P), Val(3))
             end
@@ -546,19 +587,15 @@ end
                     av_xz(εij[2]),
                     av_xy(εij[3]),
                 )
-                τij_o = (
-                    τ_o_c[1][I...],
-                    τ_o_c[2][I...],
-                    τ_o_c[3][I...],
-                    τ_o_c[4][I...],
-                    τ_o_c[5][I...],
-                    τ_o_c[6][I...],
-                )
+                τij_o = (τ_o_c[1][I...], τ_o_c[2][I...], τ_o_c[3][I...], z, z, z)
                 λij = λ[I...]
                 Pij = P[I...]
+                P_trial_ij = P_trial[I...]
                 Pfij = sample_Pf(Pf, getindex, Pij, I...)
                 EII = EII_pl[I...]
-                compute_local_stress(ε, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EII, Pfij, stress_cap_mode(mode))
+                # shear: mean of the trial stress of the four edges; masked ones carry zero
+                given = (nothing, nothing, nothing, av_yz(τ_trial.yz), av_xz(τ_trial.xz), av_xy(τ_trial.xy))
+                compute_local_stress(ε, τij_o, ηij, Pij, λij, λ_relaxation, rheology, ratio, dt, EII, Pfij, stress_cap_mode(mode), P_trial_ij, given)
             else
                 empty_stress_solution(eltype(P), Val(3))
             end
@@ -584,15 +621,16 @@ end
 end
 
 function compute_stress_viscosity_DYREL!(
-        ::Val{3},
+        ::Val{3}, τ_trial,
         stokes, θc, γ_eff, rheology, phase_ratios, λ_relaxation, dt, viscosity_relaxation, args, viscosity_cutoff, linear_viscosity;
-        η_inv = nothing, diagnostics = Val(true),
+        P_trial = stokes.P, η_inv = nothing, diagnostics = Val(true),
     )
     η_inv = inverse_viscosity(stokes.viscosity.η, η_inv)
+    trial_stress_DYREL3D!(τ_trial, stokes, η_inv, rheology, phase_ratios, dt, nothing, 0)
     viscosity_update = (; θc, RP = stokes.R.RP, γ_eff, ν = viscosity_relaxation, args, cutoff = viscosity_cutoff, linear_viscosity)
     # one pass with the full return mapping at every point, tensile cap included
     _compute_stress_DYREL3D!(
-        Val(:full), ntuple(_ -> nothing, Val(4)), stokes, η_inv, rheology, phase_ratios, λ_relaxation, dt,
+        Val(:full), ntuple(_ -> nothing, Val(4)), stokes, τ_trial, P_trial, η_inv, rheology, phase_ratios, λ_relaxation, dt,
         fluid_pressure(args, stokes.P), nothing, 0, viscosity_update, diagnostics,
     )
     linear_viscosity || (@. η_inv = inv(stokes.viscosity.η))
@@ -603,14 +641,22 @@ end
     compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, phase_ratio, dt, EII, zero(P))
 
 @inline compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, phase_ratio, dt, EII, Pf) =
-    compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, phase_ratio, dt, EII, Pf, Val(:full))
+    compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, phase_ratio, dt, EII, Pf, Val(:full), P)
+
+@inline compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, phase_ratio, dt, EII, Pf, cap_mode, P_trial) =
+    compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, phase_ratio, dt, EII, Pf, cap_mode, P_trial, nothing)
 
 # `Pf` is the fluid pressure entering the yield function and flow potential. `cap_mode` is
 # `Val(:full)`, or `Val(:trial)` to skip the tensile-cap return mapping (see `plastic_correction`).
-@generated function compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, phase_ratio::SVector{N}, dt, EII, Pf, cap_mode) where {N}
+# `P_trial` is the pressure after the pending Powell-Hestenes update (see `trial_pressure!`).
+# `given` holds, in the component order of `εij`, `nothing` for the components formed here and
+# the trial stress of the others (see `with_trial`); `nothing` forms all of them here.
+@generated function compute_local_stress(εij, τij_o, η, P, λ, λ_relaxation, rheology, phase_ratio::SVector{N}, dt, EII, Pf, cap_mode, P_trial, given) where {N}
     return quote
         @inline
-        # iterate over phases
+        # One visco-elastic trial for all phases (see `trial_stress`); each phase returns it
+        # with its own plastic law and bulk modulus, and the results are phase-ratio weighted.
+        G = fn_ratio(get_shear_modulus, rheology, phase_ratio)
         v_phases = Base.@ntuple $N phase -> begin
             # get phase ratio
             ratio_I = phase_ratio[phase]
@@ -618,11 +664,9 @@ end
                 empty_stress_solution(εij)
 
             else
-                # get rheological properties for this phase
-                G = get_shear_modulus(rheology[phase])
                 Kb = get_bulk_modulus(rheology[phase])
                 ratio_I .* _compute_local_stress(
-                    εij, τij_o, η, P, G, Kb, λ, λ_relaxation, rheology[phase], dt, EII, Pf, cap_mode
+                    εij, τij_o, η, P, G, Kb, λ, λ_relaxation, rheology[phase], dt, EII, Pf, cap_mode, P_trial, given
                 )
             end
         end
@@ -634,44 +678,24 @@ end
     end
 end
 
-@inline function _compute_local_stress(εij, τij_o, η, P, G, Kb, λ, λ_relaxation, rheology, dt, EII, Pf = zero(P), cap_mode = Val(:full))
-    # Only is_pl and η_reg are still needed locally; F + gradients come from GeoParams.
-    # EII=0 here matches the existing DYREL pattern (no EII-softening in the inner loop).
-    ispl, _, _, _, _, η_reg = plastic_params(rheology, EII)
-
-    # viscoelastic viscosity
-    # Stable for both finite and infinite shear modulus: G == Inf gives η_ve == η.
-    inv_Gdt = inv(G * dt)
-    η_ve = η / @muladd(1 + η * inv_Gdt)
-    # effective strain rate; halving is exact, so this equals inv(2 * G * dt) without a division
-    inv_2Gdt = inv_Gdt / 2
-    εij_eff = @. εij + τij_o * inv_2Gdt
+@inline function _compute_local_stress(εij, τij_o, η, P, G, Kb, λ, λ_relaxation, rheology, dt, EII, Pf = zero(P), cap_mode = Val(:full), P_trial = P, given = nothing)
+    # viscoelastic viscosity, as in `trial_stress`
+    η_ve, inv_Gdt = visco_elastic(η, G, dt)
 
     # early return if there is no deformation
-    reduce(&, map(iszero, εij_eff)) && !has_tensile_cap(rheology.CompositeRheology[1].elements) &&
+    reduce(&, map(iszero, with_trial((@. εij + τij_o * (inv_Gdt / 2)), given))) && !has_tensile_cap(rheology.CompositeRheology[1].elements) &&
         return (zero_tuple(εij)..., zero_tuple(εij)..., 0.0, 0.0, 0.0, η, 0.0)
 
     # trial stress
-    τij = @. 2 * η_ve * εij_eff
+    τij = with_trial(map((ε, τ_o) -> visco_elastic_trial(ε, τ_o, η_ve, inv_Gdt), εij, τij_o), given)
     τII = second_invariant(τij)
 
-    λ, dQdτ, dQdP = plastic_correction(
-        (rheology,), 1, τij, P, EII, η_ve, Kb * dt, η_reg, λ, λ_relaxation, ispl; Pf, cap_mode
+    λ, εij_pl, ε_vol_pl, ΔPψ = phase_plastic_return(
+        rheology, τij, P, EII, η_ve, Kb, dt, λ, λ_relaxation; Pf, cap_mode, P_trial
     )
-    ε_vol_pl = -λ * dQdP
-
-    # Update stress and plastic strain rate
-    τij, τII, εij_pl, ΔPψ = if !iszero(λ)
-        εij_pl = @. λ * dQdτ
+    if !iszero(λ)
         τij = @. τij - 2.0 * η_ve * εij_pl
         τII = second_invariant(τij)
-        # Pressure correction from volumetric flow
-        ΔPψ = iszero(dQdP) ? 0.0 : -λ * dQdP * Kb * dt
-        τij, τII, εij_pl, ΔPψ
-    else
-        εij_pl = zero_tuple(εij)
-        ΔPψ = 0.0
-        τij, τII, εij_pl, ΔPψ
     end
 
     # Effective viscoelastic-plastic viscosity

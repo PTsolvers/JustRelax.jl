@@ -209,10 +209,8 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
     Pf = affine(0.1, (0.2, -0.1, 0.05))
     P_c = sample(Pf, LOC.c...)
 
-    function check_dp_state(τ, λ, Pc, εpl, ε, τo, η, P)
-        ε_ve = ε .+ τo ./ (2G0 * dt)
-        ηe = ηve(η, G0, dt)
-        τM = 2ηe .* ε_ve
+    # state returned from the trial tensor τM with the visco-elastic viscosity ηe
+    function check_dp_state(τ, λ, Pc, εpl, τM, ηe, P)
         yields = τII3(τM) > C * cosd(ϕ) + P * sind(ϕ)
         if yields
             τII = τII3(τ)
@@ -220,7 +218,7 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
             @test Pc ≈ P + K0 * dt * λ * sind(ψ)
             @test τII ≈ C * cosd(ϕ) + Pc * sind(ϕ) + ηvp * λ
             @test all(τ ./ τII .≈ τM ./ τII3(τM))
-            @test all(isapprox.(εpl, ε_ve .- τ ./ (2ηe); atol = 1.0e-12))
+            @test all(isapprox.(εpl, (τM .- τ) ./ (2ηe); atol = 1.0e-12))
             @test τII3(εpl) ≈ λ / 2
         else
             @test λ == 0
@@ -229,6 +227,10 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
             @test all(abs.(εpl) .< 1.0e-14)
         end
         return yields
+    end
+    function check_dp_state(τ, λ, Pc, εpl, ε, τo, η, P)
+        ηe = ηve(η, G0, dt)
+        return check_dp_state(τ, λ, Pc, εpl, 2ηe .* (ε .+ τo ./ (2G0 * dt)), ηe, P)
     end
 
     function nonlinear_state()
@@ -294,54 +296,74 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         stokes = nonlinear_state()
         λ, Pc = @zeros(ni...), @zeros(ni...)
         λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
+        τ_trial = JR3K.trial_buffers(stokes)
+        JR3K.compute_trial_stress!(τ_trial, stokes, inv.(stokes.viscosity.η), rheology, phase_ratios, dt, nothing, 0)
         for _ in 1:80
-            @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
-                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
-                @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-                @tensor_center(stokes.τ_o), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-                stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                0.5, dt, 0.0, rheology, phase_ratios.center,
-                phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
-            )
+            foreach(JR3K.STRESS_PASSES_3D) do pass
+                @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
+                    pass,
+                    @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
+                    @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                    τ_trial,
+                    stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                    0.5, dt, 0.0, rheology, phase_ratios.center,
+                    phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
+                )
+            end
         end
 
-        # centers
+        # trial stress of the owned components: normal at the centers, shear on the edges with
+        # the harmonic mean of the viscosity of the adjacent cells
+        Tc = ntuple(d -> 2ηve.(η_c, G0, dt) .* (ε_stag[d] .+ τo_c[d] ./ (2G0 * dt)), 3)
+        Te = ntuple(3) do d
+            e = (:yz, :xz, :xy)[d]
+            [2ηve(eharm(η_c, e, Tuple(I)), G0, dt) * (ε_stag[3 + d][I] + τo_edge[d][I] / (2G0 * dt)) for I in CartesianIndices(ε_stag[3 + d])]
+        end
+        # mean over the four edges of a cell, and over the four nearest edges of another family
+        av4(A, I, o1, o2) = (A[I...] + A[(I .+ o1)...] + A[(I .+ o2)...] + A[(I .+ o1 .+ o2)...]) / 4
+        X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+
+        # centers: shear is the mean of the trial stress of the four edges
         τh = Array.(@tensor_center(stokes.τ))
         εplh = Array.(@plastic_strain(stokes))
         λh, Pch, εvolh = Array(λ), Array(Pc), Array(stokes.ε_vol_pl)
         nyield = 0
         for I in CartesianIndices(ni)
+            i = Tuple(I)
             τI = getindex.(τh, Ref(I))
-            ε_ve = εc(Tuple(I)) .+ τoc(Tuple(I)) ./ (2G0 * dt)
+            τM = (getindex.(Tc, Ref(I))..., av4(Te[1], i, Y, Z), av4(Te[2], i, X, Z), av4(Te[3], i, X, Y))
+            ηe = ηve(η_c[I], G0, dt)
             # normal plastic strain rates are stored at centers; shear ones live on edges
-            εpl = (getindex.(εplh[1:3], Ref(I))..., (ε_ve[4:6] .- τI[4:6] ./ (2ηve(η_c[I], G0, dt)))...)
-            nyield += check_dp_state(τI, λh[I], Pch[I], εpl, εc(Tuple(I)), τoc(Tuple(I)), η_c[I], P_c[I])
+            εpl = (getindex.(εplh[1:3], Ref(I))..., ((τM[4:6] .- τI[4:6]) ./ (2ηe))...)
+            nyield += check_dp_state(τI, λh[I], Pch[I], εpl, τM, ηe, P_c[I])
             @test εvolh[I] ≈ λh[I] * sind(ψ) atol = 1.0e-14
         end
         @test 0 < nyield < prod(ni)
 
-        # interior edges: every neighbour the edge interpolates from exists, so for affine
-        # fields the edge sees the exact tensor at its own location
+        # interior edges: the normal components are the mean of the trial stress of the four cells
+        # around the edge, the other shear components that of the four nearest edges of each
         edges = (
-            (4, :yz, stokes.τ.yz, λv[1], stokes.ε_pl.yz, (1:(nx - 1), 2:ny, 2:nz)),
-            (5, :xz, stokes.τ.xz, λv[2], stokes.ε_pl.xz, (2:nx, 1:(ny - 1), 2:nz)),
-            (6, :xy, stokes.τ.xy, λv[3], stokes.ε_pl.xy, (2:nx, 2:ny, 1:(nz - 1))),
+            (4, :yz, stokes.τ.yz, λv[1], stokes.ε_pl.yz, (1:(nx - 1), 2:ny, 2:nz), i -> (av4(Te[2], i .- Y, X, Y), av4(Te[3], i .- Z, X, Z))),
+            (5, :xz, stokes.τ.xz, λv[2], stokes.ε_pl.xz, (2:nx, 1:(ny - 1), 2:nz), i -> (av4(Te[1], i .- X, X, Y), av4(Te[3], i .- Z, Y, Z))),
+            (6, :xy, stokes.τ.xy, λv[3], stokes.ε_pl.xy, (2:nx, 2:ny, 1:(nz - 1)), i -> (av4(Te[1], i .- X, X, Z), av4(Te[2], i .- Y, Y, Z))),
         )
-        for (d, e, τe, λe, εple, ranges) in edges
+        for (d, e, τe, λe, εple, ranges, others) in edges
             τeh, λeh, εpleh = Array(τe), Array(λe), Array(εple)
-            X = getfield(LOC, e)
+            X_e = getfield(LOC, e)
             nyield_e = 0
             for I in CartesianIndices(ranges)
-                x = getindex.(X, Tuple(I))
-                ηe = ηve(eharm(η_c, e, Tuple(I)), G0, dt)
-                ε_ve = ntuple(c -> εf[c](x...) + τof[c](x...) / (2G0 * dt), 6)
-                τM = 2ηe .* ε_ve
+                i = Tuple(I)
+                x = getindex.(X_e, i)
+                ηe = ηve(eharm(η_c, e, i), G0, dt)
+                normal = ntuple(c -> emean(Tc[c], e, i), 3)
+                o = others(i)
+                τM = d == 4 ? (normal..., Te[1][I], o...) : d == 5 ? (normal..., o[1], Te[2][I], o[2]) : (normal..., o..., Te[3][I])
                 P = Pf(x...)
                 if τII3(τM) > C * cosd(ϕ) + P * sind(ϕ)
                     nyield_e += 1
                     τII = τII3(τM) * τeh[I] / τM[d]
                     @test τII ≈ C * cosd(ϕ) + (P + K0 * dt * λeh[I] * sind(ψ)) * sind(ϕ) + ηvp * λeh[I]
-                    @test εpleh[I] ≈ ε_ve[d] - τeh[I] / (2ηe)
+                    @test εpleh[I] ≈ (τM[d] - τeh[I]) / (2ηe)
                     @test εpleh[I] ≈ λeh[I] * τM[d] / (2τII3(τM))
                 else
                     @test λeh[I] == 0
@@ -365,15 +387,20 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         stokes.P .= 0.0
         λ, Pc = @zeros(ni...), @zeros(ni...)
         λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
+        τ_trial = JR3K.trial_buffers(stokes)
+        JR3K.compute_trial_stress!(τ_trial, stokes, inv.(stokes.viscosity.η), rheology, phase_ratios, dt, nothing, 0)
         for _ in 1:80
-            @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
-                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
-                @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-                @tensor_center(stokes.τ_o), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-                stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                0.5, dt, 0.0, rheology, phase_ratios.center,
-                phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
-            )
+            foreach(JR3K.STRESS_PASSES_3D) do pass
+                @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
+                    pass,
+                    @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
+                    @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                    τ_trial,
+                    stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                    0.5, dt, 0.0, rheology, phase_ratios.center,
+                    phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
+                )
+            end
         end
         ηe = ηve(1.0, G0, dt)
         τy = C * cosd(ϕ)
@@ -402,15 +429,20 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         stokes.P .= 0.0
         λ, Pc = @zeros(ni...), @zeros(ni...)
         λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
+        τ_trial = JR3K.trial_buffers(stokes)
+        JR3K.compute_trial_stress!(τ_trial, stokes, inv.(stokes.viscosity.η), rheology, phase_ratios, dt, nothing, 0)
         for _ in 1:80
-            @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
-                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
-                @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-                @tensor_center(stokes.τ_o), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-                stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                0.5, dt, 0.0, rheology, phase_ratios.center,
-                phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
-            )
+            foreach(JR3K.STRESS_PASSES_3D) do pass
+                @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
+                    pass,
+                    @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
+                    @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                    τ_trial,
+                    stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                    0.5, dt, 0.0, rheology, phase_ratios.center,
+                    phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
+                )
+            end
         end
         ηe = ηve(1.0, G0, dt)
         τy = C * cosd(ϕ)
@@ -439,15 +471,20 @@ affine(a0, a) = (x, y, z) -> a0 + a[1] * x + a[2] * y + a[3] * z
         stokes.P .= 0.0
         λ, Pc = @zeros(ni...), @zeros(ni...)
         λv = (@zeros(size(stokes.τ.yz)...), @zeros(size(stokes.τ.xz)...), @zeros(size(stokes.τ.xy)...))
+        τ_trial = JR3K.trial_buffers(stokes)
+        JR3K.compute_trial_stress!(τ_trial, stokes, inv.(stokes.viscosity.η), rheology, phase_ratios, dt, nothing, 0)
         for _ in 1:80
-            @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
-                @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
-                @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
-                @tensor_center(stokes.τ_o), (stokes.τ_o.yz, stokes.τ_o.xz, stokes.τ_o.xy),
-                stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
-                0.5, dt, 0.0, rheology, phase_ratios.center,
-                phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
-            )
+            foreach(JR3K.STRESS_PASSES_3D) do pass
+                @parallel (@idx ni .+ 1) JR3K.update_stresses_center_vertex_ps!(
+                    pass,
+                    @strain(stokes), @plastic_strain(stokes), stokes.EII_pl, stokes.ε_vol_pl,
+                    @tensor_center(stokes.τ), (stokes.τ.yz, stokes.τ.xz, stokes.τ.xy),
+                    τ_trial,
+                    stokes.P, Pc, nothing, stokes.viscosity.η, λ, λv, stokes.τ.II, stokes.viscosity.η_vep,
+                    0.5, dt, 0.0, rheology, phase_ratios.center,
+                    phase_ratios.xy, phase_ratios.yz, phase_ratios.xz,
+                )
+            end
         end
         ηe = ηve(1.0, G0, dt)
         τy = C * cosd(ϕ)
@@ -751,6 +788,17 @@ end
         args = (; T = @zeros(ni_s .+ 2...), P = stokes.P, dt)
         quiet(() -> solve!(stokes, pt_stokes, grid, flow_bcs, ρg, rheo_ve, args, dt, igg; kwargs = kw))
         @test all(isapprox.(Array(stokes.τ.xx), 2 * ηve(η0, G0, dt) * εbg; rtol = 1.0e-6))
+
+        # dilatant yielding: the returned P carries the plastic overpressure K dt λ sinψ (#620)
+        pl = DruckerPrager_regularised(; C = 0.4, ϕ = 30.0, Ψ = 10.0, η_vp = 0.2)
+        rheo_pl = SetMaterialParams(;
+            Phase = 1, Density = ConstantDensity(; ρ = 0.0), Gravity = ConstantGravity(; g = 0.0),
+            CompositeRheology = CompositeRheology((visc, el, pl)), Elasticity = el,
+        )
+        stokes, flow_bcs = pure_shear_state(grid)
+        args = (; T = @zeros(ni_s .+ 2...), P = stokes.P, dt)
+        quiet(() -> solve!(stokes, pt_stokes, grid, flow_bcs, ρg, rheo_pl, args, dt, igg; kwargs = kw))
+        @test minimum(Array(stokes.P)) > 1.0e-3
     end
 
     finalize_global_grid(; finalize_MPI = true)

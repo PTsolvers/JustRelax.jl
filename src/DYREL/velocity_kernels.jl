@@ -171,7 +171,7 @@ function compute_∇V_strain_rate_RP!(
         ΔT,
         melt_fraction,
         dt,
-        do_strain_rate
+        do_strain_rate,
     )
     # NB: no vertex→center shear-strain interpolation here — ε.*_c is not read inside the DYREL
     # loop (stress reads ε.xy at vertices; τII viscosity reads τ.xy_c). The center strain arrays
@@ -198,7 +198,38 @@ end
         ΔT,
         melt_fraction,
         dt,
-        do_strain_rate
+        do_strain_rate,
+    ) where {T}
+    compute_∇V_strain_rate_RP_point!(
+        εxx, εyy, εxy, Vx, Vy, RP, P, P0, Q, ηb, _di_vertex, _di_vx, _di_vy, rheology,
+        phase_ratio, ΔT, melt_fraction, dt, do_strain_rate, i, j,
+    )
+    return nothing
+end
+
+# Body of `compute_∇V_strain_rate_RP!` at point (i, j), as a separate function so the kernel can be
+# evaluated, or differentiated, one point at a time.
+@inline function compute_∇V_strain_rate_RP_point!(
+        εxx::AbstractArray{T, 2},
+        εyy,
+        εxy,
+        Vx,
+        Vy,
+        RP,
+        P,
+        P0,
+        Q,
+        ηb,
+        _di_vertex,
+        _di_vx,
+        _di_vy,
+        rheology,
+        phase_ratio,
+        ΔT,
+        melt_fraction,
+        dt,
+        do_strain_rate,
+        i::Integer, j::Integer,
     ) where {T}
 
     third = T(1) / T(3)
@@ -368,6 +399,32 @@ end
         _di_vertex,
         dt,
         dirichlet,
+    ) where {T}
+    compute_PH_residual_V_point!(
+        Rx, Ry, Vx, Vy, P, ΔPψ, τxx, τyy, τxy, ρgx, ρgy, _di_center, _di_vertex, dt, dirichlet, i, j,
+    )
+    return nothing
+end
+
+# Body of `compute_PH_residual_V!` at point (i, j), as a separate function so the kernel can be
+# evaluated, or differentiated, one point at a time.
+@inline function compute_PH_residual_V_point!(
+        Rx::AbstractArray{T, 2},
+        Ry,
+        Vx,
+        Vy,
+        P,
+        ΔPψ,
+        τxx,
+        τyy,
+        τxy,
+        ρgx,
+        ρgy,
+        _di_center,
+        _di_vertex,
+        dt,
+        dirichlet,
+        i::Integer, j::Integer,
     ) where {T}
     # See the overload above: cell-centred fields wrap, the vertex field `τxy` does not.
     Base.@propagate_inbounds @inline av_xa(A) = _av_xa_wrap(A, i, j)

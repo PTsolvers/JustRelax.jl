@@ -135,7 +135,7 @@ Create the principal stress arrays for the Stokes solver in 2D or 3D with the ex
 - `σ2`: Second principal stress
 - `σ3`: Third principal stress (only in 3D). In 2D it is a placeholder array of size (2, 1, 1).
 """
-function PrincipalStress(::Type{CPUBackend}, ni::NTuple{N, Integer}) where {N}
+function PrincipalStress(::Type{ModuleBackend}, ni::NTuple{N, Integer}) where {N}
     return PrincipalStress(ni)
 end
 
@@ -192,9 +192,9 @@ Create the symmetric tensor arrays for the Stokes solver in 3D.
 - `xx_v`: xx component of the tensor at vertices
 - `yy_v`: yy component of the tensor at vertices
 - `zz_v`: zz component of the tensor at vertices
-- `xy`: xy component of the tensor at vertices
-- `yz`: yz component of the tensor at vertices
-- `xz`: xz component of the tensor at vertices
+- `xy`: xy component of the tensor on the cell edges parallel to z, `(nx + 1, ny + 1, nz)`
+- `yz`: yz component of the tensor on the cell edges parallel to x, `(nx, ny + 1, nz + 1)`
+- `xz`: xz component of the tensor on the cell edges parallel to y, `(nx + 1, ny, nz + 1)`
 - `yz_c`: yz component of the tensor at cell centers
 - `xz_c`: xz component of the tensor at cell centers
 - `xy_c`: xy component of the tensor at cell centers
@@ -265,12 +265,12 @@ Residual(nx::Integer, ny::Integer) = Residual((nx, ny), (false, false))
 Residual(nx::Integer, ny::Integer, nz::Integer) = Residual((nx, ny, nz), (false, false, false))
 
 ## StokesArrays type
-function StokesArrays(::Type{CPUBackend}, ni::NTuple{N, Integer}) where {N}
+function StokesArrays(::Type{ModuleBackend}, ni::NTuple{N, Integer}) where {N}
     return StokesArrays(ni)
 end
 
 function StokesArrays(
-        ::Type{CPUBackend}, ni::NTuple{N, Integer}, bcs::AbstractFlowBoundaryConditions
+        ::Type{ModuleBackend}, ni::NTuple{N, Integer}, bcs::AbstractFlowBoundaryConditions
     ) where {N}
     return StokesArrays(ni, bcs)
 end

@@ -48,36 +48,36 @@ where $A$ material specific parameter, $n$ is the stress powerlaw exponent, $p$ 
 
 ## Elastic stress
 
-The elastic stress is rotated on the particles level, and it is done using Euler-Rodrigues rotation method, with the following steps:
+The elastic stress is rotated on the particles with the vorticity $\boldsymbol{\omega} = \nabla \times \boldsymbol{v}$ of the current velocity field (GeoParams.jl `rotate_elastic_stress2D` and `rotate_elastic_stress3D`). `stokes.ω` stores half the curl: `yz` holds $\frac{1}{2}\left(\partial v_z/\partial y - \partial v_y/\partial z\right)$, `xz` holds $\frac{1}{2}\left(\partial v_x/\partial z - \partial v_z/\partial x\right)$ and `xy` holds $\frac{1}{2}\left(\partial v_y/\partial x - \partial v_x/\partial y\right)$. Over a time step the material rotates by the angle $\theta$ about the unit axis $\boldsymbol{n}$:
 
-1. Compute unit rotation axis
 $\begin{align}
-    \alpha = \sqrt{\boldsymbol{\omega} \cdot \boldsymbol{u}} \\
-    \boldsymbol{n} = \alpha \boldsymbol{I} \frac{1}{\boldsymbol{\omega}}
+    \theta = \frac{\Delta t \, \lVert\boldsymbol{\omega}\rVert}{2}, \qquad
+    \boldsymbol{n} = \frac{\boldsymbol{\omega}}{\lVert\boldsymbol{\omega}\rVert}
 \end{align}$
 
-where $\boldsymbol{u}$ is a unit vector of length $\mathbb{R}^n$.
-
-2. Integrate rotation angle
+In 3D, the Euler–Rodrigues rotation matrix is
 
 $\begin{align}
-    \theta = \frac{\alpha}{2\Delta t}
-\end{align}$
-
-3. Euler-Rodrigues rotation matrix
-$\begin{align}
-    \boldsymbol{c} = \boldsymbol{n}\sin{\theta} \\
-    \boldsymbol{R_1} =
+    \boldsymbol{R} = \cos{\theta}\,\boldsymbol{I} + \sin{\theta}
     \begin{bmatrix}
-        \cos{\theta}\sin{\theta} & -c_3 &  c_2 \\
-        c_3 &  \cos{\theta}\sin{\theta}  & -c_1 \\
-       -c_2 &  c_1 &  \cos{\theta}\sin{\theta} \\
-    \end{bmatrix} \\
-    \boldsymbol{R_2} = (1-\cos{\theta}) \boldsymbol{n} \boldsymbol{n}^T \\
-    \boldsymbol{R}=\boldsymbol{R_1}+\boldsymbol{R_2}
+        0 & -n_3 & n_2 \\
+        n_3 & 0 & -n_1 \\
+       -n_2 & n_1 & 0 \\
+    \end{bmatrix}
+    + (1-\cos{\theta})\, \boldsymbol{n} \boldsymbol{n}^T
 \end{align}$
 
-4. Rotate stress tensor
+and the stress is left unchanged where $\boldsymbol{\omega} = 0$. In 2D the rotation is about the out-of-plane axis, with $\theta = \frac{\Delta t}{2}\left(\frac{\partial v_y}{\partial x} - \frac{\partial v_x}{\partial y}\right)$ and
+
+$\begin{align}
+    \boldsymbol{R} =
+    \begin{bmatrix}
+        \cos{\theta} & -\sin{\theta} \\
+        \sin{\theta} & \cos{\theta} \\
+    \end{bmatrix}
+\end{align}$
+
+In both cases the rotated stress is
 
 $\begin{align}
     \boldsymbol{\tau}^{\star}=\boldsymbol{R}\boldsymbol{\tau}\boldsymbol{R}^T
@@ -94,8 +94,11 @@ F = \tau_{II} - \left( P \sin{\phi} + C \cos{\phi} + \dot\lambda \eta_{\text{reg
 where $\eta_{\text{reg}}$ is a regularization term and
 
 $\begin{align}
-\dot\lambda = \frac{F^{\text{trial}}}{\eta + \eta_{\text{reg}} + K \Delta t \sin{\psi}\sin{\phi}}
+\dot\lambda = \frac{F^{\text{trial}}}{\eta_{ve} + \eta_{\text{reg}} + K \Delta t \sin{\psi}\sin{\phi}}, \qquad
+\eta_{ve} = \frac{\eta}{1 + \eta/(G\Delta t)}
 \end{align}$
+
+where $F^{\text{trial}}$ is the yield function of the visco-elastic trial stress, $\eta_{ve}$ the visco-elastic viscosity and $K$ the bulk modulus; the volumetric term vanishes for incompressible materials.
 
 For this yield function, the pseudo-transient iterations resolve the non-linearity of $\dot\lambda$, so no local Newton solve with $\frac{\partial F}{\partial \dot\lambda}$ is needed.
 
@@ -247,6 +250,8 @@ rheology = (
 )
 ```
 
+Where several phases share a cell, vertex or edge, the viscosity is the harmonic mean of the phase viscosities weighted by their phase ratios $r_p$; every other material parameter (shear modulus, thermal expansivity, density, shear-heating efficiency) is the arithmetic mean $\sum_p r_p\, x_p$. The visco-elastic trial stress therefore uses $G = \sum_p r_p G_p$, which is infinite as soon as a phase without elasticity is present. The APT and DYREL solvers apply the plastic return once per phase to that common trial stress, each phase with its own plastic law and bulk modulus, and weight the results (plastic multiplier, plastic strain rate, pressure correction) by $r_p$.
+
 ### Computing the effective viscosity
 
 The effective viscosity is computed internally during the Stokes solver. However, it can also be computed externally with the `compute_viscosity!` function as follows:
@@ -277,7 +282,7 @@ pτ = StressParticles(particles)
 
 3. During time stepping:
 ```julia
-# 1. interpolate stress back to the grid
+# 1. interpolate stress back to the grid (variational runs pass the RockRatio: stress2grid!(stokes, pτ, particles, ϕ))
 stress2grid!(stokes, pτ, particles)
 # 2. solve Stokes equations....
 #
@@ -300,4 +305,4 @@ inject_particles_phase!(
 )
 ```
 
-Note that `rotate_stress!` rotates the stress tensor using the Euler-Rodrigues rotation matrix.
+`rotate_stress!` adds to each particle the change of the grid stress since `stress2grid!`, then rotates it as described in [Elastic stress](@ref).

@@ -74,29 +74,10 @@ be given in radians.
 such as `Array` or a backend-specific array type. The tuple form uses `Array`.
 """
 function GeometryAnnulus(TA::Type{A}, xvi::Vararg{T, nDim}) where {nDim, A <: AbstractArray, T <: AbstractVector}
-    ni = length.(xvi) .- 1
-    xci = ntuple(Val(nDim)) do i
-        @views @. (xvi[i][1:(end - 1)] + xvi[i][2:end]) / 2
-    end
-    lims = extrema.(xvi)
-    li = ntuple(i -> lims[i][2] - lims[i][1], Val(nDim))
-    # `max_li` is the largest coordinate extent, as for Cartesian geometry.
-    # The annular area is not a useful length scale here (and would make the
-    # value depend on the product of unrelated coordinate units).
-    max_li = max(li...)
-    origin = ntuple(i -> lims[i][1], Val(nDim))
-    di_vertex = diff.(xvi)
-    di_center = diff.(xci)
-    xi_vel_cpu = velocity_grids(xci, xvi, di_center)
-    xi_vel = ntuple(i -> TA.(xi_vel_cpu[i]), Val(nDim))
-    di_vel = ntuple(i -> diff.(xi_vel[i]), Val(nDim))
-    di = (; center = TA.(di_center), vertex = TA.(di_vertex), velocity = di_vel)
-    _di = (;
-        center = map(x -> inv.(x), di.center),
-        vertex = map(x -> inv.(x), di.vertex),
-        velocity = map(x -> map(y -> inv.(y), x), di.velocity),
+    g = _geometry_from_vertices(TA, xvi...)
+    return GeometryAnnulus{nDim, eltype(g.xi_vel[1]), typeof(g.di), Float64}(
+        g.ni, g.li, g.origin, g.max_li, g.di, g._di, g.xci, g.xvi, g.xi_vel
     )
-    return GeometryAnnulus{nDim, eltype(xi_vel[1]), typeof(di), Float64}(ni, li, origin, max_li, di, _di, TA.(xci), TA.(xvi), xi_vel)
 end
 
 GeometryAnnulus(xvi::NTuple{nDim, T}) where {nDim, T <: AbstractVector} = GeometryAnnulus(Array, xvi...)

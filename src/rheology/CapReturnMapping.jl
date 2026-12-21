@@ -228,19 +228,20 @@ end
 # Shared by PT (η = viscosity*dτ_r) and DYREL (η = Maxwell viscosity).
 # Keep the analytical, relaxed Drucker-Prager correction for non-cap materials.
 # Yield and flow are evaluated at the effective pressure `P - Pf`; `P` itself stays total.
+# A tensile cap is evaluated at `P_trial`, see `trial_pressure!`.
 # With `cap_mode = Val(:trial)` a tensile-cap phase is only checked at the trial state: a
 # yielding (or non-finite) trial returns `λ = NaN`, so the caller can redo that point with
 # `Val(:full)`. A non-yielding trial gives exactly the `Val(:full)` result.
-@inline function plastic_correction(rheology, phase, τtrial::NTuple{N, T}, P, EII, η, Kdt, ηvp, λold, relλ, is_pl; Pf = zero(P), cap_mode = Val(:full)) where {N, T}
+@inline function plastic_correction(rheology, phase, τtrial::NTuple{N, T}, P, EII, η, Kdt, ηvp, λold, relλ, is_pl; Pf = zero(P), cap_mode = Val(:full), P_trial = P) where {N, T}
     s = second_invariant(τtrial)
     if has_tensile_cap(rheology, phase) && cap_mode isa Val{:trial}
-        F_trial, Aτ_trial, Ap_trial = cap_invariants(rheology, phase, cap_geometry(rheology, phase, EII), s, P, EII, Pf)
+        F_trial, Aτ_trial, Ap_trial = cap_invariants(rheology, phase, cap_geometry(rheology, phase, EII), s, P_trial, EII, Pf)
         trial_direction = iszero(s) ? zero(T) : Aτ_trial / s
         g_trial = ntuple(i -> trial_direction * τtrial[i], Val(N))
         return F_trial <= 0 ? zero(T) : T(NaN), g_trial, -Ap_trial
     elseif has_tensile_cap(rheology, phase)
         geometry = cap_geometry(rheology, phase, EII)
-        x, converged = cap_return_mapping(rheology, phase, geometry, s, P, EII, η, Kdt, ηvp; Pf)
+        x, converged = cap_return_mapping(rheology, phase, geometry, s, P_trial, EII, η, Kdt, ηvp; Pf)
         _, Aτ, Ap = cap_invariants(rheology, phase, geometry, x[1], x[2], EII, Pf)
         direction = iszero(s) ? zero(T) : Aτ / s
         g = ntuple(i -> direction * τtrial[i], Val(N))
@@ -264,4 +265,56 @@ end
     volume = isinf(Kdt) || beyond_apex ? zero(T) : Kdt * Fp * Qp
     λ = (1 - relλ) * λold + relλ * F / (η + ηvp + volume)
     return λ, g, Qp
+end
+
+# Return of the trial stress `τij` by the plastic law of the single phase `rheology` (none:
+# λ = 0) with bulk modulus `Kb`. Returns λ, the plastic strain rate λ ∂Q/∂τ, the volumetric
+# plastic strain rate -λ ∂Q/∂P and the pressure correction -λ ∂Q/∂P Kb dt (zero for Kb = Inf).
+# `λold`, `relλ` and the keywords as in `plastic_correction`. DYREL and APT return their trial
+# stress once per phase through this function.
+@inline function phase_plastic_return(rheology, τij::NTuple{N, T}, P, EII, η_ve, Kb, dt, λold, relλ; Pf = zero(P), cap_mode = Val(:full), P_trial = P) where {N, T}
+    ispl, _, _, _, _, η_reg = plastic_params(rheology, EII)
+    λ, dQdτ, dQdP = plastic_correction(
+        (rheology,), 1, τij, P, EII, η_ve, Kb * dt, η_reg, λold, relλ, ispl; Pf, cap_mode, P_trial
+    )
+    εij_pl, ΔPψ = if iszero(λ)
+        ntuple(_ -> zero(T), Val(N)), zero(T)
+    else
+        (@. λ * dQdτ), (iszero(dQdP) || isinf(Kb) ? zero(T) : -λ * dQdP * Kb * dt)
+    end
+    return λ, εij_pl, -λ * dQdP, ΔPψ
+end
+
+# APT return of the trial stress `τij` at a point with phase ratios `ratio`: the phase-ratio
+# weighted sum of `phase_plastic_return` of every phase, as in DYREL. The stored multiplier
+# `λold` relaxes with `relλ` toward the sum Λ = Σ r_p λ_p of the phases without a tensile cap
+# (a cap phase returns its converged λ_p unrelaxed, see `plastic_correction`), and their plastic
+# strain rate, volumetric strain rate and pressure correction scale with the relaxed share
+# λ_relaxed / Λ, which is one at the fixed point. Returns (λ, ε_pl, ε_vol_pl, ΔPψ).
+@generated function plastic_return_APT(rheology::NTuple{N, Any}, ratio, τij::NTuple{M, T}, P, EII, η_ve, dt, λold, relλ; Pf = zero(P)) where {N, M, T}
+    return quote
+        @inline
+        z = zero(T)
+        zt = Base.@ntuple $M _ -> z
+        # c: phases with a tensile cap; a: the others
+        λc, εc, vc, ΔPc = z, zt, z, z
+        λa, εa, va, ΔPa = z, zt, z, z
+        Base.@nexprs $N p -> begin
+            r = ratio[p]
+            if !iszero(r)
+                λ_p, ε_p, v_p, ΔP_p = phase_plastic_return(
+                    rheology[p], τij, P, EII, η_ve, get_bulk_modulus(rheology[p]), dt, z, one(T); Pf
+                )
+                if has_tensile_cap(rheology[p].CompositeRheology[1].elements)
+                    λc, εc, vc, ΔPc = muladd(r, λ_p, λc), _muladd_ntuple(r, ε_p, εc), muladd(r, v_p, vc), muladd(r, ΔP_p, ΔPc)
+                else
+                    λa, εa, va, ΔPa = muladd(r, λ_p, λa), _muladd_ntuple(r, ε_p, εa), muladd(r, v_p, va), muladd(r, ΔP_p, ΔPa)
+                end
+            end
+        end
+        # a share driven negative by a growing cap multiplier would reverse the plastic flow
+        λa_relaxed = iszero(λa) ? z : max((1 - relλ) * (λold - λc) + relλ * λa, z)
+        s = iszero(λa) ? z : λa_relaxed / λa
+        return λc + λa_relaxed, _muladd_ntuple(s, εa, εc), muladd(s, va, vc), muladd(s, ΔPa, ΔPc)
+    end
 end

@@ -239,9 +239,10 @@ end
 end
 
 # PT stress update on the same mixed grid, one pseudo-time step from rest. Elastic: the old stress
-# relaxes through the rock's shear modulus; the air's missing elasticity (G = Inf) would freeze it.
-# Plastic: a stress below the rock's yield stress stays elastic; mixed in, the air enters the
-# phase-weighted yield function with F = τII, i.e. as a phase without strength.
+# relaxes through the rock's shear modulus; mixed in, the air (G = Inf) makes the arithmetic phase
+# mean of the shear modulus infinite, so the trial stress has no elastic part. Plastic: a trial stress below the rock's
+# yield stress stays elastic; above it, the rock returns it alone, and mixed in, the air has no plastic
+# law and weights the rock's multiplier by the rock fraction.
 @testset "Variational PT stress update excludes air" begin
     ni = (4, 4)
     dt, θ_dτ = 0.5, 1.0
@@ -260,29 +261,40 @@ end
         stokes.ε.xx .= ε0
         stokes.ε.yy .= -ε0
         λ = zeros(ni)
-        (; ε, ε_pl, τ, τ_o) = stokes
-        @parallel (@idx ni .+ 1) JustRelax2D.update_stresses_center_vertex!(
-            (ε.xx, ε.yy, ε.xy), (ε_pl.xx, ε_pl.yy, ε_pl.xy), stokes.EII_pl, stokes.ε_vol_pl,
-            (τ.xx, τ.yy, τ.xy_c), (τ.xy,), (τ_o.xx, τ_o.yy, τ_o.xy_c), (τ_o.xy,),
-            stokes.P, stokes.P, nothing, stokes.viscosity.η, λ, zeros(ni .+ 1), τ.II, stokes.viscosity.η_vep,
-            1.0, dt, θ_dτ, (rock, air), phase_ratios.center, phase_ratios.vertex, ϕ, air_phase,
-        )
+        (; ε, ε_pl, τ) = stokes
+        τ_trial = JustRelax2D.trial_buffers(stokes)
+        JustRelax2D.compute_trial_stress!(τ_trial, stokes, stokes.viscosity.ηv, (rock, air), phase_ratios, dt, ϕ, air_phase)
+        foreach(JustRelax2D.STRESS_PASSES_2D) do pass
+            @parallel (@idx ni .+ 1) JustRelax2D.update_stresses_center_vertex!(
+                pass,
+                (ε.xx, ε.yy, ε.xy), (ε_pl.xx, ε_pl.yy, ε_pl.xy), stokes.EII_pl, stokes.ε_vol_pl,
+                (τ.xx, τ.yy, τ.xy_c), (τ.xx_v, τ.yy_v, τ.xy), τ_trial,
+                stokes.P, stokes.P, nothing, stokes.viscosity.η, stokes.viscosity.ηv, λ, zeros(ni .+ 1), τ.II, stokes.viscosity.η_vep,
+                1.0, dt, θ_dτ, (rock, air), phase_ratios.center, phase_ratios.vertex, ϕ, air_phase,
+            )
+        end
         return copy(τ.xx), λ
     end
 
-    # τ = dτ_r η τ_old / (G dt), with dτ_r = 1 / (θ_dτ + η / (G dt) + 1) = 1/4 for G = 1
+    # τ = dτ_r (1 + a) T with the trial stress T = 2 η_ve τ_old / (2 Ḡ dt), Ḡ = Σ r_p G_p,
+    # η_ve = η / (1 + a), a = η / (Ḡ dt) and dτ_r = 1 / (θ_dτ + a + 1).
+    # Rock alone (Ḡ = 1, η_ve = 1/3): T = 2/3, a = 2, dτ_r = 1/4, τ = 1/2. Half air: Ḡ = Inf, T = 0.
     el = ConstantElasticity(; G = 1.0, Kb = 4.0)
     elastic = SetMaterialParams(; Phase = 1, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el)), Elasticity = el)
     @test all(≈(0.5), first(pt_stress(elastic, 2; τ_old = 1.0)))
     @test all(iszero, first(pt_stress(elastic, 0; τ_old = 1.0)))
 
-    # trial τII = 0.6, below the rock's yield stress C cos ϕ ≈ 0.87
+    # trial τII = 2 η ε0 = 0.6, below the rock's yield stress C cos ϕ ≈ 0.87
     pl = DruckerPrager_regularised(; C = 1.0, ϕ = 30.0, η_vp = 1.0e-3, Ψ = 0.0)
     plastic = SetMaterialParams(; Phase = 1, CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), pl)))
-    τxx, λ = pt_stress(plastic, 2; ε0 = 0.6)
+    τxx, λ = pt_stress(plastic, 2; ε0 = 0.3)
     @test all(iszero, λ)
-    @test all(≈(0.6), τxx)
-    @test all(>(0), last(pt_stress(plastic, 0; ε0 = 0.6)))
+    @test all(≈(0.3), τxx)
+    @test all(iszero, last(pt_stress(plastic, 0; ε0 = 0.3)))
+    # trial τII = 1.2: λ_rock = (τII - C cos ϕ) / (η + η_vp); half air: λ = λ_rock / 2
+    λ_rock = (1.2 - cosd(30)) / (1 + 1.0e-3)
+    @test all(≈(λ_rock), last(pt_stress(plastic, 2; ε0 = 0.6)))
+    @test all(≈(λ_rock / 2), last(pt_stress(plastic, 0; ε0 = 0.6)))
 end
 
 @testset "Variational DYREL volumetric mode needs a closed domain" begin

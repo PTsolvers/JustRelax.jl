@@ -55,7 +55,7 @@ function init_phases!(phase_ratios, xci, xvi, circle)
 end
 
 # MAIN SCRIPT --------------------------------------------------------------------
-function ShearBand2D_DPCap_DYREL()
+function ShearBand2D_DPCap_DYREL(; variational = false)
     n = 32
     nx = ny = n
     init_mpi = JustRelax.MPI.Initialized() ? false : true
@@ -137,19 +137,30 @@ function ShearBand2D_DPCap_DYREL()
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
 
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-6)
+    # the variational solver takes a rock ratio, here without air
+    rock = if variational
+        ϕ_rock = RockRatio(backend, ni)
+        update_rock_ratio!(ϕ_rock, phase_ratios, 0)
+        (ϕ_rock,)
+    else
+        ()
+    end
+    solver! = variational ? solve_VariationalDYREL! : solve_DYREL!
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, rock..., grid.di, dt; ϵ = 1.0e-6)
 
     t, it = 0.0, 0
     local iters
+    total_iter = 0
 
     # ~25 Maxwell-time steps are needed before τII reaches the yield envelope
     while it < 10
-        iters = solve_DYREL!(
+        iters = solver!(
             stokes,
             ρg,
             dyrel,
             flow_bcs,
             phase_ratios,
+            rock...,
             rheology,
             args,
             grid,
@@ -168,6 +179,7 @@ function ShearBand2D_DPCap_DYREL()
                 viscosity_cutoff = (-Inf, Inf),
             )
         )
+        total_iter += iters.iter
         tensor_invariant!(stokes.ε)
         tensor_invariant!(stokes.ε_pl)
         tensor_invariant!(stokes.τ)
@@ -176,10 +188,10 @@ function ShearBand2D_DPCap_DYREL()
         t += dt
     end
 
-    finalize_global_grid(; finalize_MPI = true)
+    finalize_global_grid(; finalize_MPI = false)
 
     return (;
-        iters,
+        iters, total_iter,
         τII_max = maximum(Array(stokes.τ.II)),
         ε_pl_max = maximum(Array(stokes.ε_pl.II)),
         Pmin = minimum(Array(stokes.P)),
@@ -189,12 +201,14 @@ function ShearBand2D_DPCap_DYREL()
     )
 end
 
-@testset "ShearBand2D_DPCap_DYREL" begin
+@testset "ShearBand2D_DPCap_DYREL (variational = $variational)" for variational in (false, true)
     @suppress begin
-        out = ShearBand2D_DPCap_DYREL()
+        out = ShearBand2D_DPCap_DYREL(; variational)
 
         # Outer (Powell–Hestenes) loop reached the requested tolerance
         @test out.iters.converged
+        # with the cap evaluated at the pressure of the previous pass this takes about 14000
+        @test out.total_iter < 4000
         @test isfinite(out.τII_max)
         @test out.τII_max < 2.0
         @test out.ε_pl_max > 0.0

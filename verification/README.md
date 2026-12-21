@@ -112,7 +112,12 @@ helper to a stencil size (2, 4 or 8 cells).
 contrasts of up to 10⁹, with their exact means to `test/fixtures/lean_averages.tsv`.
 `test/helpers_lean_averages.jl` tiles each stencil periodically so every 2D and 3D helper
 of that stencil size sees exactly those values, and compares in `Float32` and `Float64` with
-a relative tolerance of `4 n eps`.
+a relative tolerance of `4 n eps`. The four-cell stencils also check the edge viscosities
+`harm_clamped`, `harm_clamped_*` and, bitwise, `harm_inv_clamped_*` of
+`src/stokes/StressKernels.jl`. The `valid-*` rows hold four-cell stencils with a validity mask
+and `avValid` (`TrialStress.lean`); the helper compares them with `av_valid`,
+`av_valid_yz`, `av_valid_xz` and `av_valid_xy` on a `RockRatio` whose masked cells have zero
+rock fraction.
 
 ## Wall ghosts and plane strain
 
@@ -182,7 +187,40 @@ multiplier has the single fixed point `F / (dτ_r η + η_reg + volume)` (`fixed
 nonnegative (`relaxed_nonneg`). There the corrected stress exceeds the yield stress by exactly
 `(η_reg + volume) λ` (`consistency`) and keeps the trial direction (`no_overshoot`); it reaches
 zero stress only when `τy = η_reg + volume = 0`. `test_stokes_kernels2D` checks both the
-unregularized and the regularized fixed point.
+unregularized and the regularized fixed point. The theorems hold for any positive `dτ_r η`, so they
+also cover `plastic_correction` (`src/rheology/CapReturnMapping.jl`), which the stress kernels
+call with `η_ve` in its place; `TrialStress.lean` applies them to the trial stress.
+
+## Trial stresses
+
+`TrialStress.lean` models the trial stresses of the stress kernels: `visco_elastic`,
+`visco_elastic_trial`, `trial_stress`, `trial_viscosity`, `_av_valid`
+(`src/rheology/StressUpdate.jl`), the APT relaxation of `update_stresses_center_vertex_ps!` and
+`edge_stress_APT!`, the edge viscosities `harm_clamped_*`, `harm_inv_clamped_*`
+(`src/stokes/StressKernels.jl`), and the owner dissipation of `compute_shear_heating!`
+(`src/thermal_diffusion/ShearHeating.jl`), with `g = inv(G dt)` as the Julia code takes it. A
+mixed point has one trial: the viscosity `η` of the location (a harmonic phase mean) and the
+arithmetic phase mean `Ḡ` of the shear modulus.
+
+| Theorem | Guarantee |
+| --- | --- |
+| `ηve_pos`, `ηve_le`, `ηve_zero`, `ηve_le_Gdt`, `ηve_series` | `0 < η_ve ≤ η`, `η_ve ≤ G dt`, `η_ve = η` for `G = ∞`; `η_ve = η G dt / (η + G dt)` (`ηve_eq_airPhase`: the Gershgorin `ηve`). |
+| `η_sub_ηve`, `Gdt_sub_ηve` | The distances to the viscous and elastic limits, `η² / (η + G dt)` and `(G dt)² / (η + G dt)`. |
+| `trialViscosity_single`, `trialViscosity_nonneg` | `η / η_ve - 1 = η / (G dt)`; the `a = η inv(Ḡ dt)` of `trial_viscosity`, with `Ḡ = Gmix`, is nonnegative for nonnegative fractions and moduli. |
+| `ηve_concave` | `η_ve` is concave in `G dt`: the `η_ve` of `Ḡ`, which the stress kernels and the Gershgorin `_ηve` share, is at least the mean of the phase values `η_ve,p`. |
+| `aptStep_sub_target`, `aptFactor_mem`, `aptStep_fixed_iff`, `aptStep_iterate` | For `θ ≥ 0`, `a > -1` and fixed `ε_pl`, the APT step contracts toward `T - 2 (η / (1 + a)) ε_pl` by `θ / (θ + a + 1) < 1`; that target is its only fixed point, for every `θ`. |
+| `aptTarget_trialViscosity`, `aptTarget_viscosityRatio` | With `a = η inv(Ḡ dt)` from `trial_viscosity` (equivalently `η / η_ve - 1`), the target is the return `T - 2 η_ve ε_pl`. |
+| `owner_mean_uniform`, `reader_minus_owner` | The mean of four equal owners is the owner trial; a reader that multiplies the owners' strain rate by its own `η_ve,c` is off by `2 ε (η_ve,c - η_ve,w)`. |
+| `readerRatio_eq`, `readerRatio_strictMono`, `readerRatio_bounds`, `reader_stress_Gdt` | For a reader with a longer Maxwell time than its owners, the ratio of the two rules grows strictly with `dt` from `G_c / G_w` toward `η_c / η_w`, and the reader's stress lies in `[G_c dt ε, 2 G_c dt ε]` while `G_c dt ≤ η_c`. |
+| `avValid_all`, `avValid_none`, `avValid_eq_arith`, `avValid_bounds` | `_av_valid` is the plain four-cell mean when all cells are valid, zero when none is, and otherwise the mean of the valid cells, bounded by their extremes. |
+| `zeroFill_mean` | A mean over four owners with zero at the masked ones is `n/4` times the mean of the `n` valid ones. |
+| `dp_return` | With `λ = (T_II - C) / (η_ve + η_reg)` and `∂Q/∂τ = T / (2 T_II)`, for any positively homogeneous invariant: `τ_II = T_II - η_ve λ` and `F(τ) = η_reg λ ≥ 0`, zero for `η_reg = 0`. |
+| `nonowner_trial_eq`, `nonowner_return_eq` | In a uniform field the trial tensor of a non-owner is the owner's, so any return mapping gives the same result at both. |
+| `mixed_trial`, `mixed_equal_cohesion`, `mixed_cohesion_contrast` | The mixed-phase yielding cases of `test/test_trial_stress_contrast.jl` in exact rationals, each phase returning the common trial with its own cohesion: `Ḡ = 5/8`, `η_ve = 5/13`, `T = 20/13`; with `C = 3/5`, `λ = 61/25`, `τ = 3/5` (`η_vp = 0`) and `122/115`, `26/23` (`η_vp = 1/2`); with `C = (3/5, 9/5)`, `61/50`, `139/130` and `61/115`, `399/299`. |
+| `averaged_parameters_differ` | A model the code does not use, one return with the phase-mean cohesion, ends `17/299` higher at `η_vp = 1/2`. |
+| `owner_dissipation`, `owner_dissipation_nonneg`, `shearTerm_nonneg` | An owner whose stress satisfies `τ = T - 2 η_ve ε_pl` dissipates `2 τ (ε - ε_el) = τ²/η + 2 τ ε_pl`, nonnegative when `τ ε_pl ≥ 0`, and so does the mean over the owners. |
+| `contrast_shear_heating`, `uniform_shear_heating` | The cases of `test/test_shear_heating.jl`: across a viscosity contrast the owner mean is `109/50` while the product of means is `-97/50`; uniform viscous fields heat by `39/4` (2D) and `24` (3D). |
+| `harm4_eq_harmInv4`, `harm4_eq_harm`, `harm4_bounds` | The edge viscosity from values and from stored reciprocals is the same harmonic mean, between the minimum and the arithmetic mean. Bitwise equality in floating point is not proved. |
 
 ## Tensile cap
 

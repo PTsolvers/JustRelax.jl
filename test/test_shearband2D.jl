@@ -195,9 +195,9 @@ end
     @suppress begin
         iters, τII, sol, extrema_τII = ShearBand2D()
         @test iters.err_evo1[end] < 1.0e-6
-        @test extrema_τII[1] ≈ 1.5128689768248313 atol = 1.0e-3
-        @test extrema_τII[2] ≈ 1.6415759440014273 atol = 1.0e-3
-        @test τII[end] ≈ 1.6376258215356436 atol = 1.0e-4
+        @test extrema_τII[1] ≈ 1.5121640035887651 atol = 1.0e-3
+        @test extrema_τII[2] ≈ 1.6419684740347438 atol = 1.0e-3
+        @test τII[end] ≈ 1.637387813257013 atol = 1.0e-4
         @test sol[end] ≈ 1.8358 atol = 1.0e-4
     end
 end

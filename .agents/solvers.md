@@ -59,14 +59,18 @@ One iteration, in order:
 2. pressure update — compressibility-penalized PT step (`src/stokes/PressureKernels.jl`).
 3. strain rates, then the visco-elastic stress update with the Maxwell model and the
    Powell–Hestenes plastic multiplier `λ` (`src/stokes/StressKernels.jl`,
-   `src/rheology/StressUpdate.jl`).
+   `src/rheology/StressUpdate.jl`): the trial stress of each location's owned components,
+   a halo exchange of its shear entries, then the return mapping on the trial tensor at
+   centers and at vertices or edges (convention in [maths.md](maths.md#governing-balances-and-constitutive-state)).
 4. viscosity update from `rheology` + `phase_ratios`, clamped by `viscosity_cutoff` and
    relaxed by `viscosity_relaxation`.
 5. velocity update from the momentum residual, scaled by the local PT viscosity `ηdτ/ητ`
    (`src/stokes/VelocityKernels.jl`), then `flow_bcs!` and `update_halo!`.
 
 `ητ` is the local-maxima-smoothed preconditioner built by `compute_maxloc!`; it is
-halo-exchanged once before the loop and after each viscosity update.
+halo-exchanged once before the loop and after each viscosity update. In 2D APT it also bounds
+the vertex viscosity `ηv` at each cell's corners (valid corners only with a `RockRatio`), which
+the stress update uses and which can exceed every neighboring center `η`.
 
 Convergence is checked every `nout` iterations on
 
@@ -140,6 +144,7 @@ The loop is two-level: an outer Powell–Hestenes loop on the pressure/plastic m
 loop on velocity (`iterMax_DR`, `λ_relaxation_DR`, `rel_drop`), with `total_iterMax`
 bounding the sum. `verbose_PH` and `verbose_DR` control the two progress streams
 separately. `linear_viscosity = true` skips the non-linear viscosity update.
+Each solve allocates the trial-stress scratch arrays once (`trial_buffers(stokes)`).
 
 ## `heatdiffusion_PT!` — pseudo-transient thermal diffusion
 

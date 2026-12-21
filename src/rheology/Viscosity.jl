@@ -360,7 +360,17 @@ end
 @parallel_indices (I...) function compute_viscosity_kernel!(
         η, ν, ratios_center, Axx, Ayy, Axyv, args, rheology, air_phase::Integer, cutoff, fn_viscosity::F1, fn_args::F2
     ) where {F1, F2}
+    compute_viscosity_kernel_point!(
+        η, ν, ratios_center, Axx, Ayy, Axyv, args, rheology, air_phase, cutoff,
+        fn_viscosity, fn_args, I...,
+    )
+    return nothing
+end
 
+@inline function compute_viscosity_kernel_point!(
+        η, ν, ratios_center, Axx, Ayy, Axyv, args, rheology, air_phase::Integer,
+        cutoff, fn_viscosity::F1, fn_args::F2, I::Vararg{Integer, 2},
+    ) where {F1, F2}
     @inbounds begin
         # cache
         A = Axx[I...], Ayy[I...], Axyv[I...]

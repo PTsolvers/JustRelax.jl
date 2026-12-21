@@ -62,7 +62,9 @@ end
 
 Apply no-slip, free-slip, and periodic flow boundary conditions to staggered
 velocity or displacement arrays. The array form accepts the boundary-condition
-object first; the `stokes` form accepts it second. Boundary updates are executed
+object first; the `stokes` form accepts it second. With
+`DisplacementBoundaryConditions` the `stokes` form updates both the displacement and
+the velocity. Boundary updates are executed
 through ParallelStencil kernels on the selected backend.
 
 The three conditions are applied in the order no-slip, free-slip, periodic, so a
@@ -77,7 +79,9 @@ function flow_bcs!(::ModuleTrait, stokes, bcs::VelocityBoundaryConditions)
     return _flow_bcs!(bcs, @velocity(stokes))
 end
 
+# The conditions are homogeneous, so `V = U / dt` obeys them whenever `U` does.
 function flow_bcs!(::ModuleTrait, stokes, bcs::DisplacementBoundaryConditions)
+    _flow_bcs!(bcs, @velocity(stokes))
     return _flow_bcs!(bcs, @displacement(stokes))
 end
 

@@ -38,7 +38,7 @@ module JustRelax2D
     export solve_DYREL!, solve_VariationalDYREL!, DYREL
 
     include("variational_stokes/Stokes2D.jl")
-    export solve_VariationalStokes!
+    export solve_VariationalStokes!, solve_VariationalStokes_displacement!
 
 end
 

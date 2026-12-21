@@ -43,6 +43,8 @@ function _solve_VariationalDYREL!(
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
     reject_free_surface_bcs(flow_bcs, "solve_VariationalDYREL!")
     check_velocity_dirichlet(flow_bcs, @velocity(stokes))
+    # the iteration runs on the velocity; `U = V * dt` scales it without changing any iterate
+    displacement2velocity!(stokes, dt, flow_bcs)
     # imposed before `project_reduced_state!` below, so eliminated rows stay eliminated; the
     # `flow_bcs!` that follows it copies prescribed seam values to their periodic partners
     dirichlet = velocity_dirichlet(flow_bcs)
@@ -405,6 +407,7 @@ function _solve_VariationalDYREL!(
     @. stokes.P += stokes.ΔPψ
 
     extend_velocity_into_air!(stokes, ϕ, flow_bcs)
+    velocity2displacement!(stokes, dt, flow_bcs)
 
     # refresh the ∇V diagnostic from the converged velocity field (masked); it is no longer stored
     # inside the fused DYREL/PH loop (see compute_∇V_strain_rate_RP!)

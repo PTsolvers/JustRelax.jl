@@ -13,6 +13,8 @@ Solve the Stokes system with the self-tuned dynamic relaxation (DYREL) method.
 - `dyrel`: DYREL-specific parameters and fields.
 - `flow_bcs`: `AbstractFlowBoundaryConditions` defining velocity boundary conditions. In 2D,
   `VelocityBoundaryConditions(; dirichlet)` may also prescribe velocities inside the domain.
+  With `DisplacementBoundaryConditions` the solver starts from the displacement increment
+  `stokes.U` of the time step, including its prescribed boundary values, and updates it on return.
 - `phase_ratios`: `JustPIC.PhaseRatios` for material phase tracking.
 - `rheology`: Material properties and rheological laws.
 - `args`: Tuple of additional arguments needed to update viscosity, stress, and buoyancy forces.
@@ -74,6 +76,8 @@ fraction vanishes are eliminated rather than solved with air properties.
 - `dyrel`: DYREL-specific parameters and fields, built with the same `ϕ`.
 - `flow_bcs`: `AbstractFlowBoundaryConditions` defining velocity boundary conditions. In 2D,
   `VelocityBoundaryConditions(; dirichlet)` may also prescribe velocities inside the domain.
+  With `DisplacementBoundaryConditions` the solver starts from the displacement increment
+  `stokes.U` of the time step, including its prescribed boundary values, and updates it on return.
 - `phase_ratios`: `JustPIC.PhaseRatios` for material phase tracking.
 - `ϕ`: `JustRelax.RockRatio` carrying the cell, vertex and face volume fractions.
 - `rheology`: Material properties and rheological laws.
@@ -159,6 +163,8 @@ function _solve_DYREL!(
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
     check_velocity_dirichlet(flow_bcs, @velocity(stokes))
+    # the iteration runs on the velocity; `U = V * dt` scales it without changing any iterate
+    displacement2velocity!(stokes, dt, flow_bcs)
     dirichlet = velocity_dirichlet(flow_bcs)
     if any(JustRelax.has_dirichlet, dirichlet)
         foreach(JustRelax.apply_interior_dirichlet!, @velocity(stokes), @residuals(stokes.R), dirichlet)
@@ -452,6 +458,8 @@ function _solve_DYREL!(
 
     # absorb plastic pressure correction into P (mirrors APT: stokes.P .= θ = P + ΔPψ)
     @. stokes.P += stokes.ΔPψ
+
+    velocity2displacement!(stokes, dt, flow_bcs)
 
     # refresh the ∇V diagnostic from the converged velocity field (it is not stored inside the
     # DYREL/PH loop — see compute_∇V_strain_rate_RP!)

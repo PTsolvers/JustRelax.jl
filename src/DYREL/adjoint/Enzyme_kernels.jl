@@ -472,6 +472,11 @@ function compute_constitutive_tangent!(
     # ∂τ/∂η and ∂τ/∂ηv with unit viscosity tangents: a point reads only its own viscosity
     fill!(scratch.η, 1)
     fill!(scratch.ηv, 1)
+    # Forward mode runs the stress update with the viscosity of the last relaxation step, which
+    # moves the forward outputs within the solver tolerance: restored below.
+    out_center, out_vertex = stress_outputs(stokes)
+    outputs = filter(!isnothing, (out_center..., out_vertex...))
+    saved = map(copy, outputs)
     enzyme_forward_pointwise!(
         ConvergedStress(compute_stress_DYREL_point!),
         size(phase_ratios.vertex),
@@ -481,6 +486,7 @@ function compute_constitutive_tangent!(
             ηv = scratch.ηv, ΔPψ = scratch.s[5], air_phase,
         ),
     )
+    foreach(copyto!, outputs, saved)
     viscosity_tangent!(
         scratch.v, scratch.vP, scratch.η_target, phase_ratios.center,
         (stokes.τ.xx, stokes.τ.yy, stokes.τ.xy_c), stokes, args, rheology, cutoff,

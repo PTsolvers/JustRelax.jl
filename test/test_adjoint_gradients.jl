@@ -319,6 +319,9 @@ central_difference(f, x, h) = (f(x + h) - f(x - h)) / 2h
             @suppress(sinking_block(igg; observation, ρ_block, activation_volume)).J
         end
         @test solution.gradient ≈ fd rtol = 1.0e-6
+        # the constitutive tangent of a nonlinear viscosity re-runs the stress update
+        forward = @suppress sinking_block(igg; observation, activation_volume)
+        @test all(map(isequal, solution.state, forward.state))
     end
 
     # a looser adjoint tolerance changes the gradient, not the forward solution

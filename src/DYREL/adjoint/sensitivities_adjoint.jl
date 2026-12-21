@@ -28,8 +28,9 @@ continuity residual.
 
 The adjoint working arrays (`P`, `θ`, the stress tensor and the viscosity fields) are zeroed
 on entry, so this has to be called *after* the adjoint iterations have converged and not in
-between them. For a `:τII` objective, pass the resolved `observation` (from `observation_mask`):
-the stress invariant also depends on the material directly, and that term is added here.
+between them. For a `:τII` or `:P` objective, pass the resolved `observation` (from
+`observation_mask`): the stress invariant and the plastic pressure correction also depend on the
+material directly, and that term is added here.
 """
 function compute_sensitivities!(
         stokes,
@@ -53,8 +54,9 @@ function compute_sensitivities!(
     )
     periodic = periodic_dims(stokes)
     prepare_sensitivities!(stokes_ad, rheology, ni, gradients, igg)
-    # a stress objective depends on the material directly, not only through the solution
-    !isnothing(observation) && observation.field === :τII && seed_observation!(observation, 1.0)
+    # τII and ΔPψ depend on the material directly, not only through the solution; the seed of P
+    # itself is not read here
+    !isnothing(observation) && observation.field in (:τII, :P) && seed_observation!(observation, 1.0)
 
     # 1. Pull the masked momentum residual back to stress, pressure, plastic pressure
     #    correction, and buoyancy.

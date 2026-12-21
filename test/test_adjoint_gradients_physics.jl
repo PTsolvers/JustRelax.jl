@@ -237,7 +237,7 @@ const variational_parameters = (; η0 = 1.0, n = 2.0, C = 0.02, ϕ = 20.0, ρ0 =
 # `p`; the block has fixed parameters, and gravity is taken from phase 1. Rock fills the
 # domain: sticky air with a power law, or strong non-associated plasticity, does not converge
 # in the forward or the adjoint solve.
-function variational_shear(igg, p, names; plastic, adjoint = false)
+function variational_shear(igg, p, names; plastic, field = :Vy, adjoint = false)
     ni = (16, 16)
     grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
     xv, yv = Array.(grid.xvi)
@@ -291,7 +291,7 @@ function variational_shear(igg, p, names; plastic, adjoint = false)
     stokes.V.Vy .= TA(Vy)
     flow_bcs!(stokes, flow_bcs)
 
-    observation = (; field = :Vy, center = (0.6, 0.55), half_width = (0.1, 0.1))
+    observation = (; field, center = (0.6, 0.55), half_width = (0.1, 0.1))
     gradients = material_controls(backend, ni, names; nphases = length(rheology))
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-10)
     solve_VariationalDYREL!(
@@ -304,7 +304,7 @@ function variational_shear(igg, p, names; plastic, adjoint = false)
     mask = JustRelax2D.observation_mask(stokes_ad, grid, observation)
     η = Array(stokes.viscosity.η)
     return (;
-        J = sum(Array(stokes.V.Vy)[first(mask.i):last(mask.i), first(mask.j):last(mask.j)]),
+        J = sum(Array(field === :P ? stokes.P : stokes.V.Vy)[first(mask.i):last(mask.i), first(mask.j):last(mask.j)]),
         gradient = map(name -> sum(Array(gradients[name].center)[1, :, :]), NamedTuple{names}(names)),
         yielded = count(>(0), Array(stokes.λ)),
         clamped = count(x -> x ≤ 1.0e-2 || x ≥ 1.0e2, η),
@@ -341,17 +341,18 @@ end
     end
 
     # Variational solver with nonlinear viscosity or plasticity, no-slip at the bottom, and the
-    # density compressibility β and gravity g, which reach the residual through ρg(P).
-    @testset "variational, $(plastic ? "Drucker–Prager" : "power law"), no-slip bottom" for plastic in (false, true)
+    # density compressibility β and gravity g, which reach the residual through ρg(P). The
+    # pressure objective reads the returned pressure, with the dilatant correction ΔPψ.
+    @testset "variational, $(plastic ? "Drucker–Prager" : "power law"), no-slip bottom, $field" for (plastic, field) in ((false, :Vy), (true, :Vy), (true, :P))
         names = plastic ? (:C, :ϕ, :ρ0, :β, :g) : (:η0, :n, :ρ0, :β, :g)
-        solution = @suppress variational_shear(igg, variational_parameters, names; plastic, adjoint = true)
+        solution = @suppress variational_shear(igg, variational_parameters, names; plastic, field, adjoint = true)
         @test iszero(solution.clamped)
         plastic && @test solution.yielded > 0
         # The nonlinear solves converge to ~1e-10, so a much smaller step is dominated by noise.
         # With plasticity a cell sits near its yield point, and J is curved enough in β that the
         # central difference needs the smaller step (its error falls as h²).
         check_gradients(variational_parameters, solution.gradient, names; h = plastic ? 1.0e-5 : 1.0e-4) do p
-            @suppress variational_shear(igg, p, names; plastic).J
+            @suppress variational_shear(igg, p, names; plastic, field).J
         end
     end
     finalize_global_grid(; finalize_MPI = false)

@@ -9,53 +9,56 @@ Resolve the objective `J` of the adjoint solve. `observation` is either
     the size of the observed field, i.e. `∂J/∂field`. Weights can follow the material, e.g. a
     phase fraction, to track a body as it moves.
 
-`field` is `:Vx`, `:Vy`, `:P` or `:τII` (the second stress invariant at cell centers). Returns `(; field, target, i, j, weights)`, where `target` is the
-adjoint array the objective seeds; `i, j` are the box indices (`nothing` for weights) and
-`weights` is `nothing` for a box.
+`field` is `:Vx`, `:Vy`, `:P` or `:τII` (the second stress invariant at cell centers). `:P` is
+the pressure the solve returns, which includes the plastic pressure correction `ΔPψ`. Returns
+`(; field, targets, i, j, weights)`, where `targets` are the adjoint arrays the objective seeds;
+`i, j` are the box indices (`nothing` for weights) and `weights` is `nothing` for a box.
 """
 function observation_mask(stokes_ad, grid, observation)
     field = observation.field
 
-    target, x, y, offset = if field === :Vx
-        stokes_ad.V.Vx, grid.xvi[1], grid.xci[2], (0, 1)
+    targets, x, y, offset = if field === :Vx
+        (stokes_ad.V.Vx,), grid.xvi[1], grid.xci[2], (0, 1)
     elseif field === :Vy
-        stokes_ad.V.Vy, grid.xci[1], grid.xvi[2], (1, 0)
+        (stokes_ad.V.Vy,), grid.xci[1], grid.xvi[2], (1, 0)
     elseif field === :P
-        stokes_ad.P, grid.xci[1], grid.xci[2], (0, 0)
+        (stokes_ad.P, stokes_ad.θ), grid.xci[1], grid.xci[2], (0, 0)
     elseif field === :τII
-        stokes_ad.τ.II, grid.xci[1], grid.xci[2], (0, 0)
+        (stokes_ad.τ.II,), grid.xci[1], grid.xci[2], (0, 0)
     else
         throw(ArgumentError("observation field must be :Vx, :Vy, :P or :τII"))
     end
 
     if haskey(observation, :weights)
         weights = observation.weights
-        size(weights) == size(target) || throw(
-            DimensionMismatch("observation weights must have the size of the $field field, $(size(target))")
+        size(weights) == size(first(targets)) || throw(
+            DimensionMismatch("observation weights must have the size of the $field field, $(size(first(targets)))")
         )
         any(!iszero, weights) || throw(ArgumentError("the observation weights are zero everywhere"))
-        return (; field, target, i = nothing, j = nothing, weights)
+        return (; field, targets, i = nothing, j = nothing, weights)
     end
 
     (; center, half_width) = observation
     i = findall(xi -> abs(xi - center[1]) ≤ half_width[1], Array(x)) .+ offset[1]
     j = findall(yj -> abs(yj - center[2]) ≤ half_width[2], Array(y)) .+ offset[2]
     (isempty(i) || isempty(j)) && throw(ArgumentError("the observation region does not contain any $field nodes"))
-    return (; field, target, i, j, weights = nothing)
+    return (; field, targets, i, j, weights = nothing)
 end
 
 # Seed the adjoint of the observed field with `sign`·∂J/∂field: `sign` on every node of a box,
 # `sign`·weights for a weighted objective. The adjoint residual takes -∂J/∂field; the
-# sensitivities take +∂J/∂field, the explicit dependence of a τII objective on the material.
-# `target` has just been zeroed.
+# sensitivities take +∂J/∂field, the explicit dependence of a τII or P (through ΔPψ) objective on
+# the material. The targets have just been zeroed.
 function seed_observation!(observation, sign = -1.0)
-    (; target, i, j, weights) = observation
-    if isnothing(weights)
-        # Use a broadcast over ranges so device arrays need no host index vectors.
-        # Box selections on ordered grid coordinates are contiguous.
-        @views target[first(i):last(i), first(j):last(j)] .= sign
-    else
-        target .= sign .* weights
+    (; targets, i, j, weights) = observation
+    foreach(targets) do target
+        if isnothing(weights)
+            # Use a broadcast over ranges so device arrays need no host index vectors.
+            # Box selections on ordered grid coordinates are contiguous.
+            @views target[first(i):last(i), first(j):last(j)] .= sign
+        else
+            target .= sign .* weights
+        end
     end
     return nothing
 end

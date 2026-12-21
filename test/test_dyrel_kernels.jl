@@ -658,6 +658,7 @@ end
     )
     JR2K.seed_observation!(observation)
     @test all(==(-1.0), Array(adjoint.P))
+    @test all(==(-1.0), Array(adjoint.θ)) # the returned pressure includes ΔPψ
 
     # Exercise deferred Enzyme differentiation inside the selected device kernel, with all
     # rows in rock.

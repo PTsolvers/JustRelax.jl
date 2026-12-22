@@ -653,9 +653,12 @@ end
 
 @inline rayleigh_quotient(numerator, denominator) = iszero(denominator) ? zero(denominator) : abs(numerator) / denominator
 
-function masked_λminV(dV::NTuple{N}, residuals::NTuple{N}, residuals0::NTuple{N}, masks::NTuple{N}) where {N}
-    numerator = sum(ntuple(d -> sum_mpi((m, dv, r, r0) -> m ? dv * (r - r0) : zero(dv), masks[d], dV[d], residuals[d], residuals0[d]), Val(N)))
-    denominator = sum(ntuple(d -> sum_mpi((m, dv) -> m ? abs2(dv) : zero(abs2(dv)), masks[d], dV[d]), Val(N)))
+# Rayleigh quotient ΔVᵀAΔV / ΔVᵀDΔV of the preconditioned operator D⁻¹A, with `residuals` already
+# divided by `D`. D⁻¹A is symmetric only in the D-weighted inner product: without the weight, the
+# quotient of a variable-viscosity operator can lie outside its spectrum.
+function masked_λminV(dV::NTuple{N}, D::NTuple{N}, residuals::NTuple{N}, residuals0::NTuple{N}, masks::NTuple{N}) where {N}
+    numerator = sum(ntuple(d -> sum_mpi((m, dv, Dᵢ, r, r0) -> m ? dv * Dᵢ * (r - r0) : zero(dv), masks[d], dV[d], D[d], residuals[d], residuals0[d]), Val(N)))
+    denominator = sum(ntuple(d -> sum_mpi((m, dv, Dᵢ) -> m ? Dᵢ * abs2(dv) : zero(dv), masks[d], dV[d], D[d]), Val(N)))
     return rayleigh_quotient(numerator, denominator)
 end
 
@@ -679,5 +682,5 @@ viscosity_outgrew_bound(η::Tuple, η_bound::Tuple) = any(map(viscosity_outgrew_
 
 function compute_λminV!(fields, residuals, residuals0, weights, ni)
     @parallel (@idx ni) compute_dV!(fields.dV, fields.dVdτ, fields.βV, fields.dτV)
-    return masked_λminV(fields.dV, residuals, residuals0, weights)
+    return masked_λminV(fields.dV, fields.D, residuals, residuals0, weights)
 end

@@ -140,14 +140,17 @@ function _solve_VariationalDYREL!(
     itAA, err_PH_prev = 0, Inf
     volumetric_mode = volumetric_mode_closed(ϕ)
 
+    ρg_fs = surface_buoyancy(ρg)
+
     # recompute all the DYREL variables
     @timed_section timer "material update" begin
         compute_viscosity!(stokes, phase_ratios, ϕ, args, rheology, viscosity_cutoff; air_phase)
         # `ρg` holds one field per spatial component: a directional gravity drives the horizontal
         # one too, and the scalar `ρg[end]` path cannot evaluate a vector gravity
         compute_ρg!(ρg, phase_ratios, rheology, args; air_phase)
+        update_surface_buoyancy!(ρg_fs, ϕ, free_surface)
     end
-    @timed_section timer "pseudo-time-step update" DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
+    @timed_section timer "pseudo-time-step update" DYREL!(dyrel, stokes, rheology, phase_ratios, ϕ, grid.di, dt, iszero(free_surface) ? nothing : ρg_fs[end], dt * free_surface; air_phase)
     # reciprocal viscosity for the 3D edge harmonic means of the stress kernel, refreshed with η
     η_inv = N == 3 ? inv.(stokes.viscosity.η) : nothing
     τ_trial = trial_buffers(stokes)
@@ -167,7 +170,10 @@ function _solve_VariationalDYREL!(
     for itPH in 1:(Int(iterMax_PH) + 1)
         final_check = itPH > iterMax_PH || iter > total_iterMax
         @timed_section timer "PH iteration" begin
-            @timed_section timer "material update" update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
+            @timed_section timer "material update" begin
+                update_ρg!(ρg, phase_ratios, rheology, args; air_phase)
+                update_surface_buoyancy!(ρg_fs, ϕ, free_surface)
+            end
 
             # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
             @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args..., air_phase)
@@ -200,7 +206,7 @@ function _solve_VariationalDYREL!(
                     momentum_pressure,
                     stokes.ΔPψ,
                     @stress(stokes)...,
-                    ρg...,
+                    ρg_fs...,
                     ϕ,
                     _di.center,
                     _di.vertex,
@@ -255,7 +261,7 @@ function _solve_VariationalDYREL!(
                     # velocity updates would drive the free-surface-stabilization residual term against
                     # a dτ tuned for the plain viscous operator and diverge.
                     if !iszero(free_surface)
-                        Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg[end], dt * free_surface; air_phase)
+                        Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg_fs[end], dt * free_surface; air_phase)
                         update_dτV_α_β!(dyrel)
                         linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
                     end
@@ -296,7 +302,7 @@ function _solve_VariationalDYREL!(
                         N == 3 && !linear_viscosity && (@. η_inv = inv(stokes.viscosity.η))
                         @timed_section timer "pseudo-time-step update" begin
                             if !linear_viscosity && viscosity_outgrew_bound(bound_viscosities(stokes, dim), η_bound)
-                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
+                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg_fs[end], dt * free_surface; air_phase)
                                 update_dτV_α_β!(dyrel)
                                 foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
                             end
@@ -315,7 +321,7 @@ function _solve_VariationalDYREL!(
                                 momentum_pressure,
                                 θc,
                                 @stress(stokes)...,
-                                ρg...,
+                                ρg_fs...,
                                 fields.D...,
                                 fields.αV...,
                                 fields.βV...,
@@ -326,9 +332,11 @@ function _solve_VariationalDYREL!(
                                 dt * free_surface,
                                 dirichlet,
                             )
+                            update_horizontal_V!(@velocity(stokes), fields.dVdτ, fields.βV, fields.dτV, dt * free_surface)
                         end
                         @timed_section timer "boundary conditions" _flow_bcs!(flow_bcs, @velocity(stokes), true)
-                        @timed_section timer "halo exchange" update_halo_synced!(@velocity(stokes)...)
+                        # whole overlap: the free-surface stabilization is one-sided in the outermost cells of a rank
+                        @timed_section timer "halo exchange" update_overlap_halo_synced!(@velocity(stokes)...)
 
                         # Residual check
                         if iszero(iter % nout)
@@ -361,7 +369,7 @@ function _solve_VariationalDYREL!(
                                 @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
 
                                 # Optimal pseudo-time steps - can be replaced by AD
-                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg[end], dt * free_surface; air_phase)
+                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg_fs[end], dt * free_surface; air_phase)
                                 linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
 
                                 # Select dτ

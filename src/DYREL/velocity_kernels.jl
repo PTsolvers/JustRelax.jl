@@ -679,12 +679,34 @@ end
     return dVdτ_new, dVdτ_new * β * dτ
 end
 
+"""
+    update_horizontal_V!(V, dVdτ, βV, dτV, dt)
+
+Add the damped increment `dVdτ * βV * dτV` to the horizontal velocities, which
+`compute_DR_residual_update_V!` leaves unchanged when the free-surface stabilization is on.
+`dt` is the one passed to that kernel; without stabilization (`dt = 0`) this is a no-op.
+"""
+function update_horizontal_V!(V, dVdτ, βV, dτV, dt)
+    iszero(dt) && return nothing
+    for d in 1:(length(V) - 1)
+        @parallel_async (@idx size(dVdτ[d])) _update_V!(V[d], dVdτ[d], βV[d], dτV[d])
+    end
+    return nothing
+end
+
+@parallel_indices (I...) function _update_V!(V, dVdτ, βV, dτV)
+    @inbounds V[(I .+ 1)...] += dVdτ[I...] * βV[I...] * dτV[I...]
+    return nothing
+end
+
 # Fuses the velocity residual (R = ∂ⱼτiⱼ − ∂ᵢ(P + θc) − ρgᵢ, /Dᵢ, where the
 # small pressure correction θc = P_num + ΔPψ is assembled once per iteration by the stress kernel)
 # with the damped update `damped_update_V`. Folding only the two small corrections (not the
 # large hydrostatic P) collapses three neighbour-stencil reads into two while keeping P differenced
 # at full precision. R[I] is written to global memory (needed by the residual norm / λmin) and
 # immediately reused in-register for the velocity update.
+# With free-surface stabilization (`dt` ≠ 0) the normal momentum rows read the horizontal velocities
+# of neighboring faces, so the kernel leaves these unchanged and `update_horizontal_V!` must follow.
 @parallel_indices (i, j) function compute_DR_residual_update_V!(
         Rx::AbstractArray{T, 2},
         Ry,
@@ -736,7 +758,7 @@ end
 
             dVx_new, ΔVx = damped_update_V(dVxdτ[i, j], Rx_ij, αVx[i, j], βVx[i, j], dτVx[i, j])
             dVxdτ[i, j] = dVx_new
-            Vx[i + 1, j + 1] += ΔVx
+            iszero(dt) && (Vx[i + 1, j + 1] += ΔVx)
         end
         if i ≤ size(Ry, 1) && j ≤ size(Ry, 2) && isdirichlet(dirichlet.Vy, i + 1, j + 1)
             apply_dirichlet!(Vy, dirichlet.Vy, i + 1, j + 1)
@@ -828,7 +850,7 @@ end
 
             dVx_new, ΔVx = damped_update_V(dVxdτ[i, j, k], Rx_ijk, αVx[i, j, k], βVx[i, j, k], dτVx[i, j, k])
             dVxdτ[i, j, k] = dVx_new
-            Vx[i + 1, j + 1, k + 1] += ΔVx
+            iszero(dt) && (Vx[i + 1, j + 1, k + 1] += ΔVx)
         end
         if i ≤ size(Ry, 1) && j ≤ size(Ry, 2) && k ≤ size(Ry, 3)
             _dx = @dx(_di_vertex, i)
@@ -846,7 +868,7 @@ end
 
             dVy_new, ΔVy = damped_update_V(dVydτ[i, j, k], Ry_ijk, αVy[i, j, k], βVy[i, j, k], dτVy[i, j, k])
             dVydτ[i, j, k] = dVy_new
-            Vy[i + 1, j + 1, k + 1] += ΔVy
+            iszero(dt) && (Vy[i + 1, j + 1, k + 1] += ΔVy)
         end
         if i ≤ size(Rz, 1) && j ≤ size(Rz, 2) && k ≤ size(Rz, 3)
             _dx = @dx(_di_vertex, i)

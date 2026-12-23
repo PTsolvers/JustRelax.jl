@@ -3,6 +3,50 @@
 # Masked (RockRatio ϕ) counterparts of the fused DYREL kernels in velocity_kernels.jl, used by the
 # variational solver (solver_VS.jl). The 3D kernels live in variational3D.jl.
 
+## BODY FORCE FOR THE FREE-SURFACE STABILIZATION
+# View of the normal body force for the free-surface stabilization. `above[I...]` is the buoyancy,
+# masked by `ϕ.center`, of the cell above cell `I`, or of `I` itself at the top of the domain. The
+# normal gradient of a column's last momentum row reads two cells up, which on a rank below
+# another one lies outside the local arrays.
+struct SurfaceBuoyancy{T, N, A <: AbstractArray{T, N}} <: AbstractArray{T, N}
+    ρg::A
+    above::A
+end
+
+Adapt.@adapt_structure SurfaceBuoyancy
+
+Base.size(B::SurfaceBuoyancy) = size(B.ρg)
+Base.@propagate_inbounds Base.getindex(B::SurfaceBuoyancy{T, N}, I::Vararg{Int, N}) where {T, N} = B.ρg[I...]
+
+# The body forces `ρg` with the normal one, the last, as a `SurfaceBuoyancy`
+surface_buoyancy(ρg) = (Base.front(ρg)..., SurfaceBuoyancy(last(ρg), zero(last(ρg))))
+
+# Refresh `above` after a change of the body force; it is read only with the stabilization on.
+function update_surface_buoyancy!(ρg, ϕ, free_surface)
+    iszero(free_surface) && return nothing
+    B = last(ρg)
+    @parallel (@idx size(B)) masked_cell_above!(B.above, B.ρg, ϕ)
+    update_halo_synced!(B.above)
+    return nothing
+end
+
+@parallel_indices (I...) function masked_cell_above!(above, ρg, ϕ)
+    N = length(I)
+    K = ntuple(m -> m == N ? min(I[m] + 1, size(ρg, m)) : I[m], Val(N))
+    above[I...] = ρg[K...] * ϕ.center[K...]
+    return nothing
+end
+
+Base.@propagate_inbounds @inline function fssa_normal_gradient(B::SurfaceBuoyancy, ϕ::JustRelax.RockRatio, _dn, I::NTuple{N, Integer}) where {N}
+    K = ntuple(m -> m == N ? wrap_next(I[m], size(B, m)) : I[m], Val(N))
+    top_face = _fssa_normal_face(ϕ, Val(N))[ntuple(m -> K[m] + (m == N), Val(N))...]
+    ρg_N = ifelse(iszero(top_face), B.above[K...], _fssa_ρg(B, ϕ, K...))
+    return fssa_gradient(_fssa_ρg(B, ϕ, I...), ρg_N, _dn)
+end
+
+Base.@propagate_inbounds @inline _face_body_force(B::SurfaceBuoyancy, ϕ::AbstractArray, ϕface, d::Val, I::Vararg{Integer, N}) where {N} =
+    _face_body_force(B.ρg, ϕ, ϕface, d, I...)
+
 ## DIVERGENCE + DEVIATORIC STRAIN RATE + PRESSURE RESIDUAL (fused, masked)
 # Masked analogue of `compute_∇V_strain_rate_RP!`: divergence, deviatoric strain rate and the
 # pressure residual RP are computed in a single pass over the (rock) valid cells, reusing the
@@ -331,7 +375,7 @@ end
                 Rx[i, j] = Rx_ij
                 dVx_new, ΔVx = damped_update_V(dVxdτ[i, j], Rx_ij, αVx[i, j], βVx[i, j], dτVx[i, j])
                 dVxdτ[i, j] = dVx_new
-                Vx[i + 1, j + 1] += ΔVx
+                iszero(dt) && (Vx[i + 1, j + 1] += ΔVx)
             else
                 Rx[i, j] = zero(T)
                 dVxdτ[i, j] = zero(T)

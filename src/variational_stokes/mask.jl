@@ -381,7 +381,8 @@ function extend_into_air!(V, ϕV, periodic, flow_bcs)
         @parallel (@idx size(ϕV[d])) _extend_velocity_into_air!(Vd, ϕV[d], d, periodic)
     end
     flow_bcs!(flow_bcs, V...)
-    update_halo!(V...)
+    # whole overlap: the outermost faces of a rank miss the active neighbors beyond its edge
+    update_overlap_halo!(V...)
     return nothing
 end
 

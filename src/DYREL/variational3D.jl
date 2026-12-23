@@ -147,7 +147,7 @@ end
                 R[d][i, j, k] = r
                 unew, ΔV = damped_update_V(u[d][i, j, k], r, α[d][i, j, k], β[d][i, j, k], t[d][i, j, k])
                 u[d][i, j, k] = unew
-                V[d][i + 1, j + 1, k + 1] += ΔV
+                (d == 3 || iszero(dt)) && (V[d][i + 1, j + 1, k + 1] += ΔV)
             else
                 R[d][i, j, k] = u[d][i, j, k] = V[d][i + 1, j + 1, k + 1] = zero(eltype(Rx))
             end

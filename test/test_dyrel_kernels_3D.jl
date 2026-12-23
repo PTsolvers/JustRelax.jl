@@ -634,3 +634,40 @@ end
     end
 
 end
+
+# The residual of a pass is that of the velocity the pass starts from, although the normal rows
+# read the horizontal velocities of neighboring faces.
+@testset "stabilized fused update is a Jacobi step (variational = $variational)" for variational in (false, true)
+    ni = (8, 8, 8)
+    grid = Geometry(ni, (1.0, 1.0, 1.0))
+    stokes = StokesArrays(backend, ni)
+    R, V, τ = @residuals(stokes.R), @velocity(stokes), @stress(stokes)
+    field(A, f) = PTArray(backend)(f(size(A)...))
+    foreach(A -> copyto!(A, field(A, rand)), (V..., τ..., stokes.P))
+    V0 = map(copy, V)
+    ρg = @zeros(ni...), @zeros(ni...), field(stokes.P, rand)
+    ϕ = RockRatio(backend, ni)
+    foreach(f -> fill!(getfield(ϕ, f), 1.0), fieldnames(typeof(ϕ)))
+    mask = variational ? (ϕ,) : ()
+    constant(x) = map(A -> field(A, (n...) -> fill(x, n)), R)
+    dVdτ, D, α, β = constant(0.0), constant(2.0), constant(0.0), constant(0.5)
+    θc, dt = @zeros(ni...), 0.7
+    faces = (left = true, right = true, front = true, back = true, top = true, bot = true)
+    dirichlet = VelocityBoundaryConditions(; free_slip = faces, no_slip = map(!, faces)).dirichlet
+    function pass!(dτ)
+        foreach(copyto!, V, V0)
+        @parallel (@idx ni) JR3K.compute_DR_residual_update_V!(
+            R..., V..., dVdτ..., stokes.P, θc, τ..., ρg..., D..., α..., β..., dτ..., mask...,
+            grid._di.center, grid._di.vertex, dt, dirichlet,
+        )
+        JR3K.update_horizontal_V!(V, dVdτ, β, dτ, dt)
+        return map(Array, R)
+    end
+    frozen = pass!(constant(0.0))
+    @test all(map(==, map(Array, V), map(Array, V0)))
+    @test pass!(constant(1.0e-2)) == frozen
+    for (A, A0, Rd) in zip(map(Array, V), map(Array, V0), frozen)
+        interior = ntuple(k -> 2:(size(Rd, k) + 1), ndims(A))
+        @test A[interior...] ≈ A0[interior...] .+ 0.5e-2 .* Rd
+    end
+end

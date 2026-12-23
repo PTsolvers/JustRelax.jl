@@ -380,12 +380,14 @@ function _solve_DYREL!(
                                 dt * free_surface,
                                 dirichlet,
                             )
+                            update_horizontal_V!(@velocity(stokes), fields.dVdτ, fields.βV, fields.dτV, dt * free_surface)
                         end
                         @timed_section timer "boundary conditions" begin
                             _flow_bcs!(flow_bcs, @velocity(stokes), true)
                             free_surface_bcs!(stokes, flow_bcs, grid.di, dim)
                         end
-                        @timed_section timer "halo exchange" update_halo_synced!(@velocity(stokes)...)
+                        # whole overlap: the free-surface stabilization is one-sided in the outermost cells of a rank
+                        @timed_section timer "halo exchange" update_overlap_halo_synced!(@velocity(stokes)...)
 
                         # Residual check
                         if iszero(iter % nout)
@@ -604,11 +606,14 @@ end
 # The DYREL iterations launch their kernels with `@parallel_async`. ImplicitGlobalGrid exchanges
 # halos on its own streams, so the kernels must finish first. A rank without neighbors, or a
 # run without a global grid, has nothing to exchange and skips both.
-function update_halo_synced!(A...)
+update_halo_synced!(A...) = exchange_synced!(update_halo!, A...)
+update_overlap_halo_synced!(A...) = exchange_synced!(update_overlap_halo!, A...)
+
+function exchange_synced!(exchange!::F, A...) where {F}
     ImplicitGlobalGrid.grid_is_initialized() || return nothing
     any(!=(MPI.PROC_NULL), ImplicitGlobalGrid.global_grid().neighbors) || return nothing
     @synchronize
-    update_halo!(A...)
+    exchange!(A...)
     return nothing
 end
 

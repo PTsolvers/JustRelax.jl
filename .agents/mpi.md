@@ -46,7 +46,11 @@ where a stencil is about to read a neighbor's data:
   this follows a blocking launch (`update_halo_synced!` in DYREL), since `update_halo!`
   does not wait for earlier asynchronous launches;
 - the vertex (2D) or edge (3D) plastic multipliers once at the end of a solve (outermost layer one-sided);
-- `@velocity(stokes)...` after each velocity update and `flow_bcs!`;
+- `@velocity(stokes)...` after each velocity update and `flow_bcs!`; the DYREL solvers
+  exchange the whole overlap (`update_overlap_halo_synced!`), because the horizontal density
+  gradients of the free-surface stabilization are one-sided in the outermost cells of a rank;
+- the masked buoyancy of the cell above (`update_surface_buoyancy!`) after each update of `ρg` in
+  `solve_VariationalDYREL!`, whose normal stabilization gradient reads two cells up;
 - `thermal.T` after each temperature update and `thermal_bcs!`.
 
 Order matters: boundary conditions are applied first, then the halo is exchanged, so a

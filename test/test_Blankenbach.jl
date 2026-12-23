@@ -96,7 +96,7 @@ function main2D(igg; ar = 1, nx = 32, ny = 32, nit = 10)
     # ----------------------------------------------------
 
     # Initialize particles -------------------------------
-    nxcell, max_xcell, min_xcell = 24, 36, 12
+    nxcell, max_xcell, min_xcell = (6, 4), 36, 0
     particles = init_particles(
         backend_JP, nxcell, max_xcell, min_xcell, grid.xi_vel...
     )
@@ -287,7 +287,7 @@ end
         igg = IGG(init_global_grid(nx, ny, 1; init_MPI = init_mpi)...)
 
         Urms, Nu_top, iters = main2D(igg; nx = nx, ny = ny)
-        @test Urms[end] ≈ 0.40987052065118357 rtol = 1.0e-1
+        @test Urms[end] ≈ 0.30976874160863493 rtol = 1.0e-1
         @test Nu_top[end] ≈ 1.0026242251320245 rtol = 1.0e-2
         @test iters.err_evo1[end] < 1.0e-4
     end

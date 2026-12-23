@@ -529,6 +529,58 @@ end
         free_y[:, [1, end]] .= false
         @test all(Vy[free_y] .!= Vy_before[free_y])
     end
+
+    @testset "smallest-eigenvalue estimate" begin
+        JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
+        # A x = b coupling two staggered components, with a coefficient jump of 1e4
+        sizes = (4, 5), (5, 4)
+        n = sum(prod, sizes)
+        k = [i ≤ n ÷ 2 ? 1.0 : 1.0e4 for i in 1:(n + 1)]
+        A = SymTridiagonal(k[1:n] .+ k[2:(n + 1)], -k[2:n])
+        D = diag(A)
+        λ = eigvals(Symmetric(Matrix(A)), Symmetric(Matrix(Diagonal(D))))
+        split(x) = (reshape(x[1:20], sizes[1]), reshape(x[21:40], sizes[2]))
+        device(x) = map(PTArray(backend), split(x))
+        # residuals of `b - A V` divided by `D`, before and after the increment `dV`
+        estimate(dV, D, R, R0, mask) = JR2K.masked_λminV(device(dV), device(D), device(R), device(R0), device(mask))
+
+        # smooth where the coefficient is small, oscillating where it is large
+        dV = [i ≤ n ÷ 2 ? 1.0 + 0.1 * sin(3i) : 0.5 * (-1)^i for i in 1:n]
+        R0 = cos.(1:n)
+        R = R0 .- (A * dV) ./ D
+        expected = dot(dV, A * dV) / dot(dV, D .* dV)
+        @test estimate(dV, D, R, R0, trues(n)) ≈ expected
+        @test minimum(λ) ≤ expected ≤ maximum(λ)
+        # the unweighted quotient differs, so the weight is what is tested
+        @test !isapprox(expected, abs(dot(dV, R - R0)) / dot(dV, dV); rtol = 0.1)
+
+        # rows outside the mask do not enter, whatever they hold
+        mask = trues(n)
+        mask[[3, 25]] .= false
+        poison(x) = ifelse.(mask, x, NaN)
+        free = findall(mask)
+        @test estimate(poison(dV), poison(D), poison(R), poison(R0), mask) ≈
+            abs(dot(dV[free], D[free] .* (R - R0)[free])) / dot(dV[free], D[free] .* dV[free])
+        @test iszero(estimate(zeros(n), D, R, R0, trues(n)))
+
+        # On a nonuniform grid the operator is S⁻¹A, with the control volumes S: its diagonal is D ./ S,
+        # and the diagonally scaled operator, hence R and the eigenvalues, stay the same.
+        width(m, q) = PTArray(backend)([q^i for i in 1:m])
+        di = (; center = (width(5, 3.0), width(5, 0.5)), vertex = (width(5, 2.0), width(5, 0.25)))
+        volume(d, i, j) = (d == 1 ? 3.0^i * 0.25^j : 2.0^i * 0.5^j)
+        S = reduce(vcat, [vec([volume(d, i, j) for i in 1:sizes[d][1], j in 1:sizes[d][2]]) for d in 1:2])
+        D_S = device(D ./ S)
+        weight = JR2K.rayleigh_weight!(map(similar, D_S), D_S, di)
+        @test reduce(vcat, map(vec ∘ Array, weight)) ≈ D
+        # for this increment the quotient without the control volumes exceeds the largest eigenvalue
+        B = Matrix(A) ./ S
+        dV = eigen(Symmetric(B + B') / 2, Symmetric(Matrix(Diagonal(D ./ S)))).vectors[:, end]
+        R = R0 .- (A * dV) ./ D
+        @test estimate(dV, D ./ S, R, R0, trues(n)) > 1.1 * maximum(λ)
+        @test JR2K.masked_λminV(device(dV), weight, device(R), device(R0), device(trues(n))) ≈ dot(dV, A * dV) / dot(dV, D .* dV)
+        # the control volume of a uniform grid cancels
+        @test JR2K.rayleigh_weight!(D_S, D_S, (; center = (0.1, 0.2), vertex = (0.1, 0.2))) === D_S
+    end
 end
 
 # The residual of a pass is that of the velocity the pass starts from, although the normal rows

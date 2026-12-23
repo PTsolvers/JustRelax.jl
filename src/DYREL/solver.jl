@@ -409,7 +409,7 @@ function _solve_DYREL!(
                                 end
                             end
                             @timed_section timer "pseudo-time-step update" begin
-                                λminV = compute_λminV!(fields, residuals, residuals0, weightR, ni)
+                                λminV = compute_λminV!(fields, residuals, residuals0, weightR, grid.di, ni)
                                 @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
 
                                 # Optimal pseudo-time steps - can be replaced by AD
@@ -658,10 +658,32 @@ end
 
 @inline rayleigh_quotient(numerator, denominator) = iszero(denominator) ? zero(denominator) : abs(numerator) / denominator
 
-function masked_λminV(dV::NTuple{N}, residuals::NTuple{N}, residuals0::NTuple{N}, masks::NTuple{N}) where {N}
-    numerator = sum(ntuple(d -> sum_mpi((m, dv, r, r0) -> m ? dv * (r - r0) : zero(dv), masks[d], dV[d], residuals[d], residuals0[d]), Val(N)))
-    denominator = sum(ntuple(d -> sum_mpi((m, dv) -> m ? abs2(dv) : zero(abs2(dv)), masks[d], dV[d]), Val(N)))
+# Rayleigh quotient ΔVᵀAΔV / ΔVᵀDΔV of the preconditioned operator D⁻¹A, with `residuals` already
+# divided by `D`. D⁻¹A is symmetric only in the inner product weighted by `D` and, on a nonuniform
+# grid, the control volumes (see `rayleigh_weight!`): without the weight, the quotient can lie
+# outside its spectrum.
+function masked_λminV(dV::NTuple{N}, D::NTuple{N}, residuals::NTuple{N}, residuals0::NTuple{N}, masks::NTuple{N}) where {N}
+    numerator = sum(ntuple(d -> sum_mpi((m, dv, Dᵢ, r, r0) -> m ? dv * Dᵢ * (r - r0) : zero(dv), masks[d], dV[d], D[d], residuals[d], residuals0[d]), Val(N)))
+    denominator = sum(ntuple(d -> sum_mpi((m, dv, Dᵢ) -> m ? Dᵢ * abs2(dv) : zero(dv), masks[d], dV[d], D[d]), Val(N)))
     return rayleigh_quotient(numerator, denominator)
+end
+
+# Weight of the Rayleigh quotient of D⁻¹A: `D` times the control volumes, written to `B`. On a uniform
+# grid the control volume cancels in the quotient, and the weight is `D` itself.
+rayleigh_weight!(B, D, di) = rayleigh_weight!(B, D, di.center, di.vertex)
+rayleigh_weight!(B, D, ::NTuple{N, Number}, ::NTuple{N, Number}) where {N} = D
+function rayleigh_weight!(B, D, di_center::NTuple{N, AbstractVector}, di_vertex::NTuple{N, AbstractVector}) where {N}
+    ntuple(Val(N)) do d
+        # a momentum row lies on a face: between cell centers along `d`, between vertices across it
+        widths = ntuple(k -> k == d ? di_center[k] : di_vertex[k], Val(N))
+        @parallel (@idx size(D[d])) scale_by_widths!(B[d], D[d], widths)
+    end
+    return B
+end
+
+@parallel_indices (I...) function scale_by_widths!(B, A, widths::NTuple{N}) where {N}
+    B[I...] = A[I...] * prod(ntuple(k -> widths[k][I[k]], Val(N)))
+    return nothing
 end
 
 # Viscosity residual of a nonlinear rheology: the RMS of |log(h(τ) / η)| over the points `mask`
@@ -682,7 +704,8 @@ const VISCOSITY_DRIFT_FACTOR = 1.5
 viscosity_outgrew_bound(η, η_bound) = maximum_mpi((a, b) -> a / b, η, η_bound) > VISCOSITY_DRIFT_FACTOR
 viscosity_outgrew_bound(η::Tuple, η_bound::Tuple) = any(map(viscosity_outgrew_bound, η, η_bound))
 
-function compute_λminV!(fields, residuals, residuals0, weights, ni)
+# Overwrites `fields.cV` on a nonuniform grid; the caller sets it from the returned estimate.
+function compute_λminV!(fields, residuals, residuals0, weights, di, ni)
     @parallel (@idx ni) compute_dV!(fields.dV, fields.dVdτ, fields.βV, fields.dτV)
-    return masked_λminV(fields.dV, residuals, residuals0, weights)
+    return masked_λminV(fields.dV, rayleigh_weight!(fields.cV, fields.D, di), residuals, residuals0, weights)
 end

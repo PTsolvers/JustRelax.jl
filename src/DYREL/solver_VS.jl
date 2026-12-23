@@ -355,7 +355,9 @@ function _solve_VariationalDYREL!(
                                 # velocity space used by the residual norm. Eliminated cut-cell rows otherwise
                                 # contaminate the Rayleigh quotient even though they are not part of the solve.
                                 @parallel (@idx ni) compute_dV!(fields.dV, fields.dVdτ, fields.βV, fields.dτV)
-                                λminV = masked_λminV(dVi, Di, Ri, R0i, maskRi)
+                                # `cV` is free until it is refreshed below
+                                weight = rayleigh_weight!(fields.cV, fields.D, grid.di)
+                                λminV = masked_λminV(dVi, ntuple(d -> norm_trim(weight[d], d), dim), Ri, R0i, maskRi)
                                 @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
 
                                 # Optimal pseudo-time steps - can be replaced by AD

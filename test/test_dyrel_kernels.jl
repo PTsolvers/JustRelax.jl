@@ -562,5 +562,23 @@ end
         @test estimate(poison(dV), poison(D), poison(R), poison(R0), mask) ≈
             abs(dot(dV[free], D[free] .* (R - R0)[free])) / dot(dV[free], D[free] .* dV[free])
         @test iszero(estimate(zeros(n), D, R, R0, trues(n)))
+
+        # On a nonuniform grid the operator is S⁻¹A, with the control volumes S: its diagonal is D ./ S,
+        # and the diagonally scaled operator, hence R and the eigenvalues, stay the same.
+        width(m, q) = PTArray(backend)([q^i for i in 1:m])
+        di = (; center = (width(5, 3.0), width(5, 0.5)), vertex = (width(5, 2.0), width(5, 0.25)))
+        volume(d, i, j) = (d == 1 ? 3.0^i * 0.25^j : 2.0^i * 0.5^j)
+        S = reduce(vcat, [vec([volume(d, i, j) for i in 1:sizes[d][1], j in 1:sizes[d][2]]) for d in 1:2])
+        D_S = device(D ./ S)
+        weight = JR2K.rayleigh_weight!(map(similar, D_S), D_S, di)
+        @test reduce(vcat, map(vec ∘ Array, weight)) ≈ D
+        # for this increment the quotient without the control volumes exceeds the largest eigenvalue
+        B = Matrix(A) ./ S
+        dV = eigen(Symmetric(B + B') / 2, Symmetric(Matrix(Diagonal(D ./ S)))).vectors[:, end]
+        R = R0 .- (A * dV) ./ D
+        @test estimate(dV, D ./ S, R, R0, trues(n)) > 1.1 * maximum(λ)
+        @test JR2K.masked_λminV(device(dV), weight, device(R), device(R0), device(trues(n))) ≈ dot(dV, A * dV) / dot(dV, D .* dV)
+        # the control volume of a uniform grid cancels
+        @test JR2K.rayleigh_weight!(D_S, D_S, (; center = (0.1, 0.2), vertex = (0.1, 0.2))) === D_S
     end
 end

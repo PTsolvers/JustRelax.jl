@@ -38,6 +38,7 @@ function _solve_VariationalDYREL!(
     ) where {N}
 
     check_free_surface(free_surface)
+    validate(dyrel.preconditioner, stokes, flow_bcs)
     solve_section = solve_begin!(timer, "solve_VariationalDYREL!", () -> @synchronize, stokes)
 
     check_periodic_bcs(stokes, flow_bcs, igg, grid.di)
@@ -85,9 +86,6 @@ function _solve_VariationalDYREL!(
     norm_trim(A, d) = @views A[ntuple(k -> periodic[k] ? (1:size(A, k)) : (2:(size(A, k) - (k != d || on_last_rank[k]))), dim)...]
     maskRi = ntuple(d -> norm_trim(JustRelax.exclude_dirichlet(maskV[d], residuals[d], dirichlet[d]), d), dim)
     Ri = ntuple(d -> norm_trim(residuals[d], d), dim)
-    R0i = ntuple(d -> norm_trim(fields.R0[d], d), dim)
-    dVi = ntuple(d -> norm_trim(fields.dV[d], d), dim)
-    Di = ntuple(d -> norm_trim(fields.D[d], d), dim)
     # Divisors that turn the masked L2 norms into RMS values: the number of entries actually
     # summed. The global grid DOF count would instead scale the residual by the rock fraction,
     # which — unlike the boundary trim — does not tend to 1 as the resolution grows, so ϵ would
@@ -109,7 +107,6 @@ function _solve_VariationalDYREL!(
     update_halo!(@velocity(stokes)...)
 
     @copy stokes.P0 stokes.P
-    residuals0 = fields.R0
 
     for Aij in @tensor_center(stokes.ε_pl)
         Aij .= 0.0
@@ -157,10 +154,20 @@ function _solve_VariationalDYREL!(
 
     # viscosity before each outer update, for the viscosity residual
     η_previous = linear_viscosity ? nothing : similar(stokes.viscosity.η)
-    # viscosities the current Gershgorin bound was computed from
-    η_bound = linear_viscosity ? nothing : copy.(bound_viscosities(stokes, dim))
+    # viscosities the current pseudo-time steps were computed from
+    viscosities = bound_viscosities(stokes, dim)
+    η_bound = linear_viscosity ? nothing : reference_viscosity(dyrel.preconditioner, viscosities)
     # floor reference of the residual scales: the largest stress of this solve
     σ_ref = zero(ϵ)
+
+    # solver state read by the preconditioner
+    (; preconditioner) = dyrel
+    ctx = (;
+        stokes, momentum_pressure, ϕ, air_phase, viscosities, dyrel, fields, residuals, θc, ρg = ρg_fs, grid,
+        rheology, phase_ratios, dt, dirichlet, free_surface, linear_viscosity, η_bound, weightR = maskRi, nR = nV,
+        trim = norm_trim, lx, nout, dim, timer, nblocks, nthreads,
+    )
+    setup!(preconditioner, ctx)
 
     # Powell-Hestenes iterations
     # One pass more than iterMax_PH: when a limit ends the solve, the extra pass only measures the
@@ -253,26 +260,18 @@ function _solve_VariationalDYREL!(
 
                 # `err_vel = Inf` makes the loop reach its first residual check.
                 ϵ_vel = dyrel_inner_tolerance(errV, rel_drop, ϵ)
-                err_vel = Inf
+                err_vel = err_low = Inf
                 itPT = 0
                 @timed_section timer "pseudo-time-step update" begin
-                    # Initialize dτ for the FSSA-stabilized operator (mirrors solver.jl). The in-loop
-                    # dτ refresh only fires every `nout` iterations; without this the first window of
-                    # velocity updates would drive the free-surface-stabilization residual term against
-                    # a dτ tuned for the plain viscous operator and diverge.
-                    if !iszero(free_surface)
-                        Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, ρg_fs[end], dt * free_surface; air_phase)
-                        update_dτV_α_β!(dyrel)
-                        linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
-                    end
+                    # The free-surface stabilization follows the density of this pass: without the update, the
+                    # first velocity updates would drive its residual term against pseudo-time steps of
+                    # another operator and diverge.
+                    start_pass!(preconditioner, ctx)
                 end
                 while (err_vel > ϵ_vel && itPT ≤ iterMax_DR)
                     @timed_section timer "DR iteration" begin
                         itPT += 1
                         iter += 1
-
-                        # Pseudo-old dudes (only needed by compute_λminV! on residual-check iterations)
-                        iszero(iter % nout) && foreach(copyto!, residuals0, residuals)
 
                         # compute divergence, deviatoric strain rate and pressure residual in one pass (masked)
                         @timed_section timer "strain rate and pressure residual" compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, true; args..., air_phase)
@@ -300,80 +299,30 @@ function _solve_VariationalDYREL!(
                             update_variational_stress_halo!(stokes, dim, linear_viscosity)
                         end
                         N == 3 && !linear_viscosity && (@. η_inv = inv(stokes.viscosity.η))
-                        @timed_section timer "pseudo-time-step update" begin
-                            if !linear_viscosity && viscosity_outgrew_bound(bound_viscosities(stokes, dim), η_bound)
-                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg_fs[end], dt * free_surface; air_phase)
-                                update_dτV_α_β!(dyrel)
-                                foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
-                            end
-                        end
                         @. θc = dyrel.γ_eff * stokes.R.RP + stokes.ΔPψ
                         N == 3 && @timed_section timer "halo exchange" update_halo_synced!(θc)
 
-                        @timed_section timer "momentum residual and velocity update" begin
-                            # Velocity residual + damped pseudo-transient velocity update (fused, masked). The face
-                            # fraction enters only through `variational_face_mass` inside `D`; the damping
-                            # recurrence itself carries no ϕ factor.
-                            @parallel_async (@idx ni) nblocks nthreads compute_DR_residual_update_V!(
-                                residuals...,
-                                @velocity(stokes)...,
-                                fields.dVdτ...,
-                                momentum_pressure,
-                                θc,
-                                @stress(stokes)...,
-                                ρg_fs...,
-                                fields.D...,
-                                fields.αV...,
-                                fields.βV...,
-                                fields.dτV...,
-                                ϕ,
-                                _di.center,
-                                _di.vertex,
-                                dt * free_surface,
-                                dirichlet,
-                            )
-                            update_horizontal_V!(@velocity(stokes), fields.dVdτ, fields.βV, fields.dτV, dt * free_surface)
-                        end
+                        inner_step!(preconditioner, ctx, iter)
                         @timed_section timer "boundary conditions" _flow_bcs!(flow_bcs, @velocity(stokes), true)
                         # whole overlap: the free-surface stabilization is one-sided in the outermost cells of a rank
                         @timed_section timer "halo exchange" update_overlap_halo_synced!(@velocity(stokes)...)
 
-                        # Residual check
+                        # Residual check, normalized exactly like the outer check so `err_vel` compares like with
+                        # like against `ϵ_vel`. σ_scale stays fixed within a pass, so the inner tolerance does
+                        # not drift.
                         if iszero(iter % nout)
+                            errV = check!(preconditioner, ctx, σ_scale)
+                            err_vel = maximum(errV)
+                            isnan(err_vel) && error("NaN detected in inner loop")
+                            err_low = lowest_error(err_vel, err_low, iter)
 
-                            @timed_section timer "convergence check" begin
-                                # D·(stored residual) is the raw momentum residual; normalize it exactly
-                                # like the outer check so `err_vel` compares like with like against `ϵ_vel`.
-                                # σ_scale stays fixed within a pass, so the inner tolerance does not drift.
-                                errV = ntuple(d -> masked_rms_mpi(maskRi[d], Di[d], Ri[d], nV[d]) * lx / σ_scale, dim)
-                                err_vel = maximum(errV)
-                                isnan(err_vel) && error("NaN detected in inner loop")
+                            push!(err_evo_tot, err_vel)
+                            push!(err_evo_V, err_vel)
+                            push!(err_evo_P, errPt)
+                            push!(err_evo_it, iter)
 
-                                push!(err_evo_tot, err_vel)
-                                push!(err_evo_V, err_vel)
-                                push!(err_evo_P, errPt)
-                                push!(err_evo_it, iter)
-
-                                if verbose_DR && igg.me == 0
-                                    @printf("it = %d, iter = %d, err = %1.3e \n", itPT, iter, err_vel)
-                                end
-                            end
-                            @timed_section timer "pseudo-time-step update" begin
-                                # Estimate the smallest eigenvalue on exactly the same reduced, boundary-trimmed
-                                # velocity space used by the residual norm. Eliminated cut-cell rows otherwise
-                                # contaminate the Rayleigh quotient even though they are not part of the solve.
-                                @parallel (@idx ni) compute_dV!(fields.dV, fields.dVdτ, fields.βV, fields.dτV)
-                                # `cV` is free until it is refreshed below
-                                weight = rayleigh_weight!(fields.cV, fields.D, grid.di)
-                                λminV = masked_λminV(dVi, ntuple(d -> norm_trim(weight[d], d), dim), Ri, R0i, maskRi)
-                                @parallel (@idx ni) update_cV!(fields.cV, 2 * √(λminV) * dyrel.c_fact)
-
-                                # Optimal pseudo-time steps - can be replaced by AD
-                                Gershgorin_variational!(dim, dyrel, stokes, phase_ratios, ϕ, rheology, grid.di, dt, iszero(free_surface) ? nothing : ρg_fs[end], dt * free_surface; air_phase)
-                                linear_viscosity || foreach(copyto!, η_bound, bound_viscosities(stokes, dim))
-
-                                # Select dτ
-                                update_dτV_α_β!(dyrel)
+                            if verbose_DR && igg.me == 0
+                                @printf("it = %d, iter = %d, err = %1.3e \n", itPT, iter, err_vel)
                             end
                         end
                     end

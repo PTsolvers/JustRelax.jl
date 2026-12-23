@@ -114,6 +114,55 @@ where the solver keyword arguments are:
 - `free_surface` $\rightarrow$ include the [free-surface stabilization](@ref "Free-surface stabilization") in the momentum residual, the vertical diagonal preconditioner `Dy` and its Gershgorin row bound. The default is `false`.
 - `anderson_PH` $\rightarrow$ depth $m$ of the Anderson acceleration of the Powell--Hestenes pressure update. The default `0` takes the plain update.
 
+## Preconditioners
+
+The `preconditioner` keyword of the `DYREL` constructor selects how the velocity
+iteration is preconditioned:
+
+```julia
+dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; preconditioner = FSAI())
+```
+
+- `Jacobi()`, the default, scales each momentum row by its diagonal. Each velocity
+  node has its own pseudo-time step and damping. It works with every DYREL solver,
+  grid and boundary condition.
+- `FSAI()` uses a factorized sparse approximate inverse, which couples each velocity
+  node to its neighbors of the same component. One pseudo-time step,
+  $\Delta\tau^2 = 4\,\mathrm{CFL}^2/\lambda_{\max}$ with $\lambda_{\max} = 4$, applies to all
+  nodes, and the momentum restarts whenever it points against the residual. The
+  factor is rebuilt once the viscosity changes by more than 10 %.
+
+On the SolCx, SolVi and shear-band tests at 32 × 32 cells, `FSAI()` takes 13--28 %
+fewer iterations than `Jacobi()` and converges to the same solution. With the local
+penalty (`global_penalty = false`) it can take several times more iterations than `Jacobi()`
+on a mirror-symmetric model with a stiff inclusion, such as a centered inclusion in pure
+shear with a viscosity contrast of 1000 or more: `Jacobi()` preserves the symmetry and never excites the
+slow translation and rotation of the inclusion, while the factor has a preferred direction
+and does. It stores ten more face arrays and two viscosity copies.
+
+| | `Jacobi()` | `FSAI()` |
+|---|---|---|
+| `solve_DYREL!` | 2D, 3D | 2D, without a free surface |
+| `solve_VariationalDYREL!`, free surface included | 2D, 3D | 2D |
+| Nonuniform grids | as the solver | yes |
+| Periodic boundaries | as the solver | no |
+| Several MPI ranks | yes | yes, one more halo exchange per iteration |
+
+Unsupported combinations throw an `ArgumentError`. With `FSAI()` the iteration count does
+not depend on the number of ranks, up to round-off.
+
+The bound $\lambda_{\max} = 4$ is proven for the supported 2D cases, with one exception: the
+horizontal part of the free-surface stabilization, which makes the operator nonsymmetric.
+Convergence with restarted momentum is not proven. The solver stops with an error if the
+factor does not exist because a single cut cell has no connection to the rest of the rock;
+use `Jacobi()` in that case.
+Larger patches of rock surrounded by air are not detected. With either preconditioner, the
+solve does not converge if gravity acts on such a patch and the stabilization is off.
+
+With either preconditioner, the solver stops with an error if the momentum error exceeds 1000
+times its smallest value in the same velocity solve. Then use a smaller `CFL`, a smaller time
+step if the free-surface stabilization is on, or the other preconditioner.
+
 ## Anderson acceleration of the Powell--Hestenes loop
 
 The Powell--Hestenes loop updates the pressure as a fixed-point iteration,

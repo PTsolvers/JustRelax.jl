@@ -1,0 +1,55 @@
+"""
+    abstract type AbstractPreconditioner end
+
+Velocity preconditioner of [`solve_DYREL!`](@ref JustRelax.JustRelax2D.solve_DYREL!) and
+`solve_VariationalDYREL!`, passed as `DYREL(...; preconditioner)`. The available ones are
+[`Jacobi`](@ref) and [`FSAI`](@ref).
+"""
+abstract type AbstractPreconditioner end
+
+"""
+    Jacobi()
+
+Diagonal preconditioner with per-node pseudo-time steps and damping. It is the default of `DYREL`,
+stores no arrays, and works with every DYREL solver, grid and boundary condition.
+"""
+struct Jacobi <: AbstractPreconditioner end
+
+"""
+    FSAI()
+
+Factorized sparse approximate inverse of the 2D momentum operator, with a global pseudo-time step
+and restarted momentum. It couples each velocity node to its neighbors of the same component, and
+usually takes fewer iterations than [`Jacobi`](@ref).
+
+It stores ten more face arrays and two viscosity copies. It works with
+[`solve_DYREL!`](@ref JustRelax.JustRelax2D.solve_DYREL!) and `solve_VariationalDYREL!` in 2D,
+on uniform and nonuniform grids, and on several MPI ranks. Periodic boundaries, 3D grids, and a free
+surface in `solve_DYREL!` throw an `ArgumentError`.
+
+The pseudo-time step relies on the bound 4 of the largest eigenvalue, which is proven for these cases,
+except for the horizontal part of the free-surface stabilization (see `verification/`).
+"""
+struct FSAI <: AbstractPreconditioner end
+
+# Scalars of the accelerated velocity iteration, shared by the preconditioners with a global step
+mutable struct AcceleratedIteration{T}
+    λmax::T        # bound of the largest eigenvalue of the preconditioned operator
+    dτ²::T         # squared pseudo-time step
+    k::Int         # iterations since the last momentum restart
+end
+AcceleratedIteration{T}() where {T} = AcceleratedIteration{T}(zero(T), zero(T), 0)
+
+# State of the FSAI preconditioner `M = GᵀG S`, with `S` the control volumes. Every array is shaped
+# like its velocity component: momentum row (i, j) is stored at (i + 1, j + 1). The outermost entries
+# hold rows of the neighboring rank; on the domain boundary they are zero, except in `W`, where they
+# are not used.
+struct FSAIState{A, T}
+    g::NTuple{2, A}        # diagonal of G
+    gW::NTuple{2, A}       # west neighbor
+    gS::NTuple{2, A}       # south neighbor
+    W::NTuple{2, A}        # G S R
+    R::NTuple{2, A}        # S R, with R the momentum residual
+    η_build::NTuple{2, A}  # center and vertex viscosities of the last build
+    iteration::AcceleratedIteration{T}
+end

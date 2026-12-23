@@ -112,6 +112,8 @@ fractions the variational solvers use to mask air cells.
 `DYREL(backend, stokes, rheology, phase_ratios[, ϕ], di, dt; global_penalty=true, ...)` —
 dynamic-relaxation state; must be built before the time loop. `global_penalty=true` uses
 mean finite viscosity for the numerical penalty scale; `false` uses local viscosity.
+`preconditioner = Jacobi()` (default) or `FSAI()` selects the velocity preconditioner; these
+option types are exported by the root module, and `DYREL` stores the state built from them.
 
 `StressParticles`, `PrincipalStress`, `WENO5` — see `src/stress_rotation/`,
 `src/stokes/PrincipalStresses.jl`, `src/types/weno.jl`.

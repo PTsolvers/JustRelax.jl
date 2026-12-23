@@ -199,14 +199,14 @@ def emitProblem (p : Problem) (seed : Nat) : IO Unit := do
   emitTable name "ggS" fun s => south s * F.gSq.get s
   let (V, seed) := (drawTable N M).run (seed + 1000)
   let (r, _) := (drawTable N M).run seed
-  let SAV := applySA x y act p.walls a V
+  let sAV := applySA x y act p.walls a V
   emitTable name "V" V.get
-  emitTable name "AV" fun s => SAV.get s / volume x y s - match s with
+  emitTable name "AV" fun s => sAV.get s / volume x y s - match s with
     | .inl _ => 0
     | .inr (i, l) => if act s then advection x N p.θdt (rockLoad ϕ m) (uOf V) i l else 0
   -- `applySA` leaves the horizontal free-surface term out
   if p.θdt = 0 then
-    emitTable name "MAV" (applyM x y b act F SAV).get
+    emitTable name "MAV" (applyM x y b act F sAV).get
   emitTable name "r" r.get
   emitTable name "Mr" (applyM x y b act F (Table.of fun s => volume x y s * r.get s)).get
 

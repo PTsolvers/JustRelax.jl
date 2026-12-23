@@ -138,7 +138,7 @@ function update_stress!(ctx, V)
     if isnothing(ϕ)
         JR2D.compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, grid._di, ni, dt, true)
         JR2D.compute_stress_viscosity_DYREL!(
-            dim, τ_trial, stokes, θc, dyrel.γ_eff, rheology, phase_ratios, 1, dt, 1.0, (;), (-Inf, Inf), true,
+            dim, τ_trial, stokes, θc, dyrel.γ_eff, rheology, phase_ratios, 1, dt, 1.0, (; P = stokes.P), (-Inf, Inf), true,
         )
     else
         JR2D.compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, grid._di, ni, dt, true)

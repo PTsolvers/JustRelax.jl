@@ -61,7 +61,7 @@ end
 # power of two identical copies they equal those of a run on one rank.
 function on_grid(f, n, dims; comm = comm_world)
     ni = map(d -> (n - 2) ÷ d + 2, dims)
-    igg = IGG(init_global_grid(ni..., 1; dimx = dims[1], dimy = dims[2], dimz = 1, comm, init_MPI = false, quiet = true)...)
+    igg = IGG(init_global_grid(ni..., 1; dimx = dims[1], dimy = dims[2], dimz = 1, comm, init_MPI = false, select_device = false, quiet = true)...)
     result = f(igg, ni)
     finalize_global_grid(; finalize_MPI = false)
     return result

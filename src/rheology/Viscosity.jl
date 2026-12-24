@@ -180,15 +180,12 @@ end
         Aii = Axx[I...], Ayy[I...]
         Axy = gather(Axyv)
 
-        # we need strain rate not to be zero, otherwise we get NaNs
-        AII_0 = allzero(Aii...) * eps()
-
         # argument fields at local index
         args_ij = local_viscosity_args(args, I...)
 
         # compute second invariant of strain rate tensor: mean-of-squares over the
         # 4 vertices surrounding cell center I, as in the 3D kernel
-        AII = second_invariant(AII_0 + Aii[1], -AII_0 + Aii[2], Axy)
+        AII = nonzero_invariant(second_invariant(Aii..., Axy))
 
         # compute and update stress viscosity
         ηi = fn_viscosity(rheology, AII, args_ij)
@@ -219,7 +216,7 @@ end
         args_ij = local_viscosity_args(args, I...)
 
         # compute second invariant of strain rate tensor
-        AII_ij = AII[I...]
+        AII_ij = nonzero_invariant(AII[I...])
 
         # compute and update stress viscosity
         ηi = fn_viscosity(rheology, AII_ij, args_ij)
@@ -375,9 +372,6 @@ end
         # cache
         A = Axx[I...], Ayy[I...], Axyv[I...]
 
-        # we need strain rate not to be zero, otherwise we get NaNs
-        AII_0 = allzero(A...) * eps()
-
         # argument fields at local index
         args_ij = fn_args(args, I...)
 
@@ -385,8 +379,7 @@ end
         ratio_ij = viscosity_phase_ratio(air_phase, @cell(ratios_center[I...]))
 
         # compute second invariant of strain rate tensor
-        Aij = AII_0 + A[1], -AII_0 + A[2], A[3]
-        AII = second_invariant(Aij...)
+        AII = nonzero_invariant(second_invariant(A...))
 
         # compute and update stress viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ij, AII, fn_viscosity, args_ij)
@@ -406,13 +399,10 @@ end
     @inbounds begin
         A = vertex_normals(fn_viscosity, Axx, Ayy, ϕ, periodic, i, j)..., Axyv[i, j]
 
-        # we need strain rate not to be zero, otherwise we get NaNs
-        AII_0 = allzero(A...) * eps()
-
         args_ij = local_viscosity_args_vertex(args, periodic, i, j)
         ratio_ij = viscosity_phase_ratio(air_phase, @cell(ratios_vertex[i, j]))
 
-        AII = second_invariant(AII_0 + A[1], -AII_0 + A[2], A[3])
+        AII = nonzero_invariant(second_invariant(A...))
 
         ηi = compute_phase_viscosity(rheology, ratio_ij, AII, fn_viscosity, args_ij)
         ηi = continuation_log(ηi, ηv[i, j], ν)
@@ -444,17 +434,13 @@ Base.@propagate_inbounds @inline vertex_normals(::typeof(compute_viscosity_τII)
     @inbounds begin
         Aij_normal = Axx[I...], Ayy[I...], Azz[I...]
 
-        # we need strain rate not to be zero, otherwise we get NaNs
-        AII_0 = allzero(Aij_normal...) * eps()
-
         # argument fields at local index
         args_ijk = local_viscosity_args(args, I...)
 
         # compute second invariant of strain rate tensor
-        Aij_normal = Aij_normal .+ (AII_0, -AII_0 * 0.5, -AII_0 * 0.5)
         Aij_shear = gather_yz(Ayzv), gather_xz(Axzv), gather_xy(Axyv)
         Aij = (Aij_normal..., Aij_shear...)
-        AII = second_invariant(Aij...)
+        AII = nonzero_invariant(second_invariant(Aij...))
 
         # update stress and effective viscosity
         ηi = fn_viscosity(rheology, AII, args_ijk)
@@ -491,9 +477,6 @@ end
     @inbounds begin
         Aij_normal = Axx[I...], Ayy[I...], Azz[I...]
 
-        # we need strain rate not to be zero, otherwise we get NaNs
-        AII_0 = allzero(Aij_normal...) * eps()
-
         # # argument fields at local index
         args_ijk = fn_args(args, I...)
 
@@ -501,10 +484,9 @@ end
         ratio_ijk = viscosity_phase_ratio(air_phase, @cell(ratios_center[I...]))
 
         # compute second invariant of strain rate tensor
-        Aij_normal = Aij_normal .+ (AII_0, -AII_0 * 0.5, -AII_0 * 0.5)
         Aij_shear = gather_yz(Ayzv), gather_xz(Axzv), gather_xy(Axyv)
         Aij = (Aij_normal..., Aij_shear...)
-        AII = second_invariant(Aij...)
+        AII = nonzero_invariant(second_invariant(Aij...))
 
         # update stress and effective viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ijk, AII, fn_viscosity, args_ijk)
@@ -516,6 +498,12 @@ end
 end
 
 ## HELPER FUNCTIONS
+
+# Invariant the creep viscosity is evaluated at: `eps()` stands in for zero, where the viscosity
+# η = τII / 2εII of a creep law is 0/0. The test must be on the invariant: its squares underflow, so
+# it is zero for components below about 1e-162, as at the front of a solution spreading from rest.
+@inline nonzero_invariant(AII) = iszero(AII) ? oftype(AII, eps()) : AII
+
 getindex_or_scalar(A::AbstractArray, I::Vararg{Integer, N}) where {N} = A[I...]
 getindex_or_scalar(A::Number, I::Vararg{Integer, N}) where {N} = A
 

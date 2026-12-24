@@ -63,6 +63,7 @@ MuladdMacro = "0.2"
 ParallelStencil = "0.16.4, 0.17"
 ParallelTestRunner = "2"
 Printf = "1.10"
+Random = "1.10"
 Reexport = "1.2.2"
 SpecialFunctions = "2"
 StaticArrays = "1"
@@ -78,10 +79,11 @@ GeophysicalModelGenerator = "3700c31b-fa53-48a6-808a-ef22d5a84742"
 InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
 ParallelTestRunner = "d3525ed8-44d0-4b2c-a655-542cee43accc"
 Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 Suppressor = "fd094767-a336-5f1f-9728-57cf17d0bbfb"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 
 [targets]
-test = ["GeophysicalModelGenerator", "InteractiveUtils", "ParallelTestRunner", "Pkg", "SpecialFunctions", "Suppressor", "Test", "TimerOutputs"]
+test = ["GeophysicalModelGenerator", "InteractiveUtils", "ParallelTestRunner", "Pkg", "Random", "SpecialFunctions", "Suppressor", "Test", "TimerOutputs"]

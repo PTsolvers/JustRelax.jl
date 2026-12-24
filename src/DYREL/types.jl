@@ -1,5 +1,5 @@
 """
-    struct DYREL{T, F}
+    struct DYREL{T, F, P}
 
 Structure containing parameters and arrays for the DYREL (Dynamic Relaxation) solver.
 
@@ -22,8 +22,9 @@ Structure containing parameters and arrays for the DYREL (Dynamic Relaxation) so
 - `ϵ`: General convergence tolerance.
 - `ϵ_vel`: Velocity convergence tolerance.
 - `c_fact`: Damping scaling factor.
+- `preconditioner`: Preconditioner of the velocity solve: [`Jacobi`](@ref), or the state of another one.
 """
-struct DYREL{T, F}
+struct DYREL{T, F, P}
     γ_eff::T  # penalty parameter
     Dx::T     # diagonal preconditioner
     Dy::T     # diagonal preconditioner
@@ -60,4 +61,5 @@ struct DYREL{T, F}
     ϵ::F      # convergence criterion
     ϵ_vel::F  # convergence criterion
     c_fact::F # damping factor
+    preconditioner::P # preconditioner of the velocity solve
 end

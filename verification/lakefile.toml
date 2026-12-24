@@ -17,3 +17,11 @@ root = "ExportOperators"
 [[lean_exe]]
 name = "exportAverages"
 root = "ExportAverages"
+
+[[lean_exe]]
+name = "exportPreconditioners"
+root = "ExportPreconditioners"
+
+[[lean_exe]]
+name = "exportOperators3D"
+root = "ExportOperators3D"

@@ -38,3 +38,4 @@ they read on both the light and the dark site theme.
 | `tikz/rock_ratio_locations.tex` | `assets/rock_ratio_locations.svg` | `man/variational_stokes.md` |
 | `tikz/variational_surface_elimination.tex` | `assets/variational_surface_elimination.svg` | `man/variational_stokes.md` |
 | `makie/field_interpolations.jl` | `assets/field_interpolations_*.svg` | `man/field_interpolations.md` |
+| `makie/preconditioners.jl` | `assets/preconditioner_*.svg` | `man/preconditioners.md` |

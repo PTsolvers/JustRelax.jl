@@ -241,7 +241,7 @@ include("types/heat_diffusion.jl")
 include("variational_stokes/types.jl")
 
 include("preconditioner/types.jl")
-export Jacobi, FSAI
+export Jacobi, FSAI, BPX
 
 include("DYREL/types.jl")
 export GlobalPenalty, LocalPenalty, BoundedPenalty

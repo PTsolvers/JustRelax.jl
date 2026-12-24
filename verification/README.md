@@ -11,7 +11,7 @@ transitive dependencies.
 Install [elan](https://lean-lang.org/install/manual/), then from this directory:
 
 ```sh
-lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases Mathlib.Algebra.Order.Chebyshev Mathlib.Analysis.Matrix.PosDef Mathlib.Analysis.Matrix.Order Mathlib.LinearAlgebra.Matrix.Charpoly.Coeff Mathlib.LinearAlgebra.Matrix.Charpoly.Eigs Mathlib.Tactic.IntervalCases Mathlib.Algebra.BigOperators.Field Mathlib.Analysis.SpecialFunctions.Trigonometric.Bounds Mathlib.Analysis.Normed.Algebra.GelfandFormula Mathlib.Analysis.Matrix.Normed Mathlib.Analysis.Complex.Norm Mathlib.Tactic.SplitIfs
+lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases Mathlib.Algebra.Order.Chebyshev Mathlib.Analysis.Matrix.PosDef Mathlib.Analysis.Matrix.Order Mathlib.LinearAlgebra.Matrix.Charpoly.Coeff Mathlib.LinearAlgebra.Matrix.Charpoly.Eigs Mathlib.Tactic.IntervalCases Mathlib.Algebra.BigOperators.Field Mathlib.Analysis.SpecialFunctions.Trigonometric.Bounds Mathlib.Analysis.Normed.Algebra.GelfandFormula Mathlib.Analysis.Matrix.Normed Mathlib.Analysis.Complex.Norm Mathlib.Tactic.SplitIfs Mathlib.Analysis.SpecialFunctions.Trigonometric.Chebyshev.RootsExtrema Mathlib.LinearAlgebra.Matrix.Kronecker Mathlib.Algebra.Order.Star.Real Mathlib.Order.Interval.Finset.Fin Mathlib.Tactic.Module
 lake build
 lake check
 lake exe exportOperators > ../test/fixtures/lean_operators.tsv
@@ -374,6 +374,28 @@ ranks, if the forward pass runs one row into the east and north halo (`fsai2_one
 south-east and north-west corners of the halo are needed (`fsai2_corner_SE_necessary`,
 `fsai2_corner_NW_necessary`).
 
+`BPX.lean` treats the preconditioner `M = (F + Σ P_ℓ B_ℓ P_ℓᵀ) S` of `BPX()`, with a positive definite fine
+level `F` and positive diagonals `B_ℓ`; the solver takes the inverse diagonal of `S A` for `F`.
+`BPXTransfers.lean` holds the 1D interpolation tables, with walls, nonuniform spacing and a merged last cell,
+and proves on uniform grids that the restriction is the transpose of the prolongation (`RVx_eq_transpose`,
+`RVy_eq_transpose`). `BPXBound.lean` bounds `λmax` without an eigenvalue iteration; the bound is several
+times the true value, so the solver estimates `λmax` with Lanczos steps instead. That the estimate lies above
+`λmax` is tested, not proven. The BPX part of `Decomposition.lean` gives the halo exchanges that several
+ranks need (`bpx_partition_independent`, `bpx_overlap_independent`).
+
+`BPXDiagonal.lean` covers two rules of `bpx_diagonal!`. The part `e ≥ 0` of the fine diagonal that the
+coefficients of the levels miss is restricted with the weights of `P`, not with their squares. The result
+bounds the energy `Σ e v²` of every interpolated `v` over any number of levels (`energy_extra_le`), because
+the rows of `P` are nonnegative and add to at most 1. The interpolation tables satisfy this on any grid with
+free-slip or no-slip walls (`coordFaces_substochastic`, `coordCells_substochastic`, and the merged variants).
+For the links to rows without an unknown, this `e` covers the energy of cutting off the shape of a coarse
+unknown (`cut_shape_energy_le`), which has a single velocity component. The second rule gives some coarse rows
+no correction. This keeps `M S⁻¹` positive definite and does not raise `λmax(M A)` (`dropped_posDef`,
+`eigenvalue_le_of_dropped`), and the remaining rows alone enter the bound of `λmax`
+(`eigenvalue_le_of_dominated`). A comparison of diagonals enters that bound with the number `m` of coarse
+unknowns that a square of the energy touches (`eigenvalue_le_of_diagonal`); without this factor the statement is
+false (`diagonal_not_sufficient`).
+
 `RankIndependence.lean` states when a stencil evaluated per MPI rank on exchanged halos equals the
 one-rank result on the points a rank owns (`rank_independent_iff`), with the exact halo widths
 (`exch_correct_iff`) and corner values from exchanging one axis after the other (`exch2_corner`). The
@@ -389,11 +411,25 @@ direct neighbors and is complete after one pass (`extend_idem`, `extend_ranks`).
 | `weighted_rayleigh_eigenvalues` | `Jacobi` | `xᵀSAx / xᵀSDx` stays inside the spectrum of `D⁻¹A`. |
 | `unweighted_rayleigh_counterexample`, `missing_volume_weight_counterexample` | `Jacobi` | Without the weight `D`, or without `S`, the quotient can leave the spectrum on both sides. |
 | `fsai_charpoly` | `FSAI` | All eigenvalues of `M A` are real and positive for every invertible `G`. |
+| `multilevel_posSemidef`, `multilevel_posDef_of_fine` | `BPX` | `Σ P_ℓ B_ℓ P_ℓᵀ` is positive semidefinite, and positive definite together with a positive definite fine level. |
+| `multilevel_posDef` | `BPX` | The same for a diagonal fine level, the case of the solver. |
+| `energy_restrict_le`, `energy_extra_le` | `BPXDiagonal` | `Pᵀ diag(e) P ⪯ diag(Pᵀ e)` for `e ≥ 0` and rows of `P` that are nonnegative with a sum of at most 1, over one or any number of levels. |
+| `squared_weights_underestimate` | `BPXDiagonal` | Over two levels, squared weights give 5/16 for an energy of 9/16. |
+| `eigenvalue_le_of_dominated` | `BPXDiagonal` | `λmax(M A) ≤ φ + Σ κ_ℓ` if `S A ⪯ φ diag(d)` and `P_ℓᵀ S A P_ℓ ⪯ κ_ℓ diag(c_ℓ)` on the rows with a correction. |
+| `eigenvalue_le_of_diagonal` | `BPXDiagonal` | The same with `κ_ℓ = m_ℓ ρ_ℓ` if `(P_ℓᵀ S A P_ℓ)ᵢᵢ ≤ ρ_ℓ c_ℓᵢ` in these rows. |
+| `dominated_of_rowSum` | `BPXDiagonal` | The same `κ_ℓ` from absolute row sums, `Σⱼ abs((P_ℓᵀ S A P_ℓ)ᵢⱼ) ≤ κ_ℓ c_ℓᵢ`. |
+| `eigenvalue_le_of_dropped` | `BPXDiagonal` | Setting entries of the coarse inverse diagonals to zero does not raise `λmax(M A)`. |
 | `momentum_stable_iff` | `Accelerated` | For constant `0 ≤ m < 1` a mode `μ` is stable iff `0 < β μ < 2 (1 + m)`. |
 | `solver_step_stable` | `Accelerated` | The step from `Λ = μmax` with `0 < CFL < 1` is stable for every mode. |
 
 Not proven: convergence with the iteration-dependent momentum `(k-1)/(k+2)` and its restarts, any
 condition number, and a positive lower bound on the pivots.
+
+Also not proven: that the coarse diagonals of `BPX()` satisfy the hypothesis of `eigenvalue_le_of_diagonal`
+with a moderate `ρ_ℓ`. They come from averaged coefficients, whose energy no theorem compares with that of the
+fine grid. Only the resulting `λmax` is measured: in the tested models its Lanczos estimate is at most about 6
+with a global penalty, and 8 to 9 with a local one on 128 × 128 cells. The proven bound adds up over the levels
+and does not explain values this small.
 
 `Reference.lean` holds computable rational versions of the operator, the diagonal, the factor and its
 application, each proven equal to the real definition the theorems above are about (`rowX_cast`,
@@ -408,7 +444,9 @@ walls, prescribed velocities, a density load with free-surface stabilization, an
 cells and eliminated rows. The square root of the factor is avoided by exporting `g²`, `g·gW` and `g·gS`;
 `M r` and `M A V` are rational. `test/test_preconditioner_reference.jl` runs the production kernels on
 these inputs, which `Float64` holds exactly, and compares with a relative tolerance of `1e-13`, scaled by
-the sum of the absolute terms of an entry and by the cancellation in the pivot.
+the sum of the absolute terms of an entry and by the cancellation in the pivot. The `transfer-*` rows hold
+prolongation matrices of `BPXTransfers.lean` for 2 to 4 coarse cells or faces, which the test compares with
+the tables of `BPX()`.
 
 `Reference3D.lean` holds the rational versions for the 3D `Jacobi` iteration: the rows of the operator
 (`rowX_cast`, `rowY_cast`, `rowZ_cast`, `advection_cast`), the diagonal (`diagX_cast`, `diagY_cast`,

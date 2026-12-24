@@ -1,5 +1,6 @@
-# Figures of `man/preconditioners.md`: the stencil of the FSAI factor, and the spectrum of the
-# momentum operator of the SolVi setup of test/test_preconditioners.jl with either preconditioner.
+# Figures of `man/preconditioners.md`: the stencil of the FSAI factor, the grids of BPX, measured
+# iterations of a subduction model, and the spectrum of the momentum operator of the SolVi setup of
+# test/test_preconditioners.jl with Jacobi and FSAI.
 # Writes `docs/src/assets/preconditioner_*.svg`.
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
@@ -41,6 +42,70 @@ fig_stencil = let
     fig
 end
 save_asset("preconditioner_stencil", fig_stencil)
+
+# ---------------------------------------------------------------------------------------------
+# Additive correction of BPX: every grid scales the restricted residual on its own
+fig_levels = let
+    fig = Figure(size = (680, 400))
+    ax = Axis(fig[1, 1]; aspect = DataAspect())
+    hidedecorations!(ax)
+    hidespines!(ax)
+    levels = (
+        (16, 4.6, C.red, "16 × 16 cells", rich("D", Makie.superscript("−1"))),
+        (8, 2.3, C.green, "8 × 8 cells", rich("C", Makie.subscript("2"))),
+        (4, 0.0, C.green, "4 × 4 cells", rich("C", Makie.subscript("3"))),
+    )
+    xin, xgrid, xscale, xout, y0 = 0.0, 3.3, 5.6, 8.9, 2.3
+    arrow!(a, b, color) = arrows2d!(ax, [Point2f(a)], [Point2f(b)]; argmode = :endpoint, color, shaftwidth = 1.5, tipwidth = 10, tiplength = 10)
+    for (n, y, color, label, factor) in levels
+        ticks = range(-0.75, 0.75, n + 1)
+        linesegments!(ax, [Point2f(xgrid + t, y + s) for t in ticks for s in (-0.75, 0.75)]; color, linewidth = 1)
+        linesegments!(ax, [Point2f(xgrid + s, y + t) for t in ticks for s in (-0.75, 0.75)]; color, linewidth = 1)
+        text!(ax, xgrid, y - 0.82; text = label, align = (:center, :top), fontsize = 13)
+        shift = 0.1 * (y - y0)
+        arrow!((xin + 0.5, y0 + shift), (xgrid - 0.9, y), color)
+        arrow!((xgrid + 0.85, y), (xscale - 0.6, y), color)
+        poly!(ax, Rect2f(xscale - 0.5, y - 0.36, 1.0, 0.72); color = :transparent, strokecolor = color, strokewidth = 1.5)
+        text!(ax, xscale, y; text = factor, align = (:center, :center), fontsize = 17)
+        arrow!((xscale + 0.6, y), (xout - 0.5, y0 + shift), color)
+    end
+    text!(ax, xin, y0; text = "R", align = (:center, :center), fontsize = 20)
+    text!(ax, xin, y0 - 0.45; text = "residual", align = (:center, :top), fontsize = 13)
+    text!(ax, xout, y0; text = "+", align = (:center, :center), fontsize = 26)
+    scatter!(ax, xout, y0; markersize = 34, color = :transparent, strokecolor = C.text, strokewidth = 1.5)
+    arrow!((xout + 0.45, y0), (xout + 1.15, y0), C.text)
+    text!(ax, xout + 1.3, y0; text = "M R", align = (:left, :center), fontsize = 20)
+    for (x, label) in ((1.3, "restrict"), (xscale, "scale"), (7.5, "interpolate"))
+        text!(ax, x, 5.75; text = label, align = (:center, :center))
+    end
+    limits!(ax, -0.7, 11.0, -1.35, 6.1)
+    fig
+end
+save_asset("preconditioner_levels", fig_levels)
+
+# ---------------------------------------------------------------------------------------------
+# Measured iterations, summed over 5 time steps, of miniapps/DYREL2D/subduction/Subduction2D_DYREL.jl with
+# the rheology `init_rheology_nonNewtonian_plastic`, the global penalty and ϵ = 3e-5, on one CPU rank
+fig_resolution = let
+    cells = [64, 128, 256]
+    fig = Figure(size = (560, 300))
+    ax = Axis(
+        fig[1, 1]; xlabel = "cells", ylabel = "iterations", xscale = log2, yscale = log10,
+        xticks = (cells, ["64 × 32", "128 × 64", "256 × 128"]),
+        yticks = ([5000, 10000, 20000, 50000], ["5000", "10000", "20000", "50000"]),
+    )
+    for (label, color, iterations) in (
+            ("Jacobi", C.red, [14100, 27000, 50300]),
+            ("FSAI", C.blue, [7900, 13800, 27100]),
+            ("BPX", C.green, [5900, 6900, 7600]),
+        )
+        scatterlines!(ax, cells, iterations; color, linewidth = 2, markersize = 9)
+        text!(ax, 256, last(iterations); text = label, align = (:left, :center), offset = (10, 0))
+    end
+    limits!(ax, 56, 340, 4500, 65000)
+    fig
+end
+save_asset("preconditioner_resolution", fig_resolution)
 
 # ---------------------------------------------------------------------------------------------
 # SolVi: circular inclusion, 1000 times less viscous than the matrix, in pure shear

@@ -4,7 +4,7 @@
 [`solve_VariationalDYREL!`](@ref JustRelax.JustRelax2D.solve_VariationalDYREL!) find the
 velocity by iteration. A preconditioner lowers the number of iterations, and the converged
 solution stays the same within the tolerance. [`Jacobi`](@ref JustRelax.Jacobi) is the default,
-and [`FSAI`](@ref JustRelax.FSAI) is an alternative.
+and [`FSAI`](@ref JustRelax.FSAI) and [`BPX`](@ref JustRelax.BPX) are alternatives; `BPX()` is for 2D models.
 
 ## What a preconditioner does
 
@@ -90,6 +90,49 @@ One application takes one small stencil pass in 2D and two in 3D instead of a di
 more halo exchange per iteration under MPI. `FSAI()` stores eight more velocity-sized arrays in 2D,
 eighteen in 3D, and a copy of the center and vertex viscosities.
 
+## BPX
+
+Jacobi and FSAI exchange information only between nearby nodes. They remove errors with a
+wavelength of a few cells quickly and errors that span many cells slowly, and a finer grid puts
+more cells into every wavelength. `BPX()`, named after Bramble, Pasciak and Xu, adds corrections
+from a hierarchy of coarser grids, each with half the cells of the previous one along each axis.
+An error that spans 64 cells of the fine grid spans 8 cells three grids further down, where a
+diagonal scaling reduces it well. The preconditioner is a sum over the grids $\ell$, with the fine
+grid as $\ell = 1$:
+
+```math
+M = D^{-1} + \sum_{\ell \ge 2} P_\ell\, C_\ell\, P_\ell^{\mathsf T} S .
+```
+
+![The residual R goes to three grids with 16 × 16, 8 × 8 and 4 × 4 cells. Each grid scales it, by the inverse of D on the fine grid and by C₂ and C₃ on the coarser ones. The interpolated results add up to M R](../assets/preconditioner_levels.svg)
+
+*One application of `BPX()` on 16 × 16 cells. All grids start from the same residual, which the fine grid uses unchanged, and their corrections are added.*
+
+- **Transfers.** $P_\ell$ interpolates a velocity linearly from grid $\ell$ to the fine grid. Its transpose
+  $P_\ell^{\mathsf T}$ collects the residual with the same weights. The weights follow from the
+  vertex coordinates, so they contain the refinement of a nonuniform grid. If the number of cells is
+  odd, the last coarse cell holds three finer ones.
+- **Coarse diagonals.** $C_\ell$ holds the inverse diagonal that the momentum operator has on grid
+  $\ell$, with viscosities averaged from the finer grid. An average can hide stiff rock next to a
+  viscosity jump, so a second diagonal, computed from the operator on the next finer grid, limits
+  the correction there.
+- **Free surfaces and prescribed velocities.** A coarse velocity node between two cells without rock
+  gets no correction. Next to nodes inside the domain whose velocity is prescribed (`dirichlet`),
+  $C_\ell$ is smaller, because the correction is cut off there.
+
+The iteration is the one of `FSAI()`, but $\lambda_{\max}$ is an estimate from ten steps of the
+Lanczos method instead of the constant 4. The solver rebuilds the coarse grids and repeats the
+estimate once a viscosity has changed by more than a factor of 1.5. In between, it shortens the
+pseudo-time step if a viscosity grows. With the free-surface stabilization, the solver adds a margin
+for the horizontal part of that term to $\lambda_{\max}$, and stops with an error if the margin exceeds a tenth
+of the estimate, which happens at large time steps. In that case, reduce the time step or `free_surface`.
+
+One application adds a restriction and an interpolation per coarser grid to the work of Jacobi. In
+CPU benchmarks, an iteration typically took 1.1 to 1.4 times as long as with `FSAI()` on grids 256 cells
+wide, and 1.4 to 2.4 times on 64 × 64 cells or fewer. Under MPI, every coarser grid adds one halo exchange per iteration.
+`BPX()` stores eleven arrays of about the size of the grid and six smaller ones per coarser grid,
+about 15 % more memory than `FSAI()`.
+
 ## Selecting a preconditioner
 
 The choice is a keyword of the [`DYREL`](@ref JustRelax.JustRelax2D.DYREL) constructor. The solver call does not change:
@@ -108,24 +151,41 @@ out = solve_DYREL!(
 out.iter  # iterations of this solve
 ```
 
+`BPX()` is passed in the same way and uses as many grids as the resolution allows.
+`BPX(; nlevels = 4)` limits their number to four, the fine grid included.
+
 For `solve_VariationalDYREL!`, pass the `RockRatio` after `phase_ratios`, as described in
 [Variational DYREL](@ref).
 
-| | `Jacobi()` | `FSAI()` |
-|:---|:---|:---|
-| `solve_DYREL!` | 2D, 3D | 2D, 3D, without a free surface |
-| `solve_VariationalDYREL!`, free surface included | 2D, 3D | 2D, 3D |
-| Nonuniform grids | as the solver | as the solver |
-| Periodic boundaries | as the solver | as the solver, at least 3 cells along a periodic direction |
-| Several MPI ranks | yes | yes |
+| | `Jacobi()` | `FSAI()` | `BPX()` |
+|:---|:---|:---|:---|
+| `solve_DYREL!` | 2D, 3D | 2D, 3D, without a free surface | 2D, without a free surface |
+| `solve_VariationalDYREL!`, free surface included | 2D, 3D | 2D, 3D | 2D |
+| Nonuniform grids | as the solver | as the solver | yes |
+| Periodic boundaries | as the solver | as the solver, at least 3 cells along a periodic direction | no |
+| Several MPI ranks | yes | yes | yes, with suitable local sizes |
 
 Unsupported combinations throw an `ArgumentError`. The iteration count of `FSAI()` does not depend
-on the number of ranks, up to round-off.
+on the number of ranks, up to round-off. The same holds for `BPX()` as long as the number of grids
+stays the same, with or without the free-surface stabilization.
+
+On one rank, `BPX()` accepts any number of cells and coarsens until an axis has fewer than 8. On several
+ranks, the local grid size decides how many grids there are:
+
+- Along an axis divided among ranks, the number $n$ of local cells, which includes the overlap of 2, must be
+  even and at least 6. An undivided axis needs at least 8 cells. Otherwise there is no coarser grid, and
+  the constructor throws an `ArgumentError`.
+- Each further grid halves $n - 2$. Sizes $n = m\,2^k + 2$ with a small $m$ give the most grids: 130
+  local cells allow seven, 126 only three.
+- Call `DYREL` after `init_global_grid`, because the coarse grids copy the layout of the ranks.
 
 ## Which one to use
 
-Keep `Jacobi()` for a free surface in `solve_DYREL!`. For other models, try `FSAI()`. On
-32 × 32 cells and with the default penalty, the 2D solvers take these iterations:
+Keep `Jacobi()` for a free surface in `solve_DYREL!`. For other models, try `FSAI()`; in 2D
+without periodic boundaries, try `BPX()` on grids finer than about 64 × 64 cells.
+
+On 32 × 32 cells and with the default penalty, `FSAI()` compares with `Jacobi()` as follows, in iterations
+of the 2D solvers:
 
 | Setup | `Jacobi()` | `FSAI()` | Change |
 |:---|---:|---:|---:|
@@ -153,7 +213,60 @@ With one viscosity, as in the Taylor–Green benchmark, `FSAI()` takes as many i
 `Jacobi()`. An iteration with `FSAI()` costs more, so compare run times on your own model and
 hardware before a long run.
 
-Two cases call for `Jacobi()` in 2D as well:
+The gain of `BPX()` grows with the resolution. These iteration counts are from a CPU with 4
+threads and one rank, on uniform grids without a free surface and with `penalty = GlobalPenalty()`:
+
+| Setup | Cells | `Jacobi()` | `FSAI()` | `BPX()` | `FSAI()` / `BPX()` |
+|:---|:---|---:|---:|---:|---:|
+| SolCx-type viscosity jump of 1000 | 128 × 128 | 21960 | 15340 | 1780 | 8.6 |
+| | 256 × 256 | 40320 | 30980 | 1760 | 17.6 |
+| Inclusion 1000 times stiffer, off center | 128 × 128 | 24500 | 17960 | 1440 | 12.5 |
+| | 256 × 256 | 49300 | 35880 | 1760 | 20.4 |
+| Shear band, 15 steps | 128 × 128 | 69490 | 48820 | 11820 | 4.1 |
+| Subduction, viscoelastoplastic, 5 steps | 256 × 128 | 50300 | 27100 | 7600 | 3.6 |
+| Power-law inclusion | 64 × 64 | 5770 | 4000 | 4050 | 1.0 |
+
+![Iterations against resolution. From 64 × 32 to 256 × 128 cells, Jacobi rises from 14100 to 50300, FSAI from 7900 to 27100, and BPX from 5900 to 7600](../assets/preconditioner_resolution.svg)
+
+*Iterations of five time steps of the viscoelastoplastic subduction model in the table, on logarithmic axes.*
+
+`BPX()` also takes fewer iterations below a free surface, in `solve_VariationalDYREL!` with the free-surface
+stabilization. The first model is an inclusion 100 times stiffer than its surroundings, solved with
+`BPX(; nlevels = 4)`. The second has a region of prescribed velocity inside the domain. These counts are from one
+CPU rank, with a convergence check every 20 iterations:
+
+| Setup | Cells | `FSAI()` | `BPX()` | `FSAI()` / `BPX()` |
+|:---|:---|---:|---:|---:|
+| Curved surface, first step | 66 × 66 | 2460 | 1160 | 2.1 |
+| | 130 × 130 | 3500 | 1560 | 2.2 |
+| Subduction, 5 steps | 64 × 32 | 4180 | 2540 | 1.6 |
+| | 128 × 64 | 8400 | 3440 | 2.4 |
+| | 256 × 128 | 19580 | 3980 | 4.9 |
+
+`BPX()` gains less, or nothing, in two situations:
+
+- **Small grids.** On 64 × 64 cells or fewer, the saved iterations can be too few to pay for the
+  coarse grids. The power-law inclusion on 64 × 64 cells takes as many iterations as with `FSAI()`, and
+  each one costs more.
+- **Strongly refined grids.** On 256 × 256 cells refined vertically toward the center of the box, with
+  the largest cells about 32 times higher than the smallest, the SolCx-type model takes 11580
+  iterations with `BPX()` and 83480 with `FSAI()`, a ratio of 7.2 instead of 17.6. For an inclusion
+  1000 times weaker than its surroundings, refinement lowers the ratio from 8.2 to 3.7.
+
+For strong inclusions, prefer `GlobalPenalty()` to `LocalPenalty()` with `BPX()` too. On 128 × 128 cells, an inclusion 1000 times
+weaker than its surroundings takes 7 pressure updates with the global penalty and 226 with the local one, and
+one 1000 times stiffer takes 6 and 33.
+
+On 258 × 258 cells, the SolCx-type model takes 1920 iterations with `BPX()` on 1, 2 and 4 CPU ranks, and the
+stiff inclusion 1560.
+
+A free surface with a vertical step can keep the solve from converging. With the step at 55 % of the width,
+neither `FSAI()` nor `BPX()` converged on 34 × 34 and 130 × 130 cells, and both did on 66 × 66.
+
+An iteration with `FSAI()` or `BPX()` costs more than one with `Jacobi()`, so compare run times on your
+own model and hardware before a long run.
+
+Two cases call for `Jacobi()` instead of `FSAI()`:
 
 - **Mirror-symmetric models with a stiff inclusion and `global_penalty = false`.** The SolVi
   setup with a centered inclusion 1000 times stiffer than its surroundings takes 3900
@@ -163,7 +276,7 @@ Two cases call for `Jacobi()` in 2D as well:
   iterations in every case measured.
 - **An isolated cut cell.** In the variational solver, a single cell of rock that touches no
   other rock leaves $G$ undefined, and the solver stops with an error. Larger patches of rock
-  surrounded by air are not detected. With either preconditioner, the solve does not converge
+  surrounded by air are not detected. With any preconditioner, the solve does not converge
   if gravity acts on such a patch and the free-surface stabilization is off.
 
 ## What is proven
@@ -176,6 +289,12 @@ is 6, as `Operator3D.eigenvalue_le_six` for Jacobi and `FSAIBound3D.eigenvalue_l
 on bounded and periodic grids. The proof
 leaves out the horizontal part of the free-surface stabilization, which makes $A$ nonsymmetric.
 Convergence of the restarted iteration is not proven.
+
+For `BPX()`, $\lambda_{\max}$ is an estimate, and tests rather than a proof show that it is large enough. The
+Lean files prove several properties of the preconditioner. `BPX.multilevel_posDef` states that $M S^{-1}$ is
+symmetric positive definite for positive diagonals and any interpolation.
+`BPXTransfers.RVx_eq_transpose` and `BPXTransfers.RVy_eq_transpose` state, for uniform spacing and an even number of
+cells, that the restriction of each velocity component is the transpose of its interpolation.
 
 See also [Using the APT method with auto tuned damping coefficients](@ref) for the solver
 around the preconditioner, its tolerance and its other options.

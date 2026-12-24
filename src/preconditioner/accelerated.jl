@@ -5,6 +5,8 @@
 #   update!(state, V, dVdτ, m, β, dirichlet)        dVdτ = m dVdτ + M R, V += β dVdτ
 #   rebuild_factor(state)                           viscosity change that triggers a rebuild
 #   preconditioner_name(state)                      name of its option type
+#   limit_step!(state, ctx, growth)                 optional: step after the viscosity grew by `growth`
+#   validate_ranks(state)                           optional: reject an unsupported global grid
 # `state.R` holds the residual times the control volume. Its halo is exchanged before `update!`, so
 # that a velocity node two ranks share gets the same update on both.
 
@@ -19,16 +21,23 @@ const MOMENTUM_GROWTH_LIMIT = 2.0^2
 
 # Constructor option -> state stored in `DYREL`
 preconditioner_state(::Jacobi, ni, periodic) = Jacobi()
+preconditioner_state(::BPX, ::NTuple{3, Integer}, periodic) = throw(ArgumentError("the `BPX` preconditioner supports 2D grids only"))
+
+reject_periodic_preconditioner(name, periodic) =
+    any(periodic) && throw(ArgumentError("the `$name` preconditioner does not support periodic boundaries"))
 
 # Rejects unsupported problems. The solvers call it before they change any field. A free surface needs
 # the `RockRatio` of the variational solver, which passes no `free_surface`.
 validate(::Jacobi, stokes, flow_bcs, free_surface = false) = nothing
 function validate(state, stokes, flow_bcs, free_surface = false)
     name = preconditioner_name(state)
+    validate_ranks(state)
     iszero(free_surface) && !flow_bcs.free_surface ||
         throw(ArgumentError("`solve_DYREL!` with the `$name` preconditioner does not support a free surface; use `solve_VariationalDYREL!`"))
     return nothing
 end
+
+validate_ranks(state) = nothing
 
 # Viscosities the Jacobi step bound refers to; the accelerated states carry their own
 reference_viscosity(::Jacobi, viscosities) = map(copy, viscosities)
@@ -67,9 +76,9 @@ function setup!(state, ctx)
 end
 
 # The free-surface stabilization follows the density, which changes between velocity solves. Its
-# vertical part is a nonnegative diagonal entry, which the diagonal and the factor contain. Its
-# horizontal part, proportional to the time step, makes the operator nonsymmetric. It enters neither,
-# nor the proof of λmax.
+# vertical part is a nonnegative diagonal entry, which the preconditioners contain. Its horizontal
+# part, proportional to the time step, makes the operator nonsymmetric. It does not enter them, and of
+# the bounds of λmax only that of `BPX`.
 start_pass!(state, ctx) = iszero(ctx.free_surface) ? nothing : rebuild!(state, ctx)
 
 function rebuild!(state, ctx)
@@ -79,6 +88,8 @@ function rebuild!(state, ctx)
     return nothing
 end
 
+limit_step!(state, ctx, growth) = nothing
+
 function inner_step!(state, ctx, iter)
     (; stokes, momentum_pressure, ϕ, fields, residuals, θc, ρg, grid, dt, free_surface, dirichlet, weightR, linear_viscosity, nout, dim, timer) = ctx
     (; di, _di) = grid
@@ -86,8 +97,9 @@ function inner_step!(state, ctx, iter)
 
     @timed_section timer "pseudo-time-step update" begin
         # a viscosity that grows raises the largest eigenvalue, so it cannot wait for the next check
-        if !linear_viscosity && viscosity_change(/, stokes, state) > rebuild_factor(state)
-            rebuild!(state, ctx)
+        if !linear_viscosity
+            growth = viscosity_change(/, stokes, state)
+            growth > rebuild_factor(state) ? rebuild!(state, ctx) : limit_step!(state, ctx, growth)
         end
     end
 

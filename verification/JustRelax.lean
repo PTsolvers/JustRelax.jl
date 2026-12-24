@@ -29,9 +29,13 @@ public import JustRelax.Jacobi
 public import JustRelax.Operator
 public import JustRelax.FSAI
 public import JustRelax.FSAIBound
+public import JustRelax.BPX
 public import JustRelax.Accelerated
+public import JustRelax.BPXTransfers
 public import JustRelax.Decomposition
 public import JustRelax.Reference
+public import JustRelax.BPXBound
+public import JustRelax.BPXDiagonal
 public import JustRelax.FSAIPivot
 public import JustRelax.Operator3D
 public import JustRelax.FSAIBound3D

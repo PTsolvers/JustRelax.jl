@@ -48,8 +48,8 @@ include("helpers_preconditioners.jl")
 
 const comm_world = JustRelax.MPI.COMM_WORLD
 
-@parallel_indices (i, j) function init_inclusion!(phases, xc, yc)
-    inside = (xc[i] - 0.5)^2 + (yc[j] - 0.5)^2 ≤ 0.2^2
+@parallel_indices (i, j) function init_inclusion!(phases, xc, yc, center)
+    inside = (xc[i] - center[1])^2 + (yc[j] - center[2])^2 ≤ 0.2^2
     @index phases[1, i, j] = inside ? 0.0 : 1.0
     @index phases[2, i, j] = inside ? 1.0 : 0.0
     return nothing
@@ -73,20 +73,20 @@ function local_part(A, igg, ni, n)
     return A[ntuple(d -> (1:(size(A, d) - n + ni[d])) .+ offset[d], 2)...]
 end
 
-inclusion_material(phase, creep, elasticity) = SetMaterialParams(;
-    Phase = phase, Density = ConstantDensity(; ρ = 0.0), Gravity = ConstantGravity(; g = 0.0),
+inclusion_material(phase, creep, elasticity; ρ = 0.0) = SetMaterialParams(;
+    Phase = phase, Density = ConstantDensity(; ρ), Gravity = ConstantGravity(; g = 1.0),
     CompositeRheology = CompositeRheology((creep, elasticity)), Elasticity = elasticity,
 )
 
-function inclusion_phases(grid, ni)
+function inclusion_phases(grid, ni; center = (0.5, 0.5))
     phase_ratios = PhaseRatios(backend_JP, 2, ni)
-    @parallel (@idx ni) init_inclusion!(phase_ratios.center, grid.xci...)
-    @parallel (@idx ni .+ 1) init_inclusion!(phase_ratios.vertex, grid.xvi...)
+    @parallel (@idx ni) init_inclusion!(phase_ratios.center, grid.xci..., center)
+    @parallel (@idx ni .+ 1) init_inclusion!(phase_ratios.vertex, grid.xvi..., center)
     return phase_ratios
 end
 
-# z = M r, and the largest eigenvalue of M A, for the global host arrays in `data`
-function apply_fsai(igg, ni, n, data; stretch, no_slip, steps = 20)
+# z = M r, the largest eigenvalue of M A, and its bound in the solver, for the global host arrays in `data`
+function apply_preconditioner(igg, ni, n, data; preconditioner, stretch, no_slip, steps = 20)
     part(A) = device(local_part(A, igg, ni, n))
     grid = stretch ? Geometry(device, data.xv, data.yv) : Geometry(ni, (1.0, 1.0))
     phase_ratios = inclusion_phases(grid, ni)
@@ -100,7 +100,7 @@ function apply_fsai(igg, ni, n, data; stretch, no_slip, steps = 20)
         igg.coords[d] < igg.dims[d] - 1 && (selectdim(ηv, d, ni[d] + 1) .*= 2)
     end
     stokes.viscosity.ηv .= device(ηv)
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, 1.0; preconditioner = FSAI())
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, 1.0; preconditioner)
     flow_bcs = VelocityBoundaryConditions(; free_slip = map(_ -> !no_slip, all_sides), no_slip = map(_ -> no_slip, all_sides))
     ctx = (;
         stokes, ϕ = nothing, air_phase = 0, ρg = nothing, free_surface = false, dim = Val(2),
@@ -117,17 +117,17 @@ function apply_fsai(igg, ni, n, data; stretch, no_slip, steps = 20)
     foreach(s -> s .*= JR2D.owned_cells(s), S)
     λmax = lanczos_λmax(frozen_operator(ctx), state, r, S, grid.di; steps)
     # the halo of `z` is not part of the result
-    return map(A -> Array(A)[2:(end - 1), 2:(end - 1)], z), λmax
+    return map(A -> Array(A)[2:(end - 1), 2:(end - 1)], z), λmax, state.iteration.λmax
 end
 
-# pure shear of an inclusion
-function solve_inclusion(igg, ni; rheology, dt, steps, ϵ, ratio = (1, 1), preconditioner = FSAI(), kwargs...)
+# pure shear of an inclusion, which the walls stop if `no_slip`, and its sinking if it is dense
+function solve_inclusion(igg, ni; rheology, dt, steps, ϵ, ratio = (1, 1), preconditioner = FSAI(), center = (0.5, 0.5), no_slip = false, dirichlet = (;), kwargs...)
     grid = ratio == (1, 1) ? Geometry(ni, (1.0, 1.0)) : Geometry(device, refined_vertices.((nx_g(), ny_g()), ratio)...)
-    phase_ratios = inclusion_phases(grid, ni)
+    phase_ratios = inclusion_phases(grid, ni; center)
     stokes = StokesArrays(backend, ni)
     ρg = @zeros(ni...), @zeros(ni...)
     args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
-    flow_bcs = VelocityBoundaryConditions(; free_slip = all_sides)
+    flow_bcs = VelocityBoundaryConditions(; free_slip = map(_ -> !no_slip, all_sides), no_slip = map(_ -> no_slip, all_sides), dirichlet)
     xv, yv = map(Array ∘ collect, grid.xvi)
     stokes.V.Vx .= device([x - 0.5 for x in xv, _ in 1:(ni[2] + 2)])
     stokes.V.Vy .= device([0.5 - y for _ in 1:(ni[1] + 2), y in yv])
@@ -136,6 +136,7 @@ function solve_inclusion(igg, ni; rheology, dt, steps, ϵ, ratio = (1, 1), preco
     stokes.ε.yy .= -1.0
     compute_viscosity!(stokes, phase_ratios, args, rheology, (1.0e-3, 1.0e3))
     flow_bcs!(stokes, flow_bcs)
+    update_halo!(stokes.V.Vx, stokes.V.Vy)
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ, preconditioner)
     iters, converged = Int[], true
     for _ in 1:steps
@@ -171,32 +172,72 @@ function check_rank_independence(solve, n, decompositions)
     return reference
 end
 
+# Number of grids that `BPX` has on every decomposition of `n` × `n` cells, one rank included. The
+# iterations agree only for the same number.
+function nlevels(decompositions, n)
+    count(dims; kwargs...) = on_grid((_, ni) -> 1 + length(DYREL(backend, ni; preconditioner = BPX()).preconditioner.levels), n, dims; kwargs...)
+    return min(count((1, 1); comm = JustRelax.MPI.COMM_SELF), minimum(count, decompositions))
+end
+
 JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
 
-@testset "FSAI on several ranks" begin
+@testset "FSAI and BPX on several ranks" begin
     nprocs = JustRelax.MPI.Comm_size(comm_world)
     @test ispow2(nprocs)
     decompositions = unique([(nprocs, 1), (1, nprocs), (nprocs == 4 ? [(2, 2)] : [])...])
     n = 34
+    # Four grids on every decomposition, a merged cell included: 34 cells suffice for two ranks along an axis,
+    # 66 for four.
+    n_bpx = 2 + 16 * max(2, nprocs)
+    bpx = BPX(; nlevels = nlevels(decompositions, n_bpx))
+    @test bpx.nlevels == 4
 
-    @testset "same operator, stretch = $stretch, no_slip = $no_slip" for (stretch, no_slip) in ((false, false), (true, true))
+    @testset "coarse grids of BPX" begin
+        levels(ni; kwargs...) = map(l -> size(l.normal) .- 2, DYREL(backend, ni; preconditioner = BPX(; kwargs...)).preconditioner.levels)
+        state = DYREL(backend, (18, 18); preconditioner = BPX()).preconditioner
+        for dims in decompositions
+            divided = dims .> 1
+            # local cell counts for a divided and an undivided axis
+            sizes(a, b) = ifelse.(divided, a, b)
+            # 2, then 1 global cells of the coarse grids beyond the domain, and a merged cell on the third grid
+            on_grid(34, dims) do igg, ni
+                @test levels(ni) == (nprocs == 4 && maximum(dims) == 4 ? (sizes(6, 17),) : (sizes(10, 17), sizes(6, 8), sizes(4, 4)))
+                @test levels(ni; nlevels = 2) == levels(ni)[1:1]
+                @test levels(ni; nlevels = 1) == ()
+                nprocs > 1 && @test_throws DimensionMismatch levels(ni .+ 2)
+                validate() = JR2D.validate(state, StokesArrays(backend, ni), VelocityBoundaryConditions(; free_slip = all_sides))
+                if nprocs > 1
+                    @test_throws "call `DYREL` after `init_global_grid`" validate()
+                else
+                    @test isnothing(validate())
+                end
+            end
+            # an odd local size on the divided axes
+            nprocs > 1 && on_grid(2 + 15 * maximum(dims), dims) do igg, ni
+                @test_throws "finds no coarser grid" levels(ni)
+            end
+        end
+    end
+
+    @testset "same operator, $preconditioner, stretch = $stretch, no_slip = $no_slip" for (preconditioner, n) in ((FSAI(), n), (bpx, n_bpx)), (stretch, no_slip) in ((false, false), (true, true))
         rng = MersenneTwister(1)
         vertices() = (x = cumsum([0; 1 .+ 3 .* rand(rng, n)]); x ./ x[end])
         data = (;
             xv = vertices(), yv = vertices(), η = 1.0e4 .^ rand(rng, n, n), ηv = 1.0e4 .^ rand(rng, n + 1, n + 1),
             r = (rand(rng, n + 1, n + 2) .- 0.5, rand(rng, n + 2, n + 1) .- 0.5),
         )
-        z0, λ0 = on_grid((igg, ni) -> apply_fsai(igg, ni, n, data; stretch, no_slip), n, (1, 1); comm = JustRelax.MPI.COMM_SELF)
-        @test 1 ≤ λ0 ≤ 4
+        z0, λ0, bound0 = on_grid((igg, ni) -> apply_preconditioner(igg, ni, n, data; preconditioner, stretch, no_slip), n, (1, 1); comm = JustRelax.MPI.COMM_SELF)
+        @test 1 ≤ λ0 ≤ 1.01 * bound0
         for dims in decompositions
-            z, λ, z_ref = on_grid(n, dims) do igg, ni
-                z, λ = apply_fsai(igg, ni, n, data; stretch, no_slip)
-                (z, λ, map(A -> local_part(A, igg, ni, n), z0))
+            z, λ, bound, z_ref = on_grid(n, dims) do igg, ni
+                z, λ, bound = apply_preconditioner(igg, ni, n, data; preconditioner, stretch, no_slip)
+                (z, λ, bound, map(A -> local_part(A, igg, ni, n), z0))
             end
             for d in 1:2
                 @test max_mpi(maximum(abs, z[d] - z_ref[d])) ≤ 1.0e-12 * maximum(abs, z0[d])
             end
             @test λ ≈ λ0 rtol = 1.0e-8
+            @test bound ≈ bound0 rtol = 1.0e-12
         end
     end
 
@@ -215,10 +256,36 @@ JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
         @test sum(reference.iters) < sum(jacobi.iters)
     end
 
+    # The inclusion lies off the center, so that no mode of the solution is absent by symmetry.
+    # It is dense, which drives a flow between no-slip walls too. The stiff elasticity leaves the viscosity
+    # contrast to the operator.
+    viscous(η...) = ntuple(i -> inclusion_material(i, LinearViscous(; η = η[i]), ConstantElasticity(; G = 1.0e6, Kb = 1.0e2); ρ = i - 1.0), Val(2))
+    @testset "same solution with BPX, $name, refinement $ratio, no_slip = $no_slip" for (name, rheology) in (("stiff", viscous(1.0, 1.0e3)), ("weak", viscous(1.0, 1.0e-3))),
+            (ratio, no_slip) in (((1, 1), false), ((1, 1), true), ((8, 1), false), ((1, 8), true))
+        check_rank_independence(n_bpx, decompositions) do igg, ni, part
+            solve_inclusion(igg, ni; preconditioner = bpx, center = (0.41, 0.56), ratio, no_slip, rheology, dt = 1.0, steps = 1, ϵ = 1.0e-6, linear_viscosity = true)
+        end
+    end
+    @testset "same solution with BPX, power law" begin
+        check_rank_independence(n_bpx, decompositions) do igg, ni, part
+            solve_inclusion(igg, ni; preconditioner = bpx, center = (0.41, 0.56), rheology = power_law, dt = 0.25, steps = 2, ϵ = 1.0e-6, linear_viscosity = false, viscosity_relaxation = 0.1)
+        end
+    end
+
+    @testset "same solution with BPX, prescribed velocity across the rank boundaries" begin
+        x, y = range(0, 1, n_bpx + 1), range(-0.5, n_bpx + 0.5, n_bpx + 2) ./ n_bpx
+        mask = [0.35 < x < 0.65 && 0.4 < y < 0.6 ? 1.0 : 0.0 for x in x, y in y]
+        check_rank_independence(n_bpx, decompositions) do igg, ni, part
+            dirichlet = (; Vx = (; constant = 0.1, mask = device(part(mask))))
+            solve_inclusion(igg, ni; preconditioner = bpx, center = (0.41, 0.56), rheology = viscous(1.0, 1.0e3), dirichlet, dt = 1.0, steps = 1, ϵ = 1.0e-6, linear_viscosity = true)
+        end
+    end
+
     linear = surface_rheology(LinearViscous(; η = 1.0), LinearViscous(; η = 1.0e2))
     power_law = surface_rheology(PowerlawViscous(; η0 = 1.0, n = 1 / 3, ε0 = 1.0), PowerlawViscous(; η0 = 0.1, n = 1 / 3, ε0 = 1.0))
     # With the mean height 0.5 the surface crosses the rank boundary at mid-height
-    @testset "same solution below a free surface, $name, refinement $ratio, stabilized = $free_surface, H = $H" for (free_surface, H, ratio) in (
+    @testset "same solution below a free surface, $preconditioner, $name, refinement $ratio, stabilized = $free_surface, H = $H" for (preconditioner, n) in ((FSAI(), n), (bpx, n_bpx)),
+            (free_surface, H, ratio) in (
                 (false, 0.75, (1, 1)), (false, 0.75, (1, 8)), (true, 0.75, (1, 1)), (true, 0.75, (1, 8)), (true, 0.5, (1, 1)),
             ), (name, kwargs) in (
                 ("linear", (; rheology = linear, linear_viscosity = true)),
@@ -226,7 +293,7 @@ JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
             )
         xv, yv = refined_vertices.(n, ratio)
         check_rank_independence(n, decompositions) do igg, ni, part
-            solve_surface(igg, ni, xv, yv; preconditioner = FSAI(), ϵ = 1.0e-6, part, free_surface, H, kwargs...)
+            solve_surface(igg, ni, xv, yv; preconditioner, ϵ = 1.0e-6, part, free_surface, H, kwargs...)
         end
     end
 end

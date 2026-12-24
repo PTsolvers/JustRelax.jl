@@ -164,7 +164,7 @@ function _solve_VariationalDYREL!(
     # solver state read by the preconditioner
     (; preconditioner) = dyrel
     ctx = (;
-        stokes, momentum_pressure, ϕ, air_phase, viscosities, dyrel, fields, residuals, θc, ρg = ρg_fs, grid,
+        stokes, momentum_pressure, ϕ, air_phase, viscosities, dyrel, fields, residuals, θc, ρg = ρg_fs, flow_bcs, grid,
         rheology, phase_ratios, dt, dirichlet, free_surface, linear_viscosity, η_bound, weightR = maskRi, nR = nV,
         trim = norm_trim, lx, nout, dim, timer, nblocks, nthreads,
     )

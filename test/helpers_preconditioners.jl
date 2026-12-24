@@ -101,3 +101,15 @@ function lanczos_λmax(A!, state, r, S, di; steps = 20)
     isfinite(λ) && λ > 0 || error("invalid largest eigenvalue $λ of the preconditioned operator")
     return λ
 end
+
+# Matrix of `apply!(z, x)` on the velocity-shaped entries selected by `unknown`
+function dense_matrix(apply!, unknown)
+    columns = map([(c, I) for c in 1:2 for I in findall(unknown[c])]) do (c, I)
+        x = map(u -> zeros(size(u)), unknown)
+        x[c][I] = 1
+        z = map(device ∘ zero, x)
+        apply!(z, map(device, x))
+        reduce(vcat, map((z, u) -> Array(z)[u], z, unknown))
+    end
+    return reduce(hcat, columns)
+end

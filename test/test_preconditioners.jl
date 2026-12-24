@@ -9,6 +9,7 @@ using Test, Suppressor
 using GeoParams
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
+using LinearAlgebra: Symmetric, cholesky, eigvals
 using Random
 using LinearAlgebra: eigvals
 
@@ -135,8 +136,9 @@ volume_dot(S, a, b) = sum(map((s, x, y) -> sum(Array(s) .* Array(x) .* Array(y))
 
 mask(s...) = (m = zeros(s...); m[5:7, 5:8] .= 1; device(m))
 
-function test_operators()
-    n = 12
+function test_operators(preconditioner)
+    # coarsened to 9 and 4 cells per axis, the last coarse cell holding three
+    n = 18
     free_slip = VelocityBoundaryConditions(; free_slip = all_sides)
     no_slip = VelocityBoundaryConditions(; free_slip = no_side, no_slip = all_sides)
     prescribed = VelocityBoundaryConditions(;
@@ -147,12 +149,12 @@ function test_operators()
             (("free slip", free_slip), ("no slip", no_slip), ("prescribed", prescribed)),
             stretch in (false, true), global_penalty in (false, true), surface in (false, true)
 
-        ctx = operator_context(n, FSAI(); flow_bcs, stretch, global_penalty, surface)
+        ctx = operator_context(n, preconditioner; flow_bcs, stretch, global_penalty, surface)
         state = ctx.dyrel.preconditioner
-        @test JR2D.build!(state, ctx) == 4
+        λmax = JR2D.build!(state, ctx)
         S = control_volumes(ctx.grid, n, ctx.ϕ)
         for _ in 1:3
-            x, y = random_velocity(n), random_velocity(n)
+            x, y = map(r -> residual(state, r), (random_velocity(n), random_velocity(n)))
             Mx, My = map(zero, x), map(zero, y)
             apply!(Mx, state, x, ctx.grid.di)
             apply!(My, state, y, ctx.grid.di)
@@ -164,11 +166,39 @@ function test_operators()
             @test volume_dot(S, x, Mx) > 0
             @test abs(xMy - volume_dot(S, Mx, y)) ≤ 1.0e-12 * size_xy
         end
-        λ = lanczos_λmax(frozen_operator(ctx), state, random_velocity(n), S, ctx.grid.di; steps = 40)
-        # the upper bound is proven in verification/JustRelax/FSAIBound.lean; the lower one holds
-        # because rows away from the walls and cut cells give G S A Gᵀ a unit diagonal
-        @test 1 ≤ λ ≤ 4
+        test_spectrum(state, ctx, S, λmax)
     end
+    return nothing
+end
+
+# The restriction of BPX reads every row, and the solver residual vanishes in rows without an unknown
+residual(::JustRelax.FSAIState, r) = r
+residual(state::JustRelax.BPXState, r) = map((r, d) -> r .* .!iszero.(d), r, state.d)
+
+function test_spectrum(state::JustRelax.FSAIState, ctx, S, λmax)
+    @test λmax == 4
+    λ = lanczos_λmax(frozen_operator(ctx), state, random_velocity(size(ctx.stokes.P, 1)), S, ctx.grid.di; steps = 40)
+    # the upper bound is proven in verification/JustRelax/FSAIBound.lean; the lower one holds
+    # because rows away from the walls and cut cells give G S A Gᵀ a unit diagonal
+    @test 1 ≤ λ ≤ 4
+    return nothing
+end
+
+function test_spectrum(state::JustRelax.BPXState, ctx, S, λmax)
+    unknown = map(d -> .!iszero.(Array(d)), state.d)
+    volumes = reduce(vcat, map((s, u) -> Array(s)[u], S, unknown))
+    M = dense_matrix((z, r) -> apply!(z, state, r, ctx.grid.di), unknown) ./ volumes'
+    K = -volumes .* dense_matrix(frozen_operator(ctx), unknown)
+    # the operator of the eigenvalue estimate is the one of the solver kernels
+    K_estimate = dense_matrix((z, v) -> JR2D.apply_operator!(z, state, ctx, v), unknown)
+    @test K_estimate ≈ K rtol = 1.0e-13
+    @test M ≈ M' rtol = 1.0e-13
+    U = cholesky(Symmetric(M)).U
+    λ = last(eigvals(Symmetric(U * K * U')))
+    @test λ ≤ λmax ≤ 1.35 * λ
+    # largest value over these cases: 8.0; the cap of the coarse diagonals keeps it independent of the
+    # viscosity contrast
+    @test λ ≤ 9
     return nothing
 end
 
@@ -477,6 +507,12 @@ end
             @test map(size, A) == ((9, 8, 7), (10, 7, 7), (10, 8, 6))
         end
         @test map(size, state.η_build) == ((8, 6, 5), (9, 7, 6))
+
+        levels(ni, option) = map(l -> size(l.normal) .- 2, DYREL(backend, ni; preconditioner = option).preconditioner.levels)
+        @test levels((64, 34), BPX()) == ((32, 17), (16, 8), (8, 4))
+        @test levels((64, 34), BPX(; nlevels = 2)) == ((32, 17),)
+        @test levels((64, 34), BPX(; nlevels = 1)) == levels((64, 7), BPX()) == ()
+        @test_throws "at least one level" BPX(; nlevels = 0)
     end
 
     @testset "rejections" begin
@@ -484,25 +520,29 @@ end
         for (ni, periodic, d) in (((2, 8), (true, false), 1), ((8, 2), (true, true), 2))
             @test_throws ArgumentError("the `FSAI` preconditioner needs at least 3 cells along a periodic direction; direction $d has 2") DYREL(backend, ni, periodic; preconditioner = FSAI())
         end
+        @test_throws ArgumentError("the `BPX` preconditioner supports 2D grids only") DYREL(backend, (8, 8, 8); preconditioner = BPX())
+        @test_throws ArgumentError("the `BPX` preconditioner does not support periodic boundaries") DYREL(backend, (8, 8), (true, false); preconditioner = BPX())
+        for (name, preconditioner) in (("FSAI", FSAI()), ("BPX", BPX()))
 
-        m = 8
-        ctx = operator_context(m, FSAI(); flow_bcs = free_slip)
-        (; stokes, dyrel, rheology, phase_ratios, grid, dt, ρg) = ctx
-        args = (; T = @zeros(m + 2, m + 2), P = stokes.P, dt)
-        solve(bcs, igg; kwargs...) = solve_DYREL!(stokes, ρg, dyrel, bcs, phase_ratios, rheology, args, grid, dt, igg; kwargs...)
-        open_top = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true), free_surface = true)
-        # a rejected call leaves the fields untouched
-        stokes.P .= device(rand(m, m))
-        fields() = map(Array, (stokes.P, stokes.P0, stokes.viscosity.η, stokes.viscosity.ηv, stokes.V.Vx, stokes.V.Vy, stokes.R.Rx, ρg[2], dyrel.γ_eff, dyrel.Dx))
-        before = fields()
-        for (bcs, kwargs) in ((free_slip, (; free_surface = true)), (open_top, (;)))
-            @test_throws ArgumentError("`solve_DYREL!` with the `FSAI` preconditioner does not support a free surface; use `solve_VariationalDYREL!`") solve(bcs, igg; kwargs...)
-            @test fields() == before
+            m = 8
+            ctx = operator_context(m, preconditioner; flow_bcs = free_slip)
+            (; stokes, dyrel, rheology, phase_ratios, grid, dt, ρg) = ctx
+            args = (; T = @zeros(m + 2, m + 2), P = stokes.P, dt)
+            solve(bcs, igg; kwargs...) = solve_DYREL!(stokes, ρg, dyrel, bcs, phase_ratios, rheology, args, grid, dt, igg; kwargs...)
+            open_top = VelocityBoundaryConditions(; free_slip = (left = true, right = true, top = true, bot = true), free_surface = true)
+            # a rejected call leaves the fields untouched
+            stokes.P .= device(rand(m, m))
+            fields() = map(Array, (stokes.P, stokes.P0, stokes.viscosity.η, stokes.viscosity.ηv, stokes.V.Vx, stokes.V.Vy, stokes.R.Rx, ρg[2], dyrel.γ_eff, dyrel.Dx))
+            before = fields()
+            for (bcs, kwargs) in ((free_slip, (; free_surface = true)), (open_top, (;)))
+                @test_throws ArgumentError("`solve_DYREL!` with the `$name` preconditioner does not support a free surface; use `solve_VariationalDYREL!`") solve(bcs, igg; kwargs...)
+                @test fields() == before
+            end
         end
     end
 
     @testset "hooks are type stable" begin
-        for preconditioner in (Jacobi(), FSAI()), surface in (false, true)
+        for preconditioner in (Jacobi(), FSAI(), BPX()), surface in (false, true)
             ctx = operator_context(12, preconditioner; flow_bcs = free_slip, surface)
             pc = ctx.dyrel.preconditioner
             @test (@inferred JR2D.setup!(pc, ctx)) === nothing
@@ -551,7 +591,7 @@ end
         dyrel_kwargs = (; CFL = 3.0)
         power_law = surface_rheology(PowerlawViscous(; η0 = 1.0, n = 1 / 3, ε0 = 1.0), PowerlawViscous(; η0 = 0.1, n = 1 / 3, ε0 = 1.0))
         surface(preconditioner; kwargs...) = solve_surface(igg, (n, n), refined_vertices(n, 1), refined_vertices(n, 1); rheology = power_law, preconditioner, ϵ = 1.0e-6, linear_viscosity = false, viscosity_relaxation = 0.1, kwargs...)
-        @testset "diverging solve, $(nameof(typeof(preconditioner)))" for preconditioner in (Jacobi(), FSAI())
+        @testset "diverging solve, $(nameof(typeof(preconditioner)))" for preconditioner in (Jacobi(), FSAI(), BPX())
             @test_throws "DYREL velocity solve diverges: at iteration" solvi(igg, n; preconditioner, dyrel_kwargs)
             @test_throws "DYREL velocity solve diverges: at iteration" surface(preconditioner; dyrel_kwargs)
         end
@@ -562,7 +602,29 @@ end
         @test maximum(abs, log.(Array(healthy.dyrel.preconditioner.η_build[1]) ./ healthy.η0)) > log(1.1)
     end
 
-    @testset "FSAI factor" test_operators()
+    @testset "limited step" begin
+        ctx = operator_context(12, BPX(); flow_bcs = free_slip)
+        state = ctx.dyrel.preconditioner
+        (; iteration) = state
+        JR2D.setup!(state, ctx)
+        (; λmax, dτ²) = iteration
+        @test dτ² ≈ 4 * ctx.dyrel.CFL^2 / λmax
+        # a growing viscosity shortens the step, and rebuilds the preconditioner beyond a factor 1.5
+        ctx.stokes.viscosity.η .*= 1.4
+        JR2D.inner_step!(state, ctx, 1)
+        @test iteration.λmax == λmax
+        @test iteration.dτ² ≈ dτ² / 1.4
+        ctx.stokes.viscosity.η .*= 1.4
+        JR2D.inner_step!(state, ctx, 2)
+        @test iteration.λmax != λmax
+        @test Array(state.η_build[1]) == Array(ctx.stokes.viscosity.η)
+        ctx.stokes.viscosity.η[1:1, 1:1] .= NaN
+        @test_throws "invalid largest eigenvalue" JR2D.setup!(state, ctx)
+    end
+
+    @testset "operator, $(nameof(typeof(preconditioner)))" for preconditioner in (FSAI(), BPX())
+        test_operators(preconditioner)
+    end
 
     @testset "FSAI factor on periodic grids" test_periodic_operators()
 

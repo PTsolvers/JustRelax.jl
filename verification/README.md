@@ -11,11 +11,13 @@ transitive dependencies.
 Install [elan](https://lean-lang.org/install/manual/), then from this directory:
 
 ```sh
-lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases
+lake exe cache get Mathlib.Algebra.BigOperators.Intervals Mathlib.Algebra.Order.Field.Basic Mathlib.Tactic.FieldSimp Mathlib.Tactic.LinearCombination Mathlib.Tactic.Linarith Mathlib.Tactic.Ring Mathlib.Algebra.BigOperators.Ring.Finset Mathlib.Algebra.Order.BigOperators.Group.Finset Mathlib.Tactic.Positivity Mathlib.LinearAlgebra.Matrix.Gershgorin Mathlib.Tactic.NormNum Mathlib.Analysis.SpecialFunctions.Log.Basic Mathlib.Analysis.Complex.Basic Mathlib.Analysis.SpecialFunctions.Pow.Real Mathlib.Analysis.SpecialFunctions.Complex.Arg Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic Mathlib.Analysis.SpecialFunctions.Trigonometric.Deriv Mathlib.Analysis.Calculus.Deriv.Pow Mathlib.Analysis.Calculus.Deriv.Mul Mathlib.LinearAlgebra.Matrix.Trace Mathlib.LinearAlgebra.Matrix.Determinant.Basic Mathlib.Data.Matrix.Mul Mathlib.Tactic.FinCases Mathlib.Algebra.Order.Chebyshev Mathlib.Analysis.Matrix.PosDef Mathlib.Analysis.Matrix.Order Mathlib.LinearAlgebra.Matrix.Charpoly.Coeff Mathlib.LinearAlgebra.Matrix.Charpoly.Eigs Mathlib.Tactic.IntervalCases Mathlib.Algebra.BigOperators.Field Mathlib.Analysis.SpecialFunctions.Trigonometric.Bounds Mathlib.Analysis.Normed.Algebra.GelfandFormula Mathlib.Analysis.Matrix.Normed Mathlib.Analysis.Complex.Norm Mathlib.Tactic.SplitIfs
 lake build
 lake check
 lake exe exportOperators > ../test/fixtures/lean_operators.tsv
 lake exe exportAverages > ../test/fixtures/lean_averages.tsv
+lake exe exportPreconditioners > ../test/fixtures/lean_preconditioners.tsv
+lake exe exportOperators3D > ../test/fixtures/lean_operators_3D.tsv
 git diff --exit-code -- ../test/fixtures
 ```
 
@@ -299,6 +301,122 @@ condition for every `0 < λ ≤ λmax` when `CFL < 1` (`cfl_condition`), and `λ
 operator, while the solver uses per-node values. `test_dyrel_kernels` builds the step from the
 production `update_dτV_α_β!` and `damped_update_V` and checks the spectral radius on both sides
 of `λ dτ² = 4`.
+
+## Preconditioners
+
+These modules cover the preconditioned velocity solve of `src/preconditioner/`. `S` is the diagonal
+matrix of control volumes, `D` the diagonal of the solver and `A` the momentum operator. On a
+nonuniform grid only `S A` is symmetric.
+
+`Operator.lean` models the linear part of the 2D momentum residual with variable viscosity, the
+penalty `γ_eff`, separate spacings per axis, wall ghosts, prescribed velocities, rock fractions,
+eliminated rows and the vertical free-surface term. `S A` is a symmetric form of strain rates
+(`energy`, `form_symm`), and every eigenvalue of `D⁻¹A` lies in `[0, 4]` (`form_le`,
+`eigenvalue_le_four`). `D` is the one `Gershgorin.jl` and `Gershgorin_VS.jl` compute. It differs from
+`diag(A)` next to walls and in cut cells, and the theorem allows for that. The horizontal
+free-surface term `θΔt Vx ∂x(ρg)` is excluded: `S A` is not symmetric with it and no bound holds for
+all density jumps, since on 2 by 2 cells every real number is an eigenvalue for some jump
+(`advection_eigenvalue`). `nonsymmetric_eigenvalue` in `Jacobi.lean` bounds the shift by its row and
+column sums.
+
+`FSAI.lean` and `FSAIBound.lean` cover `M = Gᵀ G S` with the factor of `fsai_factor!`: the pivot is
+positive (`pivot_pos`), a row satisfies `(G K)_{ij} = 0` on its off-diagonal pattern (`row_mul`) and
+gives a unit diagonal of `G K Gᵀ` (`row_unit`). Here `K` is the matrix the factor is built from. Next
+to a no-slip wall the operator has twice the wall entry of `K`, and `diag(G S A Gᵀ)` lies in `[1, 2]`
+(`noslip_diag`). Every eigenvalue of `M A` is at most 4 (`FSAIBound.eigenvalue_le_four`), under the
+conditions of the Jacobi bound and positive pivots.
+
+`FSAIPivot.lean` writes the pivot as a sum of nonnegative terms (`pivot_eq`). It is zero iff the
+unknown and the west and south neighbors it couples to are coupled to nothing else, including walls,
+prescribed or eliminated neighbors and the free surface (`operator_pivot_eq_zero_iff`). The operator
+is then singular (`operator_singular`). The converse fails: a larger isolated patch of rock is
+singular with positive pivots.
+
+In 3D the constant is 6 instead of 4 for both preconditioners. `Operator3D.lean` models the operator on
+a wrapped tensor-product grid with walls, which covers periodic directions, and `Box3D.lean` writes it
+out on a bounded box with the differences of `Grid.lean`. The bound is `max(4, 6 γ / (γ + 4/3 η))` over
+the cells (`Operator3D.eigenvalue_le`), and 6 is the best constant for all penalties
+(`Box3D.six_sharp`). With `γ = 20 η` and three cells per direction an eigenvalue is already above 4
+(`Box3D.default_penalty`). `Gershgorin3D.lean` shows that the row sums of the solver bound the spectrum
+too, and that they exceed 6 on anisotropic cells. `FSAIBound3D.lean` treats a factor whose rows hold a
+node and its west, south and bottom neighbors; the solver has no 3D FSAI. Neither bound covers the
+horizontal free-surface term (`Box3D.advection_eigenvalue`).
+
+`FSSAShift.lean` bounds the effect of the horizontal free-surface term `E`, which the bounds above
+leave out, on bounded 2D grids. The real parts of the eigenvalues of `D⁻¹(A − E)` move by at most
+`ε = √(R K)/2` and the imaginary parts are at most `ε` (`eigenvalue_shift`), with `R` and `K` the
+largest row sums of `|E|` over the diagonal for the vertical and horizontal velocity rows; for `M`
+the shift is `χ ε` (`fsai_eigenvalue_shift`). If `δ = θ dt J √(ω (Lx² + Ly²/4)) / (4 η₀) < 1`, with
+`J` the largest total horizontal jump of `ρg` along a cell row, every eigenvalue has a positive real
+part (`eigenvalue_sector`, `fsai_eigenvalue_sector`); `critical_example` has eigenvalue 0 with only
+this condition violated. The condition requires a positive viscosity in every cell.
+
+`FusedUpdate.lean` models a pass that updates the velocity while later rows read it through `E`. Its
+fixed points are those of the exact iteration for every traversal order (`fixed_iff_exact`), the
+reported residual differs from the true one by `E` applied to the velocity change already made
+(`resY_sub_exact`), and two traversal orders give different iterates (`sweeps_differ`). With the
+stabilization on, the solver therefore updates the horizontal velocities after the pass
+(`update_horizontal_V!`), which is the exact iteration.
+
+`MirrorSymmetry.lean` shows that an iteration whose preconditioner commutes with a reflection keeps a
+mirror-symmetric problem symmetric (`run_symmetric`, `jacobi_symmetric`), so only eigenvalues with a
+symmetric eigenvector set its rate (`symmetric_rate`). The factor of `M` does not commute with the
+reflection of a 2×2 grid (`fsai_breaks_symmetry`); the average `(M + P M P)/2` does and stays positive
+definite (`avg_commute`, `avg_posDef`).
+
+`Decomposition.lean` shows that one exchange of `S R` per iteration is enough for `z = Gᵀ G S R` on several
+ranks, if the forward pass runs one row into the east and north halo (`fsai2_one_exchange`), and that the
+south-east and north-west corners of the halo are needed (`fsai2_corner_SE_necessary`,
+`fsai2_corner_NW_necessary`).
+
+`RankIndependence.lean` states when a stencil evaluated per MPI rank on exchanged halos equals the
+one-rank result on the points a rank owns (`rank_independent_iff`), with the exact halo widths
+(`exch_correct_iff`) and corner values from exchanging one axis after the other (`exch2_corner`). The
+horizontal free-surface gradient is right exactly when the local and global wall predicates agree
+(`faceGrad_wall_iff`); computing it with the local predicate differs across a rank boundary
+(`fssa_default_wrong`, `fssa_vertical_wrong`). The extension of the velocity into the air reads the four
+direct neighbors and is complete after one pass (`extend_idem`, `extend_ranks`). The model is 2D.
+
+| Theorem | File | Guarantee |
+| --- | --- | --- |
+| `support_bound`, `support_bound_eigenvalue` | `Jacobi` | A sum of squares with at most `m` entries each is at most `m` times its diagonal. |
+| `jacobi_charpoly` | `Jacobi` | All eigenvalues of `D⁻¹A` are real and positive if `S A` is positive definite. |
+| `weighted_rayleigh_eigenvalues` | `Jacobi` | `xᵀSAx / xᵀSDx` stays inside the spectrum of `D⁻¹A`. |
+| `unweighted_rayleigh_counterexample`, `missing_volume_weight_counterexample` | `Jacobi` | Without the weight `D`, or without `S`, the quotient can leave the spectrum on both sides. |
+| `fsai_charpoly` | `FSAI` | All eigenvalues of `M A` are real and positive for every invertible `G`. |
+| `momentum_stable_iff` | `Accelerated` | For constant `0 ≤ m < 1` a mode `μ` is stable iff `0 < β μ < 2 (1 + m)`. |
+| `solver_step_stable` | `Accelerated` | The step from `Λ = μmax` with `0 < CFL < 1` is stable for every mode. |
+
+Not proven: convergence with the iteration-dependent momentum `(k-1)/(k+2)` and its restarts, any
+condition number, and a positive lower bound on the pivots.
+
+`Reference.lean` holds computable rational versions of the operator, the diagonal, the factor and its
+application, each proven equal to the real definition the theorems above are about (`rowX_cast`,
+`rowY_cast`, `advection_cast`, `diagX_cast`, `diagY_cast`, `gSq_cast`, `coupling_cast`, `applyM_cast`,
+`applySA_cast`). `opCoeffs` and `diagCoeffs` build the coefficients from viscosity, `G dt`, penalty, rock
+fractions and `ρg`; they satisfy the hypotheses of the eigenvalue bounds (`opCoeffs_nonneg`,
+`opCoeffs_le`). That these two follow the Julia kernels, masks included, rests on the reference data only.
+
+`ExportPreconditioners.lean` evaluates them on 23 problems of 4×4 to 8×6 cells with random nonuniform
+spacings, viscosities (contrast up to 7680) and penalties: all 16 combinations of free-slip and no-slip
+walls, prescribed velocities, a density load with free-surface stabilization, and rock fractions with cut
+cells and eliminated rows. The square root of the factor is avoided by exporting `g²`, `g·gW` and `g·gS`;
+`M r` and `M A V` are rational. `test/test_preconditioner_reference.jl` runs the production kernels on
+these inputs, which `Float64` holds exactly, and compares with a relative tolerance of `1e-13`, scaled by
+the sum of the absolute terms of an entry and by the cancellation in the pivot.
+
+`Reference3D.lean` holds the rational versions for the 3D `Jacobi` iteration: the rows of the operator
+(`rowX_cast`, `rowY_cast`, `rowZ_cast`, `advection_cast`), the diagonal (`diagX_cast`, `diagY_cast`,
+`diagZ_cast`) and the row sums behind the pseudo-time steps (`sumX_cast`, `sumY_cast`, `sumZ_cast`), each
+equal to the definition in `Box3D.lean` or `Gershgorin3D.lean`. `abs_advection_le` shows that the row sum
+of the horizontal free-surface term bounds that term. The coefficients (`opCoeffs`: harmonic edge
+viscosities, `G dt`, penalty, rock fractions and masks, `ρg`) satisfy the hypotheses of the eigenvalue
+bounds (`opCoeffs_nonneg`); that they follow the Julia kernels rests on the reference data only.
+
+`ExportOperators3D.lean` evaluates them on 14 problems of 36 to 64 cells with random nonuniform
+spacings, viscosities and penalties: each no-slip wall on its own, all walls free-slip, all no-slip, a
+density load with free-surface stabilization, and rock fractions with cut cells and eliminated rows.
+`test/test_preconditioner_reference_3D.jl` compares the production kernels with them as in 2D.
 
 ## Adiabatic heating
 

@@ -139,6 +139,31 @@ heterogeneous or non-linear rheologies.
 scale; `global_penalty=false` uses local viscosity. The default is global for standard and
 variational DYREL. Under MPI, the mean is reduced across ranks.
 
+`DYREL(...; preconditioner)` selects the velocity iteration through the type of
+`dyrel.preconditioner` (`src/preconditioner/`). `_solve_DYREL!` and `_solve_VariationalDYREL!`
+pack their locals in `ctx` and call the hooks `setup!(pc, ctx)`, `inner_step!(pc, ctx, iter)` and
+`check!(pc, ctx, σ_scale) -> errV`; the variational solver also calls
+`start_pass!(pc, ctx)` before each velocity solve, because the free-surface stabilization follows
+the density. `ctx.ϕ` is the `RockRatio` or `nothing` and selects the masked kernels by dispatch.
+`Jacobi()` (default) is the per-node scheme above. Its smallest-eigenvalue estimate is weighted by
+`D`, and on nonuniform grids by the control volumes too.
+
+`FSAI()` runs the global-step iteration of `accelerated.jl` (`dτ² = 4CFL²/λmax`, `λmax = 4`,
+momentum with restarts, rebuild once the viscosity changes by 1.1×); a preconditioner for it
+implements `build!`, `update!`, `rebuild_factor` and `preconditioner_name`. Its state
+arrays are shaped like the velocity, so that `update_halo!` applies to them. `state.R` holds the
+residual times the control volume, and the error norm uses the raw residual in place of `D·R`. In
+the factor, prescribed, eliminated (void) and out-of-domain rows have an infinite diagonal, which
+removes them and the couplings to them. FSAI is 2D and nonperiodic, on one or several ranks
+([`mpi.md`](mpi.md)); a free surface needs the variational solver. `validate` rejects the rest
+before the solver changes any field. `λmax ≤ 4` is proven in 2D (`verification/JustRelax/FSAIBound.lean`)
+except for the horizontal free-surface stabilization, and convergence of the restarted momentum is
+not.
+
+With either preconditioner, `lowest_error` stops both solvers with an error when the momentum error
+at a check exceeds `RESIDUAL_GROWTH_LIMIT` times its smallest value in the same velocity solve. It
+uses the reduced error of the check, so every rank stops at the same iteration.
+
 The loop is two-level: an outer Powell–Hestenes loop on the pressure/plastic multiplier
 (`iterMax_PH`, `λ_relaxation_PH`, `pressure_relaxation`) around an inner dynamic-relaxation
 loop on velocity (`iterMax_DR`, `λ_relaxation_DR`, `rel_drop`), with `total_iterMax`

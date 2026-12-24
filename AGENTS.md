@@ -25,6 +25,7 @@ Companions: ParallelStencil (kernels), ImplicitGlobalGrid (MPI), GeoParams
   `src/module_imports.jl`: imports shared by all 2D/3D modules.
 - `src/common.jl`: shared sources included by CPU and GPU dimension modules.
 - `src/stokes/`, `src/variational_stokes/`, `src/DYREL/`, `src/thermal_diffusion/`: solvers.
+- `src/preconditioner/`: velocity preconditioners of `solve_DYREL!`.
 - `src/types/`, `src/boundaryconditions/`, `src/grid/`, `src/IO/`: state, BCs, grids, I/O.
 - `ext/`: package extensions, including the GPU 2D/3D modules; `src/ext/forwarding.jl`: GPU dispatch.
 - `test/`: tests; `miniapps/`: runnable models; `benchmarking/`: performance harness.

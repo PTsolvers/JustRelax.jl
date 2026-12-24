@@ -10,6 +10,7 @@ Pages = [
     "types/constructors/stokes.jl",
     "stokes/Stokes2D.jl",
     "stokes/Stokes3D.jl",
+    "preconditioner/types.jl",
     "DYREL/types.jl",
     "DYREL/solver.jl",
     "variational_stokes/Stokes2D.jl",

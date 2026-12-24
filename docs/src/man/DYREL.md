@@ -114,6 +114,22 @@ where the solver keyword arguments are:
 - `free_surface` $\rightarrow$ include the [free-surface stabilization](@ref "Free-surface stabilization") in the momentum residual, the vertical diagonal preconditioner `Dy` and its Gershgorin row bound. The default is `false`.
 - `anderson_PH` $\rightarrow$ depth $m$ of the Anderson acceleration of the Powell--Hestenes pressure update. The default `0` takes the plain update.
 
+## Selecting the preconditioner
+
+The `preconditioner` keyword of the `DYREL` constructor selects how the velocity
+iteration is preconditioned. `Jacobi()` is the default and works with every DYREL solver, grid
+and boundary condition. `FSAI()` usually takes fewer iterations in 2D:
+
+```julia
+dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; preconditioner = FSAI())
+```
+
+[Preconditioners](@ref) explains both, when to use which, and what `FSAI()` supports.
+
+With either preconditioner, the solver stops with an error if the momentum error exceeds 1000
+times its smallest value in the same velocity solve. Then use a smaller `CFL`, a smaller time
+step if the free-surface stabilization is on, or the other preconditioner.
+
 ## Anderson acceleration of the Powell--Hestenes loop
 
 The Powell--Hestenes loop updates the pressure as a fixed-point iteration,

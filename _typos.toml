@@ -6,6 +6,7 @@ iz = "iz"
 pn = "pn"
 nd = "nd"
 Heros = "Heros"
+Hom = "Hom" # Mathlib names such as `RingHom`
 Normale = "Normale"
 Monserrat = "Monserrat" # misspelling corrected by _pubbot (author_fixes)
 

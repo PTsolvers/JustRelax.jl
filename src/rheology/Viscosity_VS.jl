@@ -115,9 +115,6 @@ end
     @inbounds begin
         A = Axx[I...], Ayy[I...], Axyv[I...]
 
-        # we need strain rate not to be zero, otherwise we get NaNs
-        AII_0 = allzero(A...) * eps()
-
         # argument fields at local index
         args_ij = fn_args(args, I...)
 
@@ -127,8 +124,7 @@ end
         ratio_ij = viscosity_phase_ratio(air_phase, @cell(ratios_center[I...]))
 
         # compute second invariant of strain rate tensor
-        Aij = AII_0 + A[1], -AII_0 + A[2], A[3]
-        AII = second_invariant(Aij...)
+        AII = nonzero_invariant(second_invariant(A...))
 
         # compute and update stress viscosity
         ηi = compute_phase_viscosity(rheology, ratio_ij, AII, fn_viscosity, args_ij)

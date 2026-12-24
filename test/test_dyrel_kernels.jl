@@ -339,6 +339,47 @@ end
     # drives the fused strain-rate+RP, stress+τII-viscosity (nonlinear
     # `linear_viscosity = false` branch), and the residual kernels.
     # ------------------------------------------------------------------ #
+    @testset "power-law viscosity where the invariant underflows" begin
+        ni = 4, 3
+        dt = 1.0
+        el = ConstantElasticity(; G = 1.0, Kb = 5.0)
+        rheology = (
+            SetMaterialParams(;
+                Phase = 1,
+                CompositeRheology = CompositeRheology((PowerlawViscous(; η0 = 1.0, n = 1 / 3, ε0 = 1.0), el)),
+                Elasticity = el,
+            ),
+        )
+        phase_ratios = PhaseRatios(backend_JP, 1, ni)
+        @parallel (@idx ni) _init_single_phase!(phase_ratios.center)
+        @parallel (@idx ni .+ 1) _init_single_phase!(phase_ratios.vertex)
+        ϕ = RockRatio(backend, ni)
+        foreach(A -> A .= 1.0, (ϕ.center, ϕ.vertex, ϕ.Vx, ϕ.Vy))
+        cutoff = (1.0e-3, 1.0e3)
+
+        # nonzero components whose squares are zero give the viscosity of a point at rest
+        for δ in (0.0, 1.0e-170)
+            stokes = StokesArrays(backend, ni)
+            args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
+            (; η, ηv) = stokes.viscosity
+            foreach(A -> A .= δ, (stokes.ε.xx, stokes.ε.xy, stokes.ε.xy_c))
+            stokes.ε.yy .= -δ
+            at_cutoff() = all(==(cutoff[2]), Array(η)) && all(==(cutoff[2]), Array(ηv))
+
+            compute_viscosity!(stokes, phase_ratios, args, rheology, cutoff)
+            @test at_cutoff()
+            compute_viscosity!(stokes, phase_ratios, ϕ, args, rheology, cutoff)
+            @test at_cutoff()
+
+            θc, γ_eff = @zeros(ni...), @zeros(ni...)
+            JR2K.compute_stress_viscosity_DYREL!(stokes, θc, γ_eff, rheology, phase_ratios, 1.0, dt, 1.0, args, cutoff, false)
+            @test all(iszero, Array(stokes.τ.xx)) == iszero(δ)
+            @test at_cutoff()
+            JR2K.update_viscosity_τII!(stokes, phase_ratios, ϕ, args, rheology, cutoff)
+            @test at_cutoff()
+        end
+    end
+
     @testset "fused kernels 2D" begin
         nx, ny = 6, 5
         ni = nx, ny

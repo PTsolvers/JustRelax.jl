@@ -121,6 +121,47 @@ end
         @test Array(stokes.R.Rz) ≈ fill(3idx + 7idy, size(stokes.R.Rz))
     end
 
+    @testset "power-law viscosity where the invariant underflows" begin
+        local_ni = 4, 3, 3
+        local_dt = 1.0
+        el = ConstantElasticity(; G = 1.0, Kb = 5.0)
+        local_rheology = (
+            SetMaterialParams(;
+                Phase = 1,
+                CompositeRheology = CompositeRheology((PowerlawViscous(; η0 = 1.0, n = 1 / 3, ε0 = 1.0), el)),
+                Elasticity = el,
+            ),
+        )
+        local_phases = PhaseRatios(backend_JP, 1, local_ni)
+        for ratios in (
+                local_phases.center, local_phases.vertex,
+                local_phases.yz, local_phases.xz, local_phases.xy,
+            )
+            @parallel (@idx size(ratios)) _init_single_phase_3D!(ratios)
+        end
+        cutoff = (1.0e-3, 1.0e3)
+
+        # nonzero components whose squares are zero give the viscosity of a point at rest
+        for δ in (0.0, 1.0e-170)
+            stokes = StokesArrays(backend, local_ni)
+            args = (; T = @zeros(local_ni .+ 2...), P = stokes.P, dt = local_dt)
+            (; η) = stokes.viscosity
+            foreach(A -> A .= δ, (stokes.ε.xx, stokes.ε.yz, stokes.ε.xz, stokes.ε.xy))
+            stokes.ε.yy .= -δ
+            at_cutoff() = all(==(cutoff[2]), Array(η))
+
+            compute_viscosity!(stokes, local_phases, args, local_rheology, cutoff)
+            @test at_cutoff()
+
+            θc, γ_eff = @zeros(local_ni...), @zeros(local_ni...)
+            JR3K.compute_stress_viscosity_DYREL!(stokes, θc, γ_eff, local_rheology, local_phases, 1.0, local_dt, 1.0, args, cutoff, false)
+            @test all(iszero, Array(stokes.τ.xx)) == iszero(δ)
+            @test at_cutoff()
+            JR3K.update_viscosity_τII!(stokes, local_phases, args, local_rheology, cutoff)
+            @test at_cutoff()
+        end
+    end
+
     @testset "fused kernels 3D" begin
         local_ni = 6, 5, 4
         nx, ny, nz = local_ni

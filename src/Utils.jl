@@ -671,19 +671,6 @@ end
 @inline tupleize(v::Tuple) = v
 
 """
-    allzero(x::Vararg{T,N}) where {T,N}
-
-Check if all elements in `x` are zero.
-
-# Arguments
-- `x::Vararg{T,N}`: The input array.
-
-# Returns
-- `Bool`: `true` if all elements in `x` are zero, `false` otherwise.
-"""
-@inline allzero(x::Vararg{T, N}) where {T, N} = all(x -> x == 0, x)
-
-"""
     take(fldr::String)
 
 Create folder `fldr` if it does not exist.

@@ -50,7 +50,7 @@ function thermal_bcs!(T::AbstractArray, bcs::TemperatureBoundaryConditions)
 
     do_bc(bcs.constant_value) && (@parallel (@idx n) dirichlet_boundary!(T, bcs.constant_value))
     do_bc(bcs.no_flux) && (@parallel (@idx n) free_slip!(T, bcs.no_flux))
-    do_bc(bcs.periodic) && (@parallel (@idx n) periodic_boundary!(T, bcs.periodic))
+    do_bc(bcs.periodic) && periodic_boundaries!(T, bcs.periodic)
 
     return nothing
 end
@@ -96,7 +96,7 @@ function _flow_bcs!(bcs, V, async::Bool = false)
     end
     # free slip boundary conditions
     do_bc(bcs.free_slip) && (@parallel_async (@idx n) free_slip!(V..., bcs.free_slip))
-    do_bc(bcs.periodic) && (@parallel_async (@idx n) periodic_boundary!(V..., bcs.periodic))
+    do_bc(bcs.periodic) && periodic_boundaries!(V, bcs.periodic)
     async || @synchronize
 
     return nothing

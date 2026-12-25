@@ -235,9 +235,6 @@ function dense_matrices(ctx)
     for (k, r) in enumerate(rows)
         foreach(A -> fill!(A, 0), (V..., R...))
         unit!(V, r)
-        # one pass of the periodic boundary kernel can leave the corner ghosts of a doubly periodic
-        # grid stale; the second reads only filled values
-        foreach(_ -> JR2D._flow_bcs!(ctx.flow_bcs, V), 1:2)
         A!(R, V)
         SA[:, k] .= .-control_volume.(Ref(ctx.grid.di), rows) .* entries(R)
         foreach(A -> fill!(A, 0), (V..., dVdτ..., state.R...))
@@ -281,6 +278,7 @@ function test_periodic_operators()
         state = ctx.dyrel.preconditioner
         @test JR2D.build!(state, ctx) == 4
         SA, GtG, rows = dense_matrices(ctx)
+        # symmetric, the corner couplings of a doubly periodic grid included
         @test SA ≈ SA' rtol = 1.0e-12
         G = reference_factor(ctx, SA, rows)
         @test GtG ≈ G' * G rtol = 1.0e-12

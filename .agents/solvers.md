@@ -154,7 +154,10 @@ the density. `ctx.ϕ` is the `RockRatio` or `nothing` and selects the masked ker
 momentum restarted when it opposes the residual or the residual norm doubles, rebuild once the viscosity changes by 1.1×); a preconditioner for it
 implements `build!`, `update!`, `rebuild_factor` and `preconditioner_name`. Its state
 arrays are shaped like the velocity, so that `update_halo!` applies to them. `state.R` holds the
-residual times the control volume, and the error norm uses the raw residual in place of `D·R`. In
+residual times the control volume (the diagonal during a build), and the error norm uses the raw
+residual in place of `D·R`. `inner_step!` writes the raw residual only on the iterations whose
+momentum test or `check!` reads it, so it relies on `check!` coming every `ctx.nout` iterations.
+`update!` applies `GᵀG` in one pass in 2D, and in two with `G S R` in `state.W` in 3D. In
 the factor, prescribed, eliminated (void) and out-of-domain rows have an infinite diagonal, which
 removes them and the couplings to them. A row of `G` holds a node and its west and south neighbors
 in 2D (`fsai.jl`), and also its bottom neighbor in 3D (`fsai3D.jl`, included in the 3D modules only).

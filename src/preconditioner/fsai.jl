@@ -17,8 +17,8 @@ function preconditioner_state(::FSAI, ni::NTuple{N, Integer}, periodic) where {N
     face_arrays() = ntuple(d -> @zeros(ntuple(c -> ni[c] + 2 - (c == d), Val(N))...), Val(N))
     η_build = (@zeros(ni...), @zeros((ni .+ 1)...))
     iteration = AcceleratedIteration{eltype(η_build[1])}()
-    g, gW, gS, W, R = ntuple(_ -> face_arrays(), Val(5))
-    gB = N == 3 ? face_arrays() : ()
+    g, gW, gS, R = ntuple(_ -> face_arrays(), Val(4))
+    gB, W = N == 3 ? (face_arrays(), face_arrays()) : ((), ())
     return FSAIState(g, gW, gS, gB, W, R, η_build, iteration)
 end
 
@@ -29,11 +29,13 @@ function build!(state::FSAIState, ctx)
     (; stokes) = ctx
     η = (stokes.viscosity.η, stokes.viscosity.ηv)
     momentum_diagonal!(ctx)
-    # `W` is free until the next update: it holds the diagonal S D, which a row next to a rank
+    # `R` is free until the next residual: it holds the diagonal S D, which a row next to a rank
     # interface reads from the neighboring rank. An infinite diagonal removes a row and the couplings
     # to it from the factor: prescribed velocities, eliminated rows and what lies outside the domain.
-    foreach(A -> fill!(A, Inf), state.W)
+    foreach(A -> fill!(A, Inf), state.R)
     build_factor!(state, ctx)
+    # the residual leaves the outermost entries on the domain boundary alone, and `update!` reads them
+    foreach(A -> fill!(A, 0), state.R)
     # a global count of the owned rows, so that every rank throws
     invalid = sum(A -> sum_mpi(x -> isfinite(x) ? 0 : 1, view(A, owned_ranges(A)...)), state.g)
     iszero(invalid) || error("the FSAI factor of $invalid velocity rows has a pivot that is not positive. A free-surface stabilization or viscosity that is not finite and positive causes this, and so does a cut cell without a connection to the rest of the rock, where the momentum operator is singular; use `preconditioner = Jacobi()`")
@@ -50,28 +52,26 @@ end
 # for the wrapped pattern.
 fsai_bound(::FSAIState{2}) = 4
 
-# S D in `W`, then the factor
+# S D in `R`, then the factor
 function build_factor!(state::FSAIState{2}, ctx)
     (; stokes, ϕ, air_phase, dyrel, fields, rheology, phase_ratios, grid, dt, dirichlet) = ctx
-    (; g, gW, gS, W) = state
+    (; g, gW, gS, R) = state
     (; di) = grid
     ni = size(stokes.P)
     nblocks, nthreads = thread_blocks(ni)
-    @parallel (@idx ni) nblocks nthreads fsai_diagonal!(W, fields.D, fields.λmaxV, ϕ, di.center, di.vertex, dirichlet)
-    update_halo_synced!(W...)
+    @parallel (@idx ni) nblocks nthreads fsai_diagonal!(R, fields.D, fields.λmaxV, ϕ, di.center, di.vertex, dirichlet)
+    update_halo_synced!(R...)
     @parallel (@idx ni) nblocks nthreads fsai_factor!(
-        g, gW, gS, W, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, ϕ, air_phase, di.center, di.vertex, di.velocity,
+        g, gW, gS, R, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, ϕ, air_phase, di.center, di.vertex, di.velocity,
         phase_ratios.vertex, phase_ratios.center, rheology, dt, periodic_rows(fields.D, ni),
     )
     return nothing
 end
 
 function update!(state::FSAIState{2}, V, dVdτ, m, β, dirichlet)
-    (; g, gW, gS, W, R) = state
+    (; g, gW, gS, R) = state
     ni = size(state.η_build[1])
-    periodic = periodic_rows(dVdτ, ni)
-    @parallel_async (@idx ni .+ 1) fsai_forward!(W, R, g, gW, gS, ni, periodic)
-    @parallel_async (@idx ni) fsai_update_V!(V, dVdτ, W, g, gW, gS, m, β, dirichlet, ni, periodic)
+    @parallel_async (@idx ni) fsai_update_V!(V, dVdτ, R, g, gW, gS, m, β, dirichlet, ni, periodic_rows(dVdτ, ni))
     return nothing
 end
 
@@ -156,27 +156,25 @@ cell_fraction(ϕ) = ϕ.center
     return nothing
 end
 
-# W = G R, with the control volume already in `R`. The range includes the outermost entries on the
-# high sides, which `Gᵀ` reads; the halos of `R` and of the factor supply them at a rank interface.
-@parallel_indices (i, j) function fsai_forward!(W, R, g, gW, gS, ni, periodic)
-    I, J = i + 1, j + 1
-    IW, JS = prev_row(I, ni[1], periodic[1]), prev_row(J, ni[2], periodic[2])
-    ntuple(Val(2)) do d
-        @inline
-        @inbounds if I ≤ size(W[d], 1) && J ≤ size(W[d], 2)
-            W[d][I, J] = g[d][I, J] * R[d][I, J] + gW[d][I, J] * R[d][IW, J] + gS[d][I, J] * R[d][I, JS]
-        end
-    end
-    return nothing
+# (G R)[I, J], with the control volume already in `R` and `IW`, `JS` the previous rows
+Base.@propagate_inbounds @inline fsai_forward(R, g, gW, gS, I, J, IW, JS) =
+    g[I, J] * R[I, J] + gW[I, J] * R[IW, J] + gS[I, J] * R[I, JS]
+
+# (GᵀG R)[I, J], with `G R` evaluated at the row and at its next rows `IE` and `JN`, whose previous
+# rows are `I` and `J`. At the last rows these are the outermost entries on the high sides, and the
+# reads reach the diagonal neighbors (IE, JS) and (IW, JN); the halos of `R` and of the factor supply
+# them at a rank interface.
+Base.@propagate_inbounds @inline function fsai_apply(R, g, gW, gS, I, J, IW, JS, IE, JN)
+    w = fsai_forward(R, g, gW, gS, I, J, IW, JS)
+    wE = fsai_forward(R, g, gW, gS, IE, J, I, JS)
+    wN = fsai_forward(R, g, gW, gS, I, JN, IW, J)
+    return g[I, J] * w + gW[IE, J] * wE + gS[I, JN] * wN
 end
 
-# (Gᵀ W)[I, J], with `IE` and `JN` the next rows
-Base.@propagate_inbounds @inline fsai_transpose(W, g, gW, gS, I, J, IE, JN) =
-    g[I, J] * W[I, J] + gW[IE, J] * W[IE, J] + gS[I, JN] * W[I, JN]
-
-# dVdτ = m dVdτ + Gᵀ W, V += β dVdτ
-@parallel_indices (i, j) function fsai_update_V!(V, dVdτ, W, g, gW, gS, m, β, dirichlet, ni, periodic)
+# dVdτ = m dVdτ + GᵀG R, V += β dVdτ
+@parallel_indices (i, j) function fsai_update_V!(V, dVdτ, R, g, gW, gS, m, β, dirichlet, ni, periodic)
     I, J = i + 1, j + 1
+    IW, JS = prev_row(I, ni[1], periodic[1]), prev_row(J, ni[2], periodic[2])
     IE, JN = next_row(I, ni[1], periodic[1]), next_row(J, ni[2], periodic[2])
     ntuple(Val(2)) do d
         @inline
@@ -185,7 +183,7 @@ Base.@propagate_inbounds @inline fsai_transpose(W, g, gW, gS, I, J, IE, JN) =
                 apply_dirichlet!(V[d], dirichlet[d], I, J)
                 dVdτ[d][i, j] = zero(eltype(dVdτ[d]))
             else
-                v = m * dVdτ[d][i, j] + fsai_transpose(W[d], g[d], gW[d], gS[d], I, J, IE, JN)
+                v = m * dVdτ[d][i, j] + fsai_apply(R[d], g[d], gW[d], gS[d], I, J, IW, JS, IE, JN)
                 dVdτ[d][i, j] = v
                 V[d][I, J] += β * v
             end

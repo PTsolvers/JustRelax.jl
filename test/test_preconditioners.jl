@@ -464,7 +464,7 @@ end
         dyrel = DYREL(backend, 8, 6; preconditioner = FSAI())
         state = dyrel.preconditioner
         @test state isa JustRelax.FSAIState{2, typeof(dyrel.Dx), Tuple{}, Float64}
-        for A in (state.g, state.gW, state.gS, state.W, state.R)
+        for A in (state.g, state.gW, state.gS, state.R)
             @test map(size, A) == ((9, 8), (10, 7))
         end
         @test map(size, state.η_build) == ((8, 6), (9, 7))

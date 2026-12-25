@@ -160,7 +160,8 @@ function solver_residuals!(ctx, V)
     update_stress!(ctx, V)
     state = ctx.dyrel.preconditioner
     state.iteration.k = 0
-    JR2D.inner_step!(state, ctx, 1)
+    # a residual check every iteration: FSAI writes `residuals` only on iterations with one
+    JR2D.inner_step!(state, merge(ctx, (; nout = 1)), 1)
     return jacobi, host(residuals), host(fields.dVdτ)
 end
 

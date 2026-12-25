@@ -10,19 +10,21 @@ fsai_bound(::FSAIState{3}) = 6
 
 function build_factor!(state::FSAIState{3}, ctx)
     (; stokes, ϕ, air_phase, dyrel, fields, rheology, phase_ratios, grid, dt, dirichlet) = ctx
-    (; g, gW, gS, gB, W) = state
+    (; g, gW, gS, gB, R) = state
     (; di) = grid
     ni = size(stokes.P)
     nblocks, nthreads = thread_blocks(ni)
-    @parallel (@idx ni) nblocks nthreads fsai_diagonal3D!(W, fields.D, fields.λmaxV, ϕ, di.center, di.vertex, values(dirichlet))
-    update_halo_synced!(W...)
+    @parallel (@idx ni) nblocks nthreads fsai_diagonal3D!(R, fields.D, fields.λmaxV, ϕ, di.center, di.vertex, values(dirichlet))
+    update_halo_synced!(R...)
     @parallel (@idx ni) nblocks nthreads fsai_factor3D!(
-        g, gW, gS, gB, W, stokes.viscosity.η, dyrel.γ_eff, ϕ, air_phase, di.center, di.vertex, di.velocity,
+        g, gW, gS, gB, R, stokes.viscosity.η, dyrel.γ_eff, ϕ, air_phase, di.center, di.vertex, di.velocity,
         phase_ratios.center, phase_ratios.yz, phase_ratios.xz, phase_ratios.xy, rheology, dt, periodic_rows(fields.D, ni),
     )
     return nothing
 end
 
+# Two passes with `G S R` stored in between: on CPU, evaluating it on the fly at the four rows that
+# `Gᵀ` reads, as the 2D pass does at three, is slower than storing it.
 function update!(state::FSAIState{3}, V, dVdτ, m, β, dirichlet)
     (; g, gW, gS, gB, W, R) = state
     ni = size(state.η_build[1])
@@ -145,9 +147,9 @@ end
     return nothing
 end
 
-# Momentum residual, and `R`: the same times the control volume, stored like the velocity
+# Momentum residual times the control volume in `R`, and if `raw` the residual itself in `Rx`, `Ry`, `Rz`
 @parallel_indices (i, j, k) function compute_volume_residual_V!(
-        R, Rx::AbstractArray{T, 3}, Ry, Rz, Vx, Vy, Vz, P, θc, τxx, τyy, τzz, τyz, τxz, τxy, ρgx, ρgy, ρgz,
+        R, raw, Rx::AbstractArray{T, 3}, Ry, Rz, Vx, Vy, Vz, P, θc, τxx, τyy, τzz, τyz, τxz, τxy, ρgx, ρgy, ρgz,
         ϕ, _di_center, _di_vertex, di_center, di_vertex, dt, dirichlet
     ) where {T}
     # `dirichlet` is always empty in 3D; see `check_velocity_dirichlet`
@@ -156,8 +158,8 @@ end
     Base.Cartesian.@nexprs 3 d -> begin
         if i ≤ size(Rs[d], 1) && j ≤ size(Rs[d], 2) && k ≤ size(Rs[d], 3)
             r = volume_momentum3D(ϕ, Val(d), V, P, θc, τ, ρg, _di_center, _di_vertex, dt, periodic, i, j, k)
-            Rs[d][i, j, k] = r
-            R[d][i + 1, j + 1, k + 1] = control_volume3D(d, di_center, di_vertex, i, j, k) * r
+            raw && (Rs[d][i, j, k] = r)
+            R[d][i, j, k] = control_volume3D(d, di_center, di_vertex, i, j, k) * r
         end
     end
     return nothing

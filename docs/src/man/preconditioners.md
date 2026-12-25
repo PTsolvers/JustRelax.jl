@@ -86,9 +86,9 @@ residual, or if the residual norm exceeds twice its smallest value since the las
 second test limits the momentum where non-associated plasticity makes $A$ nonsymmetric. The solver
 rebuilds $G$ once a viscosity has changed by more than 10 %.
 
-One application takes two small stencil passes instead of a division, and one more halo
-exchange per iteration under MPI. `FSAI()` stores ten more velocity-sized arrays in 2D, eighteen
-in 3D, and a copy of the center and vertex viscosities.
+One application takes one small stencil pass in 2D and two in 3D instead of a division, and one
+more halo exchange per iteration under MPI. `FSAI()` stores eight more velocity-sized arrays in 2D,
+eighteen in 3D, and a copy of the center and vertex viscosities.
 
 ## Selecting a preconditioner
 

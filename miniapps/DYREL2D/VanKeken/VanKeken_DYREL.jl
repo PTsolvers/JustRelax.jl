@@ -149,7 +149,7 @@ function main2D(
     snapshot_targets = sort(collect(snapshot_fracs) .* tmax)
 
     # DYREL solver state (rebuilt from the current rheology inside solve_DYREL!)
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8, preconditioner = FSAI())
 
     while t < tmax
 

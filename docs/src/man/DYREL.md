@@ -262,6 +262,12 @@ independent of the `free_surface` stabilization keyword and requires
 [Prescribed surface pressure](./variational_stokes.md#Prescribed-surface-pressure)
 for the mask operator, prescribed-field extension, and update lifecycle.
 
+The free-surface stabilization resists a uniform uplift of the surface, so the
+constant pressure mode relaxes slowly in the Powell--Hestenes loop. With
+`free_surface` nonzero, both DYREL solvers therefore correct the mean pressure
+after each pass with a secant step on the mean continuity residual, taken only
+when the constant mode carries most of the residual.
+
 A velocity row whose preconditioner diagonal comes out zero is decoupled from
 its neighbours and is preconditioned with the identity. A diagonal that comes
 out negative or non-finite is not: it means the free-surface term is large

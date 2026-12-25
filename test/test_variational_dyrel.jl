@@ -414,6 +414,11 @@ end
     @test stokes.P[4, 4] == 0.0
     @test ϕ.center[1, end] == 0.25
     @test isfinite(result.err)
+    # The free-surface stabilization resists a uniform pressure shift; the secant
+    # correction of the mean pressure removes that slow mode.
+    @test result.converged
+    @test result.iter < 10_000
+    @test isnothing(JustRelax2D.pressure_mean_secant(false, stokes.P))
 
     # The fused DYREL kernel must apply the same cut-cell weights as the
     # reference variational strain-rate kernel.

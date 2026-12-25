@@ -299,7 +299,9 @@ in residual, pseudo-time update, diagonal, and eigenvalue bound through the shar
 helpers `fssa_residual`, `fssa_normal_gradient`, `free_surface_diagonal`, and `fssa_row_sum`
 ([VelocityKernels.jl](../src/stokes/VelocityKernels.jl)). With a `RockRatio`, a normal face takes
 over the gradient share of a face above it that is not a degree of freedom, so a column
-carries the whole density jump of its surface.
+carries the whole density jump of its surface. The stabilization stiffens the constant
+pressure mode, so `free_surface ≠ 0` adds a secant correction of the mean pressure to each PH
+pass (`correct_pressure_mean!` in `src/DYREL/solver.jl`).
 
 Pressure gauge/null spaces depend on the boundary and constitutive problem.
 Do not subtract a pressure mean when absolute pressure affects compressibility,

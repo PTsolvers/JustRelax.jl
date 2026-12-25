@@ -208,6 +208,9 @@ JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
                 validate() = JR2D.validate(state, StokesArrays(backend, ni), VelocityBoundaryConditions(; free_slip = all_sides))
                 if nprocs > 1
                     @test_throws "call `DYREL` after `init_global_grid`" validate()
+                    for periodic in ((true, false), (false, true))
+                        @test_throws ArgumentError("the `BPX` preconditioner supports periodic boundaries on one MPI rank only") DYREL(backend, ni, periodic; preconditioner = BPX())
+                    end
                 else
                     @test isnothing(validate())
                 end

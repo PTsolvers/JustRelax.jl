@@ -6,6 +6,10 @@
 # where the count is odd. Every stencil is a product of 1D tables of (index, weight) pairs, computed on
 # the host from the vertex coordinates. They contain the spacing, the walls and the merged cell.
 #
+# Along a periodic axis the tables wrap: the first and the last face are one unknown, stored at the last
+# face on every grid, and the cells before the first and after the last are the last and the first. Such
+# an axis is coarsened only while its cell count is even, so no coarse cell spans the seam.
+#
 # On several ranks, every level is a global grid with overlap 2 and the process layout of the fine one.
 # Local index `i` of a rank with `n` cells and coordinate `c` along an axis is the global index `c (n - 2) + i`,
 # so the overlap regions of two levels nest if `n` is even. With odd global counts, the last rank holds one
@@ -26,28 +30,29 @@ const LANCZOS_STEPS = 10
 const SURFACE_SHIFT_LIMIT = 0.1
 
 function preconditioner_state(option::BPX, ni::NTuple{2, Integer}, periodic)
-    reject_periodic_preconditioner("BPX", periodic)
+    grid = rank_grid()
+    any(periodic) && !isnothing(grid) && throw(ArgumentError("the `BPX` preconditioner supports periodic boundaries on one MPI rank only"))
     η_build = @zeros(ni...), @zeros((ni .+ 1)...)
     iteration = AcceleratedIteration{eltype(η_build[1])}()
-    grid = rank_grid()
     R, d, z = ntuple(_ -> velocity_arrays(ni), Val(3))
-    sizes = coarse_sizes(ni, option.nlevels, grid)
+    sizes = coarse_sizes(ni, option.nlevels, grid, periodic)
     validate_depth(grid, ni, option.nlevels, sizes)
-    extents = (map(size, R), map(N -> map(size, face_arrays(N)), sizes)...)
+    extents = (map(size, R), map(N -> map(size, face_arrays(N, periodic)), sizes)...)
     levels = ntuple(length(sizes)) do l
         N = sizes[l]
-        BPXLevel(face_arrays(N), face_arrays(N), coefficients(N)..., bpx_tables(η_build[1], N, extents[l]), coarse_grid(grid, N))
+        BPXLevel(face_arrays(N, periodic), face_arrays(N, periodic), coefficients(N)..., bpx_tables(η_build[1], N, extents[l], periodic), coarse_grid(grid, N))
     end
-    return BPXState(R, d, z, coefficients(ni)..., @zeros((ni .+ 2)...), levels, η_build, iteration, grid)
+    return BPXState(R, d, z, coefficients(ni)..., @zeros((ni .+ 2)...), levels, η_build, iteration, grid, periodic)
 end
 
 preconditioner_name(::BPXState) = "BPX"
 rebuild_factor(::BPXState) = 1.5
 
 velocity_arrays((nx, ny)) = (@zeros(nx + 1, ny + 2), @zeros(nx + 2, ny + 1))
-# Without the last face, which is a wall or lies beyond the overlap. Two ranks then share an even number
-# of entries, all of which the exchange covers.
-face_arrays((nx, ny)) = (@zeros(nx, ny + 2), @zeros(nx + 2, ny))
+# Without the last face along a nonperiodic axis, which is a wall or lies beyond the overlap. Two ranks then
+# share an even number of entries, all of which the exchange covers. Along a periodic axis the last face is
+# the seam, and the first is not used.
+face_arrays((nx, ny), (px, py)) = (@zeros(nx + px, ny + 2), @zeros(nx + 2, ny + py))
 # Cell and vertex arrays with one layer more on each side
 coefficients(ni) = (@zeros((ni .+ 2)...), @zeros((ni .+ 3)...))
 
@@ -74,15 +79,16 @@ has_upper_neighbor(grid) = ntuple(d -> grid.neighbors[2, d] != MPI.PROC_NULL, Va
 coarse_size(n, D) = D == 1 ? n ÷ 2 : (n - 2) ÷ 2 + 2
 # Whether `n` local cells of `n_g` global ones can be halved. The rank before the last one computes stencils
 # that contain the merged cell, and holds their entries if it has five coarse cells. Without a merged cell,
-# four suffice for the overlap entries to come from the adjacent ranks.
-has_coarser(n, n_g, D) = D == 1 ? n ≥ 8 : iseven(n) && coarse_size(n, D) ≥ (isodd(n_g) ? 5 : 4)
+# four suffice for the overlap entries to come from the adjacent ranks. A periodic axis, which lies on one
+# rank, has no merged cell.
+has_coarser(n, n_g, D, periodic) = periodic ? iseven(n) && n ≥ 8 : D == 1 ? n ≥ 8 : iseven(n) && coarse_size(n, D) ≥ (isodd(n_g) ? 5 : 4)
 
 # Local cell counts of the coarser grids, for at most `nlevels` grids
-function coarse_sizes(ni, nlevels, grid)
+function coarse_sizes(ni, nlevels, grid, periodic)
     dims = rank_dims(grid)
     sizes = typeof(ni)[]
     n_g = @. dims * (ni - 2) + 2
-    while length(sizes) + 1 < nlevels && all(map(has_coarser, ni, n_g, dims))
+    while length(sizes) + 1 < nlevels && all(map(has_coarser, ni, n_g, dims, periodic))
         ni, n_g = map(coarse_size, ni, dims), n_g .÷ 2
         push!(sizes, ni)
     end
@@ -132,11 +138,13 @@ end
 # Tables between a grid with `N` local cells per axis and the one above, whose face arrays have the sizes
 # `extents`. Entry `c` of a pair belongs to velocity component `c` and holds the tables along x and y. A
 # component sits on faces along its own axis and on cells along the other. Row `i` of a table belongs to face,
-# cell or vertex `i`, but to array index `i` in `prolongation`, which also interpolates to the halo.
-function bpx_tables(A, N, extents)
+# cell or vertex `i`, but to array index `i` in `prolongation`, which also interpolates to the halo. A
+# periodic axis has `N` faces with an unknown, a nonperiodic one `N - 1`.
+function bpx_tables(A, N, extents, periodic)
     T = eltype(A)
     table(W, m) = similar(A, NTuple{W, Tuple{Int, T}}, m)
-    components(face, cell) = ((table(face, N[1] - 1), table(cell, N[2])), (table(cell, N[1]), table(face, N[2] - 1)))
+    faces = N .- 1 .+ periodic
+    components(face, cell) = ((table(face, faces[1]), table(cell, N[2])), (table(cell, N[1]), table(face, faces[2])))
     energies(face, cell) = (; normal = components(face[1], cell[1]), shear = components(face[2], cell[2]))
     return (;
         restriction = components(4, 5),
@@ -157,7 +165,7 @@ function set_tables!(state::BPXState, grid, flow_bcs)
     fine = (; state.R, state.normal, state.shear, offset = rank_offset(state.grid))
     for level in state.levels
         offset = rank_offset(level.grid)
-        set_level_tables!(level, fine, map(axis_rows, xvi, ghosts), offset)
+        set_level_tables!(level, fine, map(axis_rows, xvi, ghosts, state.periodic), offset)
         fine = (; R = level.r, level.normal, level.shear, offset)
         xvi = map(coarse_vertices, xvi)
     end
@@ -214,6 +222,12 @@ centers(x) = (x[1:(end - 1)] .+ x[2:end]) ./ 2
 dual_widths(x) = [x[2] - x[1]; diff(centers(x)); x[end] - x[end - 1]]
 coarse_vertices(x) = [x[1:2:(end - 2)]; x[end]]
 
+axis_rows(x, ghost, periodic::Bool) = periodic ? periodic_axis_rows(x) : axis_rows(x, ghost)
+
+unit_rows(x, m) = [[(i, one(eltype(x)))] for i in 1:m]
+shift_rows(rows) = map(row -> map(((i, w),) -> (i + 1, w), row), rows)
+mass_rows(rows, width) = shift_rows(map(row -> map(((i, w),) -> (i, w^2 * width[i]), row), rows))
+
 # Rows of all tables along an axis with the global vertices `x`. Face, cell and vertex `i` have the index
 # `i + 1` in the arrays, which start one layer outside the domain. Vertex `i + 1` lies on interior face `i`.
 function axis_rows(x, ghost)
@@ -224,9 +238,8 @@ function axis_rows(x, ghost)
     C = centers(X)
     cell_parents = fold_ghosts(interpolate(centers(x), [2X[1] - C[1]; C; 2X[end] - C[end]]), N, ghost)
     face_children, cell_children = transpose_rows(face_parents, N - 1), transpose_rows(cell_parents, N)
-    unit(m) = [[(i, one(eltype(x)))] for i in 1:m]
-    shift(rows) = map(row -> map(((i, w),) -> (i + 1, w), row), rows)
-    mass(rows, width) = shift(map(row -> map(((i, w),) -> (i, w^2 * width[i]), row), rows))
+    unit(m) = unit_rows(x, m)
+    shift, mass = shift_rows, mass_rows
     stiffness(rows, width, ghost) = shift(map(row -> gradient_energy(row, width, ghost), rows))
     return (;
         face_parents = shift(face_parents), cell_parents = shift(cell_parents),
@@ -237,6 +250,64 @@ function axis_rows(x, ghost)
         face_galerkin_mass = mass(shift(face_children), dual_widths(x)), cell_galerkin_mass = mass(cell_children, diff(x)),
         face_galerkin_stiffness = stiffness(face_children, diff(x), wall), cell_galerkin_stiffness = stiffness(cell_children, dual_widths(x), ghost),
     )
+end
+
+# Rows of all tables along a periodic axis, indexed as in `axis_rows`. Face `i` lies on vertex `i + 1`; the
+# last face is the seam, which is also vertex 1. Gaps between nodes wrap across the seam.
+function periodic_axis_rows(x)
+    X = coarse_vertices(x)
+    n, N = length(x) - 1, length(X) - 1
+    L = x[end] - x[1]
+    C = centers(X)
+    # coarse vertex 1 is the seam face `N`; interpolation node 1 is cell `N` and node `N + 2` cell 1
+    face_parents = map(row -> [(K == 1 ? N : K - 1, w) for (K, w) in row if !iszero(w)], interpolate(x[2:end], X))
+    cell_parents = map(row -> [(K == 1 ? N : K == N + 2 ? 1 : K - 1, w) for (K, w) in row if !iszero(w)], interpolate(centers(x), [C[end] - L; C; C[1] + L]))
+    face_children, cell_children = transpose_rows(face_parents, N), transpose_rows(cell_parents, N)
+    unit(m) = unit_rows(x, m)
+    shift, mass = shift_rows, mass_rows
+    # a face gap is the cell between two faces; a cell gap is the vertex between two cells, the seam vertex last
+    face_gap(s, m) = s
+    cell_gap(s, m) = s == 1 ? m + 1 : s
+    # `m` nodes carry the values of the rows
+    stiffness(rows, width, gap, m) = shift(map(row -> periodic_gradient_energy(row, width, gap, m), rows))
+    return (;
+        face_parents = shift(face_parents), cell_parents = shift(cell_parents),
+        face_children = shift(face_children), cell_children = shift(cell_children),
+        cell_mean = shift(overlaps(x, X)), vertex_mean = shift(periodic_vertex_mean(x, X)),
+        face_mass = mass(shift(unit(N)), periodic_dual_widths(X)), cell_mass = mass(unit(N), diff(X)),
+        face_stiffness = stiffness(unit(N), diff(X), face_gap, N), cell_stiffness = stiffness(unit(N), periodic_dual_widths(X), cell_gap, N),
+        face_galerkin_mass = mass(shift(face_children), periodic_dual_widths(x)), cell_galerkin_mass = mass(cell_children, diff(x)),
+        face_galerkin_stiffness = stiffness(face_children, diff(x), face_gap, n), cell_galerkin_stiffness = stiffness(cell_children, periodic_dual_widths(x), cell_gap, n),
+    )
+end
+
+# distances between neighboring centers along a periodic axis; the first and the last span the seam
+periodic_dual_widths(x) = (seam = (x[2] - x[1] + x[end] - x[end - 1]) / 2; [seam; diff(centers(x)); seam])
+
+# `overlaps` for the control volumes of the vertices, the two halves at the seam joined into the volume of
+# the seam vertex, which is the first and the last vertex on every grid
+function periodic_vertex_mean(x, X)
+    rows = overlaps([x[1]; centers(x); x[end]], [X[1]; centers(X); X[end]])
+    n = length(x) - 1
+    first_half, last_half = (X[2] - X[1]) / 2, (X[end] - X[end - 1]) / 2
+    seam = Dict{Int, eltype(x)}()
+    for (row, width) in ((rows[1], first_half), (rows[end], last_half)), (i, w) in row
+        k = i == 1 ? n + 1 : i
+        seam[k] = get(seam, k, zero(w)) + w * width / (first_half + last_half)
+    end
+    rows[1] = rows[end] = sort!([(k, w) for (k, w) in seam])
+    return rows
+end
+
+# `gradient_energy` on the `m` nodes of a periodic axis. Gap `s` lies between the nodes `s - 1` and `s`, gap 1
+# between node `m` and node 1; `gap(s, m)` is its index in `width` and in the result.
+function periodic_gradient_energy(row, width, gap, m)
+    value(i) = sum(w for (k, w) in row if k == i; init = zero(eltype(width)))
+    gaps = sort!(unique!([s for (k, _) in row for s in (k, k == m ? 1 : k + 1)]))
+    return map(gaps) do s
+        g = gap(s, m)
+        (g, (value(s) - value(s == 1 ? m : s - 1))^2 / width[g])
+    end
 end
 
 # Weights of linear interpolation from the nodes `X` to the points `y`
@@ -334,7 +405,8 @@ function build!(state::BPXState, ctx)
     # `R` and the arrays `r` of the levels are free: they hold the part of the diagonal that the coefficients miss
     foreach(A -> fill!(A, 0), R)
     @parallel (@idx ni) bpx_extra_diagonal!(
-        R, d, normal, shear, stabilization(ctx)..., ϕ, di.center, di.vertex, di.velocity, has_lower_neighbor(state.grid), has_upper_neighbor(state.grid),
+        R, d, normal, shear, stabilization(ctx)..., ϕ, di.center, di.vertex, di.velocity,
+        has_lower_neighbor(state.grid) .| state.periodic, has_upper_neighbor(state.grid) .| state.periodic, state.periodic,
     )
     update_overlap_halo_synced!(R...)
     for level in levels
@@ -428,32 +500,41 @@ stabilization(ctx) = (iszero(ctx.free_surface) ? nothing : last(ctx.ρg), ctx.dt
 # Part of the diagonal of `S A` that the coefficients of a level miss: the vertical part of the stabilization,
 # and the links to rows without an unknown inside the domain, e.g. those of an interior Dirichlet condition.
 # The velocity vanishes there, but the interpolation from a coarse grid does not. Cutting it off adds at most
-# the stiffness `k` of a link times the squared velocity on its other end to the energy.
+# the stiffness `k` of a link times the squared velocity on its other end to the energy. `lower` and `upper`
+# mark the sides with entries beyond them: a neighboring rank or the wrap of a periodic axis.
 @parallel_indices (i, j) function bpx_extra_diagonal!(
-        extra::NTuple{2, AbstractArray{T, 2}}, d, normal, shear, ρgy, θdt, ϕ, di_center, di_vertex, di_velocity, lower, upper
+        extra::NTuple{2, AbstractArray{T, 2}}, d, normal, shear, ρgy, θdt, ϕ, di_center, di_vertex, di_velocity, lower, upper, periodic
     ) where {T}
     I, J = i + 1, j + 1
+    nx, ny = size(normal) .- 2
+    IW, IE = prev_row(I, nx, periodic[1]), next_row(I, nx, periodic[1])
+    JS, JN = prev_row(J, ny, periodic[2]), next_row(J, ny, periodic[2])
     # the walls are part of the coarse grids
     Base.@propagate_inbounds @inline function link(k, c, I, J)
         inside = all(map((K, n, low, up) -> (low ? 1 : 2) ≤ K ≤ (up ? n : n - 1), (I, J), size(d[c]), lower, upper))
         return inside && iszero(d[c][I, J]) ? k : zero(T)
     end
     @inbounds begin
-        if I < size(d[1], 1) && J < size(d[1], 2) && !iszero(d[1][I, J])
+        if holds_row(d[1], 1, periodic, I, J) && !iszero(d[1][I, J])
             dx, dy = @dx(di_center, i), @dy(di_vertex, j)
             extra[1][I, J] =
-                link(normal[I, J] * dy / @dx(di_vertex, i), 1, I - 1, J) + link(normal[I + 1, J] * dy / @dx(di_vertex, i + 1), 1, I + 1, J) +
-                link(shear[I + 1, J] * dx / @dy(di_velocity[1], j), 1, I, J - 1) + link(shear[I + 1, J + 1] * dx / @dy(di_velocity[1], j + 1), 1, I, J + 1)
+                link(normal[I, J] * dy / @dx(di_vertex, i), 1, IW, J) + link(normal[IE, J] * dy / @dx(di_vertex, IE - 1), 1, IE, J) +
+                link(shear[I + 1, J] * dx / @dy(di_velocity[1], j), 1, I, JS) + link(shear[I + 1, J + 1] * dx / @dy(di_velocity[1], j + 1), 1, I, JN)
         end
-        if I < size(d[2], 1) && J < size(d[2], 2) && !iszero(d[2][I, J])
+        if holds_row(d[2], 2, periodic, I, J) && !iszero(d[2][I, J])
             dx, dy = @dx(di_vertex, i), @dy(di_center, j)
             extra[2][I, J] = dx * dy * fssa_diagonal_y(ρgy, i, j, inv(dy), θdt, ϕ) +
-                link(shear[I, J + 1] * dy / @dx(di_velocity[2], i), 2, I - 1, J) + link(shear[I + 1, J + 1] * dy / @dx(di_velocity[2], i + 1), 2, I + 1, J) +
-                link(normal[I, J] * dx / @dy(di_vertex, j), 2, I, J - 1) + link(normal[I, J + 1] * dx / @dy(di_vertex, j + 1), 2, I, J + 1)
+                link(shear[I, J + 1] * dy / @dx(di_velocity[2], i), 2, IW, J) + link(shear[I + 1, J + 1] * dy / @dx(di_velocity[2], i + 1), 2, IE, J) +
+                link(normal[I, J] * dx / @dy(di_vertex, j), 2, I, JS) + link(normal[I, JN] * dx / @dy(di_vertex, JN - 1), 2, I, JN)
         end
     end
     return nothing
 end
+
+# Whether entry (I, J) of the velocity-shaped array `A` of component `c` holds a momentum row: not on the
+# outermost entries, except for the seam, which is the last face along a periodic axis
+Base.@propagate_inbounds @inline holds_row(A, c, periodic, I, J) =
+    I < size(A, 1) + (c == 1 && periodic[1]) && J < size(A, 2) + (c == 2 && periodic[2])
 
 # Inverse diagonal of a level, and in `extra_c` its part `Σ P extra` that the coefficients miss. The weights are
 # not squared: `Σ P extra` bounds the energy `Σ extra (P e)²` of a coarse basis vector `e` on every level, as
@@ -569,16 +650,16 @@ end
 # Upper estimate of λmax(M A) from Lanczos steps in the inner product of `M S⁻¹`: the largest Ritz value
 # plus the last off-diagonal entry. Overwrites `state.R` and scratch arrays of the Jacobi iteration.
 function largest_eigenvalue!(state::BPXState, ctx)
-    (; R, d, z) = state
+    (; R, d, z, periodic) = state
     (; fields) = ctx
-    r, y = map(momentum_view, R), map(momentum_view, z)
+    r, y = momentum_views(R, periodic), momentum_views(z, periodic)
     # nodes in the overlap count once
     owned = map(owned_cells, r)
     inner(a, b) = sum(map(dot_mpi, a, b, owned))
     q, q_old = fields.dτV, fields.dV
     foreach(A -> fill!(A, 0), (R..., q...))
     # a rough vector: the largest eigenvalues belong to oscillating velocities
-    @parallel (@idx size(ctx.stokes.P)) bpx_start_vector!(R, d, rank_offset(state.grid))
+    @parallel (@idx size(ctx.stokes.P)) bpx_start_vector!(R, d, rank_offset(state.grid), periodic)
     apply_preconditioner!(z, state)
     β = sqrt(inner(r, y))
     a, b = typeof(β)[], typeof(β)[]
@@ -601,15 +682,17 @@ function largest_eigenvalue!(state::BPXState, ctx)
     return λ
 end
 
-# Momentum rows of a velocity-shaped array
-momentum_view(A) = @view A[2:(end - 1), 2:(end - 1)]
+# Momentum rows of velocity-shaped arrays, the seam of a periodic axis included
+momentum_views(A, periodic) = ntuple(Val(2)) do c
+    view(A[c], 2:(size(A[c], 1) - 1 + (c == 1 && periodic[1])), 2:(size(A[c], 2) - 1 + (c == 2 && periodic[2])))
+end
 
 # The values follow the global index, so they do not depend on the ranks
-@parallel_indices (i, j) function bpx_start_vector!(R::NTuple{2, AbstractArray{T}}, d, offset) where {T}
+@parallel_indices (i, j) function bpx_start_vector!(R::NTuple{2, AbstractArray{T}}, d, offset, periodic) where {T}
     I, J = i + 1, j + 1
     ntuple(Val(2)) do c
         @inline
-        @inbounds if I < size(d[c], 1) && J < size(d[c], 2) && !iszero(d[c][I, J])
+        @inbounds if holds_row(d[c], c, periodic, I, J) && !iszero(d[c][I, J])
             x = sin(T(12.9898) * (i + offset[1]) + T(78.233) * (j + offset[2]) + T(37.719) * c) * T(43758.5453)
             R[c][I, J] = (x - floor(x) - T(0.5)) / sqrt(d[c][I, J])
         end
@@ -619,18 +702,18 @@ end
 
 # z = M S⁻¹ R. Overwrites the halo of `R`.
 function apply_preconditioner!(z, state::BPXState)
-    (; R, d, η_build) = state
+    (; R, d, η_build, periodic) = state
     update_overlap_halo_synced!(R...)
     zc, prolongation = coarse_correction!(state)
-    @parallel (@idx size(η_build[1])) bpx_apply!(z, R, d, zc, prolongation)
+    @parallel (@idx size(η_build[1])) bpx_apply!(z, R, d, zc, prolongation, periodic)
     return nothing
 end
 
-@parallel_indices (i, j) function bpx_apply!(z::NTuple{2, AbstractArray{T}}, R, d, zc, prolongation) where {T}
+@parallel_indices (i, j) function bpx_apply!(z::NTuple{2, AbstractArray{T}}, R, d, zc, prolongation, periodic) where {T}
     I, J = i + 1, j + 1
     ntuple(Val(2)) do c
         @inline
-        @inbounds if I < size(d[c], 1) && J < size(d[c], 2)
+        @inbounds if holds_row(d[c], c, periodic, I, J)
             z[c][I, J] = iszero(d[c][I, J]) ? zero(T) : d[c][I, J] * R[c][I, J] + interpolated(zc, prolongation, c, I, J)
         end
     end
@@ -645,12 +728,12 @@ function apply_operator!(R, state::BPXState, ctx, V)
     (; di) = ctx.grid
     _flow_bcs!(flow_bcs, V)
     update_overlap_halo_synced!(V...)
-    @parallel (@idx size(ctx.stokes.P)) bpx_operator!(R, V..., d, normal, coupling, shear, stabilization(ctx)..., ϕ, di.center, di.vertex, di.velocity)
+    @parallel (@idx size(ctx.stokes.P)) bpx_operator!(R, V..., d, normal, coupling, shear, stabilization(ctx)..., ϕ, di.center, di.vertex, di.velocity, state.periodic)
     return nothing
 end
 
 @parallel_indices (i, j) function bpx_operator!(
-        R::NTuple{2, AbstractArray{T}}, Vx, Vy, d, normal, coupling, shear, ρgy, θdt, ϕ, di_center, di_vertex, di_velocity
+        R::NTuple{2, AbstractArray{T}}, Vx, Vy, d, normal, coupling, shear, ρgy, θdt, ϕ, di_center, di_vertex, di_velocity, periodic
     ) where {T}
     Base.@propagate_inbounds @inline εxx(i, j) = (Vx[i + 1, j + 1] - Vx[i, j + 1]) / @dx(di_vertex, i)
     Base.@propagate_inbounds @inline εyy(i, j) = (Vy[i + 1, j + 1] - Vy[i + 1, j]) / @dy(di_vertex, j)
@@ -660,15 +743,18 @@ end
         ((Vx[i, j + 1] - Vx[i, j]) / @dy(di_velocity[1], j) + (Vy[i + 1, j] - Vy[i, j]) / @dx(di_velocity[2], i))
 
     I, J = i + 1, j + 1
+    # cells after the face of the row, wrapped across a periodic seam; `_flow_bcs!` wraps the ghost values
+    iE = next_row(I, size(normal, 1) - 2, periodic[1]) - 1
+    jN = next_row(J, size(normal, 2) - 2, periodic[2]) - 1
     @inbounds begin
-        if I < size(Vx, 1) && J < size(Vx, 2)
+        if holds_row(Vx, 1, periodic, I, J)
             R[1][I, J] = iszero(d[1][I, J]) ? zero(T) :
-                @dy(di_vertex, j) * (σxx(i, j) - σxx(i + 1, j)) + @dx(di_center, i) * (σxy(i + 1, j) - σxy(i + 1, j + 1))
+                @dy(di_vertex, j) * (σxx(i, j) - σxx(iE, j)) + @dx(di_center, i) * (σxy(i + 1, j) - σxy(i + 1, j + 1))
         end
-        if I < size(Vy, 1) && J < size(Vy, 2)
+        if holds_row(Vy, 2, periodic, I, J)
             dx, dy = @dx(di_vertex, i), @dy(di_center, j)
             R[2][I, J] = iszero(d[2][I, J]) ? zero(T) :
-                dx * (σyy(i, j) - σyy(i, j + 1)) + dy * (σxy(i, j + 1) - σxy(i + 1, j + 1)) +
+                dx * (σyy(i, j) - σyy(i, jN)) + dy * (σxy(i, j + 1) - σxy(i + 1, j + 1)) +
                 dx * dy * fssa_diagonal_y(ρgy, i, j, inv(dy), θdt, ϕ) * Vy[I, J]
         end
     end
@@ -684,28 +770,29 @@ end
 # couple the velocity components. Returns `λ + δ`. Overwrites `state.R` and `state.z`.
 function add_surface_shift!(state::BPXState, ctx, λ)
     iszero(ctx.free_surface) && return λ
-    (; R, d, z) = state
+    (; R, d, z, periodic) = state
     (; di) = ctx.grid
     foreach(A -> fill!(A, 0), R)
-    @parallel (@idx size(ctx.stokes.P)) bpx_surface_sums!(R, d, stabilization(ctx)..., ctx.ϕ, di.center, di.vertex)
+    @parallel (@idx size(ctx.stokes.P)) bpx_surface_sums!(R, d, stabilization(ctx)..., ctx.ϕ, di.center, di.vertex, periodic)
     apply_preconditioner!(z, state)
-    δ = sqrt(prod(map(A -> maximum_mpi(momentum_view(A)), z))) / 2
+    δ = sqrt(prod(map(maximum_mpi, momentum_views(z, periodic)))) / 2
     δ ≤ SURFACE_SHIFT_LIMIT * λ || error("the horizontal part of the free-surface stabilization can shift the eigenvalues of the momentum operator by $δ with the `BPX` preconditioner, more than $SURFACE_SHIFT_LIMIT times the largest one, $λ; use a smaller time step `dt` or a smaller `free_surface`")
     return λ + δ
 end
 
-@parallel_indices (i, j) function bpx_surface_sums!(R, d, ρgy, θdt, ϕ, di_center, di_vertex)
+@parallel_indices (i, j) function bpx_surface_sums!(R, d, ρgy, θdt, ϕ, di_center, di_vertex, periodic)
     I, J = i + 1, j + 1
+    ny = size(ρgy, 2)
     @inbounds begin
-        if I < size(d[1], 1) && J < size(d[1], 2) && !iszero(d[1][I, J])
-            ∂ρg = _fssa_face_gradient(ρgy, ϕ, di_center, inv, false, 1, (I, j))
-            # the walls below the first and above the last cell row have no `Vy` row
-            below = j == 1 ? zero(∂ρg) : oftype(∂ρg, @dy(di_center, j - 1))
-            above = j == size(ρgy, 2) ? zero(∂ρg) : oftype(∂ρg, @dy(di_center, j))
+        if holds_row(d[1], 1, periodic, I, J) && !iszero(d[1][I, J])
+            ∂ρg = _fssa_face_gradient(ρgy, ϕ, di_center, inv, periodic[1], 1, (I, j))
+            # the walls below the first and above the last cell row have no `Vy` row; a periodic seam has one
+            below = j == 1 && !periodic[2] ? zero(∂ρg) : oftype(∂ρg, @dy(di_center, prev_row(J, ny, periodic[2]) - 1))
+            above = j == ny && !periodic[2] ? zero(∂ρg) : oftype(∂ρg, @dy(di_center, j))
             R[1][I, J] = θdt * abs(∂ρg) * @dx(di_center, i) * (below + above) / 2
         end
-        if I < size(d[2], 1) && J < size(d[2], 2) && !iszero(d[2][I, J])
-            R[2][I, J] = @dx(di_vertex, i) * @dy(di_center, j) * fssa_row_sum(θdt, ρgy, ϕ, di_center, (false,), (i, j))
+        if holds_row(d[2], 2, periodic, I, J) && !iszero(d[2][I, J])
+            R[2][I, J] = @dx(di_vertex, i) * @dy(di_center, j) * fssa_row_sum(θdt, ρgy, ϕ, di_center, (periodic[1],), (i, j))
         end
     end
     return nothing

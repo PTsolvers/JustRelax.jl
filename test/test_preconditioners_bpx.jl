@@ -104,10 +104,10 @@ difference(a, b) = maximum(k -> maximum(abs, a[k] - b[k]) / maximum(abs, b[k]), 
 function surface_context(n; dt, free_surface, ratio, flow_bcs)
     ni = (n, n)
     xv, yv = refined_vertices.(n, ratio)
-    grid = Geometry(device, xv, yv; distributed = false)
+    grid = Geometry(device, xv, yv; distributed = false, periodic = JustRelax.periodic_dims(flow_bcs))
     phase_ratios, ϕ = surface_phases(grid, ni, 0.75; x0 = 0.41), surface_rock_ratio(ni, xv, yv, 0.75)
     rheology = surface_rheology(LinearViscous(; η = 1.0), LinearViscous(; η = 1.0e2))
-    stokes = StokesArrays(backend, ni)
+    stokes = StokesArrays(backend, ni, flow_bcs)
     ρg = @zeros(ni...), @zeros(ni...)
     args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
     compute_ρg!(ρg, phase_ratios, rheology, args; air_phase = AIR)
@@ -126,7 +126,7 @@ function surface_term(ctx)
     ni = size(ρg[2])
     zero_c, zero_v = @zeros(ni...), @zeros((ni .+ 1)...)
     function residual(V)
-        R = @zeros(ni[1] - 1, ni[2]), @zeros(ni[1], ni[2] - 1)
+        R = map(A -> fill!(similar(A), 0), (ctx.stokes.R.Rx, ctx.stokes.R.Ry))
         @parallel (@idx ni) JR2D.compute_PH_residual_V!(
             R..., V..., zero_c, zero_c, zero_c, zero_c, zero_v, zero_c, ρg[2], ϕ, _di.center, _di.vertex, dt * free_surface, dirichlet,
         )
@@ -192,6 +192,10 @@ end
         test_surface_shift(; dt = 0.1, free_surface = true, ratio = (1, 1), flow_bcs = free_slip)
         test_surface_shift(; dt = 100.0, free_surface = 0.5, ratio = (1, 8), flow_bcs = free_slip)
         test_surface_shift(; dt = 100.0, free_surface = true, ratio = (1, 1), flow_bcs = no_slip)
+        # the stabilization couples the rows on either side of a periodic seam
+        periodic_x = VelocityBoundaryConditions(; free_slip = (left = false, right = false, top = true, bot = true), periodic = (left = true, right = true, top = false, bot = false))
+        test_surface_shift(; dt = 0.1, free_surface = true, ratio = (1, 1), flow_bcs = periodic_x)
+        test_surface_shift(; dt = 100.0, free_surface = 0.5, ratio = (8, 8), flow_bcs = periodic_x)
 
         ctx = surface_context(18; dt = 0.1, free_surface = false, ratio = (1, 1), flow_bcs = free_slip)
         state = ctx.dyrel.preconditioner

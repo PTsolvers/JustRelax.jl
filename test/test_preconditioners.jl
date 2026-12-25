@@ -9,7 +9,7 @@ using Test, Suppressor
 using GeoParams
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
-using LinearAlgebra: Symmetric, cholesky, eigvals
+using LinearAlgebra: Symmetric, cholesky, eigvals, isposdef
 using Random
 using LinearAlgebra: eigvals
 
@@ -253,8 +253,8 @@ host_spacing(di) = map(d -> map(x -> x isa Number ? x : Array(x), d), (; di.cent
 control_volume(di, (d, i, j)) = d == 1 ?
     JustRelax.@dx(di.center, i) * JustRelax.@dy(di.vertex, j) : JustRelax.@dx(di.vertex, i) * JustRelax.@dy(di.center, j)
 
-# dense `S A` from the residual of unit velocities, and dense `GᵀG` of the kernels from the update of
-# zero velocity for a unit `S R`
+# dense `S A` from the residual of unit velocities, and dense `M S⁻¹` of the kernels (`GᵀG` for FSAI) from
+# the update of zero velocity for a unit `S R`
 function dense_matrices(ctx)
     rows = momentum_rows(ctx)
     state = ctx.dyrel.preconditioner
@@ -334,6 +334,71 @@ function test_periodic_operators()
             for axis in 1:2
                 periodic[axis] && @test circshift(B, axis == 1 ? (1, 0) : (0, 1)) ≈ B rtol = 1.0e-14
             end
+        end
+    end
+    return nothing
+end
+
+# dense `S A` of the operator of the BPX eigenvalue estimate, from unit velocities
+function dense_estimate_operator(ctx, rows)
+    state = ctx.dyrel.preconditioner
+    V, R = map(similar, @velocity(ctx.stokes)), map(similar, @velocity(ctx.stokes))
+    entries(A) = (A = map(Array, A); [A[c][p + 1, q + 1] for (c, p, q) in rows])
+    return reduce(
+        hcat, map(rows) do r
+            foreach(A -> fill!(A, 0), (V..., R...))
+            unit!(V, r)
+            JR2D.apply_operator!(R, state, ctx, V)
+            entries(R)
+        end
+    )
+end
+
+function test_periodic_bpx()
+    # (16, 16) has two coarse grids, (8, 8) one, the others none
+    @testset "periodic = $periodic, ni = $ni, stretched = $stretch" for periodic in ((true, false), (false, true), (true, true)),
+            ni in ((8, 6), (6, 8), (8, 8), (16, 16)), stretch in (false, true)
+
+        ctx = periodic_context(ni, periodic, BPX(); stretch)
+        state = ctx.dyrel.preconditioner
+        @test length(state.levels) == (ni == (16, 16) ? 2 : ni == (8, 8) ? 1 : 0)
+        λmax = JR2D.build!(state, ctx)
+        SA, N, rows = dense_matrices(ctx)
+        @test SA ≈ SA' rtol = 1.0e-12
+        @test N ≈ N' rtol = 1.0e-12
+        @test isposdef(Symmetric(N))
+        # the operator of the estimate is the one of the solver kernels, seam rows included
+        @test dense_estimate_operator(ctx, rows) ≈ SA rtol = 1.0e-12
+        U = cholesky(Symmetric(N)).U
+        λ = eigvals(Symmetric(U * SA * U'))
+        # the free-slip walls leave the translations along the periodic directions in the null space of A
+        k = count(periodic)
+        @test all(abs.(λ[1:k]) .≤ 1.0e-10 * λ[end])
+        @test λ[k + 1] > 1.0e-6 * λ[end]
+        @test λ[end] ≤ λmax ≤ 1.35 * λ[end]
+    end
+
+    # with one viscosity and one shear modulus on a uniform grid, `M` commutes with translations by a cell
+    # of the coarsest grid, here four cells
+    @testset "translation invariance, periodic = $periodic" for periodic in ((true, false), (false, true), (true, true))
+        ctx = periodic_context((16, 16), periodic, BPX(); uniform = true)
+        state = ctx.dyrel.preconditioner
+        JR2D.build!(state, ctx)
+        rows = row_views(ctx)
+        function apply(r)
+            foreach(A -> fill!(A, 0), state.R)
+            foreach((R, x) -> R .= device(x), rows(state.R), r)
+            Mr = map(zero, state.R)
+            JR2D.apply_preconditioner!(Mr, state)
+            return map((A, B) -> Array(A)[1 .+ axes(B, 1), 1 .+ axes(B, 2)], Mr, ctx.residuals)
+        end
+        r = map(A -> rand(size(A)...) .- 0.5, ctx.residuals)
+        z = apply(r)
+        for axis in 1:2
+            periodic[axis] || continue
+            shift = axis == 1 ? (4, 0) : (0, 4)
+            z_shifted = apply(map(A -> circshift(A, shift), r))
+            @test all(map((a, b) -> isapprox(a, circshift(b, shift); rtol = 1.0e-12), z_shifted, z))
         end
     end
     return nothing
@@ -513,6 +578,14 @@ end
         @test levels((64, 34), BPX(; nlevels = 2)) == ((32, 17),)
         @test levels((64, 34), BPX(; nlevels = 1)) == levels((64, 7), BPX()) == ()
         @test_throws "at least one level" BPX(; nlevels = 0)
+        # a periodic direction is halved while its number of cells is even
+        periodic_levels(ni, periodic) = map(l -> size(l.normal) .- 2, DYREL(backend, ni, periodic; preconditioner = BPX()).preconditioner.levels)
+        @test periodic_levels((64, 34), (true, false)) == levels((64, 34), BPX())
+        @test periodic_levels((66, 34), (true, false)) == ((33, 17),)
+        @test periodic_levels((64, 34), (false, true)) == ((32, 17),)
+        @test periodic_levels((6, 8), (true, true)) == ()
+        # a periodic face array keeps its last face, the seam
+        @test map(size, first(DYREL(backend, (16, 12), (true, false); preconditioner = BPX()).preconditioner.levels).r) == ((9, 8), (10, 6))
     end
 
     @testset "rejections" begin
@@ -521,7 +594,6 @@ end
             @test_throws ArgumentError("the `FSAI` preconditioner needs at least 3 cells along a periodic direction; direction $d has 2") DYREL(backend, ni, periodic; preconditioner = FSAI())
         end
         @test_throws ArgumentError("the `BPX` preconditioner supports 2D grids only") DYREL(backend, (8, 8, 8); preconditioner = BPX())
-        @test_throws ArgumentError("the `BPX` preconditioner does not support periodic boundaries") DYREL(backend, (8, 8), (true, false); preconditioner = BPX())
         for (name, preconditioner) in (("FSAI", FSAI()), ("BPX", BPX()))
 
             m = 8
@@ -627,6 +699,7 @@ end
     end
 
     @testset "FSAI factor on periodic grids" test_periodic_operators()
+    @testset "BPX on periodic grids" test_periodic_bpx()
 
     @testset "rows without a pivot" begin
         ctx = operator_context(12, FSAI(); flow_bcs = free_slip, surface = true)
@@ -673,15 +746,17 @@ end
         @test maximum(τII) ≈ 1.639686985915161 atol = 1.0e-3
     end
 
-    # Jacobi takes 7750 and 8900 iterations in either direction, FSAI 4850 and 5650
-    @testset "FSAI periodic solve, axis $axis, variational = $variational" for axis in (1, 2), variational in (false, true)
-        jacobi, fsai = map(pc -> periodic_shear(igg, n, axis; preconditioner = pc, variational), (Jacobi(), FSAI()))
-        @test jacobi.converged && fsai.converged
-        @test fsai.iter < jacobi.iter
+    # Jacobi takes 7750 and 8900 iterations in either direction, FSAI 4850 and 5650, BPX 2450 to 2750
+    @testset "periodic solve, axis $axis, variational = $variational" for axis in (1, 2), variational in (false, true)
+        jacobi, fsai, bpx = map(pc -> periodic_shear(igg, n, axis; preconditioner = pc, variational), (Jacobi(), FSAI(), BPX()))
+        @test jacobi.converged && fsai.converged && bpx.converged
+        @test bpx.iter < fsai.iter < jacobi.iter
         scale = maximum(abs, jacobi.Vx) + maximum(abs, jacobi.Vy)
-        @test maximum(abs, fsai.Vx - jacobi.Vx) ≤ 1.0e-8 * scale
-        @test maximum(abs, fsai.Vy - jacobi.Vy) ≤ 1.0e-8 * scale
-        @test fsai.P ≈ jacobi.P rtol = 1.0e-6
+        for result in (fsai, bpx)
+            @test maximum(abs, result.Vx - jacobi.Vx) ≤ 1.0e-8 * scale
+            @test maximum(abs, result.Vy - jacobi.Vy) ≤ 1.0e-8 * scale
+            @test result.P ≈ jacobi.P rtol = 1.0e-6
+        end
     end
 
     linear = surface_rheology(LinearViscous(; η = 1.0), LinearViscous(; η = 1.0e2))

@@ -162,15 +162,17 @@ For `solve_VariationalDYREL!`, pass the `RockRatio` after `phase_ratios`, as des
 | `solve_DYREL!` | 2D, 3D | 2D, 3D, without a free surface | 2D, without a free surface |
 | `solve_VariationalDYREL!`, free surface included | 2D, 3D | 2D, 3D | 2D |
 | Nonuniform grids | as the solver | as the solver | yes |
-| Periodic boundaries | as the solver | as the solver, at least 3 cells along a periodic direction | no |
+| Periodic boundaries | as the solver | as the solver, at least 3 cells along a periodic direction | on one rank |
 | Several MPI ranks | yes | yes | yes, with suitable local sizes |
 
 Unsupported combinations throw an `ArgumentError`. The iteration count of `FSAI()` does not depend
 on the number of ranks, up to round-off. The same holds for `BPX()` as long as the number of grids
 stays the same, with or without the free-surface stabilization.
 
-On one rank, `BPX()` accepts any number of cells and coarsens until an axis has fewer than 8. On several
-ranks, the local grid size decides how many grids there are:
+On one rank, `BPX()` accepts any number of cells and coarsens until an axis has fewer than 8. A periodic
+direction is coarsened only while its number of cells is even, so that no coarse cell spans the seam; with an
+odd number there are no coarser grids. On several ranks, where `BPX()` rejects periodic boundaries, the local
+grid size decides how many grids there are:
 
 - Along an axis divided among ranks, the number $n$ of local cells, which includes the overlap of 2, must be
   even and at least 6. An undivided axis needs at least 8 cells. Otherwise there is no coarser grid, and
@@ -181,8 +183,8 @@ ranks, the local grid size decides how many grids there are:
 
 ## Which one to use
 
-Keep `Jacobi()` for a free surface in `solve_DYREL!`. For other models, try `FSAI()`; in 2D
-without periodic boundaries, try `BPX()` on grids finer than about 64 × 64 cells.
+Keep `Jacobi()` for a free surface in `solve_DYREL!`. For other models, try `FSAI()`; in 2D, try
+`BPX()` on grids finer than about 64 × 64 cells.
 
 On 32 × 32 cells and with the default penalty, `FSAI()` compares with `Jacobi()` as follows, in iterations
 of the 2D solvers:
@@ -293,8 +295,9 @@ Convergence of the restarted iteration is not proven.
 For `BPX()`, $\lambda_{\max}$ is an estimate, and tests rather than a proof show that it is large enough. The
 Lean files prove several properties of the preconditioner. `BPX.multilevel_posDef` states that $M S^{-1}$ is
 symmetric positive definite for positive diagonals and any interpolation.
-`BPXTransfers.RVx_eq_transpose` and `BPXTransfers.RVy_eq_transpose` state, for uniform spacing and an even number of
-cells, that the restriction of each velocity component is the transpose of its interpolation.
+`BPXTransfers.RVx_eq_transpose` and `BPXTransfers.RVy_eq_transpose` state, for uniform spacing, an even number of
+cells and walls on both sides, that the restriction of each velocity component is the transpose of its interpolation.
+The wrapped tables of a periodic direction are not covered.
 
 See also [Using the APT method with auto tuned damping coefficients](@ref) for the solver
 around the preconditioner, its tolerance and its other options.

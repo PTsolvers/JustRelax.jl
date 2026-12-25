@@ -43,8 +43,9 @@ cells of the one above, to the diagonal scaling of the fine grid. `nlevels` limi
 the fine grid included; coarsening also stops at grids with fewer than 8 cells in one direction.
 
 It works with [`solve_DYREL!`](@ref JustRelax.JustRelax2D.solve_DYREL!) and `solve_VariationalDYREL!`
-in 2D, on uniform and nonuniform grids, with any number of cells on one rank. Periodic boundaries, 3D grids,
-and a free surface in `solve_DYREL!` throw an `ArgumentError`.
+in 2D, on uniform and nonuniform grids, with any number of cells on one rank, and on periodic boundaries on one
+rank. A periodic direction is coarsened only while its number of cells is even. 3D grids, periodic boundaries on
+several MPI ranks, and a free surface in `solve_DYREL!` throw an `ArgumentError`.
 
 On several MPI ranks, every axis divided among ranks needs an even number `n` of at least 6 local cells,
 the overlap of 2 included; otherwise an `ArgumentError` is thrown. Each further grid halves `n - 2`, as long
@@ -91,7 +92,7 @@ struct FSAIState{N, A, B, T}
 end
 
 # Coarse grid of the BPX preconditioner. Face arrays are shaped like the velocity on that grid, without the
-# last face along their normal. Cell and vertex arrays have one layer more on each side.
+# last face along a nonperiodic normal. Cell and vertex arrays have one layer more on each side.
 struct BPXLevel{A, X, G}
     r::NTuple{2, A}  # restricted residual, then the velocity correction
     d::NTuple{2, A}  # inverse diagonal, zero in rows without coefficients
@@ -114,4 +115,5 @@ struct BPXState{A, T, L, G}
     η_build::NTuple{2, A}  # center and vertex viscosities of the last build
     iteration::AcceleratedIteration{T}
     grid::G                # global grid at construction, `nothing` on one rank
+    periodic::NTuple{2, Bool}
 end

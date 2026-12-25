@@ -218,6 +218,8 @@ momentum_rows(ctx) = [(d, i, j) for d in 1:2 for j in axes(ctx.residuals[d], 2) 
 row_views(ctx) = R -> map((A, B) -> view(A, 1 .+ axes(B, 1), 1 .+ axes(B, 2)), R, ctx.residuals)
 unit!(A, (d, i, j)) = (A[d] .= device(setindex!(zeros(size(A[d])), 1.0, i + 1, j + 1)); A)
 
+# spacings on the host, for control volumes evaluated outside a kernel
+host_spacing(di) = map(d -> map(x -> x isa Number ? x : Array(x), d), (; di.center, di.vertex))
 control_volume(di, (d, i, j)) = d == 1 ?
     JustRelax.@dx(di.center, i) * JustRelax.@dy(di.vertex, j) : JustRelax.@dx(di.vertex, i) * JustRelax.@dy(di.center, j)
 
@@ -236,7 +238,7 @@ function dense_matrices(ctx)
         foreach(A -> fill!(A, 0), (V..., R...))
         unit!(V, r)
         A!(R, V)
-        SA[:, k] .= .-control_volume.(Ref(ctx.grid.di), rows) .* entries(R)
+        SA[:, k] .= .-control_volume.(Ref(host_spacing(ctx.grid.di)), rows) .* entries(R)
         foreach(A -> fill!(A, 0), (V..., dVdτ..., state.R...))
         unit!(state.R, r)
         JR2D.update!(state, V, dVdτ, 0.0, 1.0, unconstrained)
@@ -258,7 +260,8 @@ end
 function reference_factor(ctx, SA, rows)
     index = Dict(r => k for (k, r) in enumerate(rows))
     D = map(Array, ctx.fields.D)
-    SD(r) = control_volume(ctx.grid.di, r) * D[r[1]][r[2], r[3]]
+    di = host_spacing(ctx.grid.di)
+    SD(r) = control_volume(di, r) * D[r[1]][r[2], r[3]]
     G = zeros(size(SA))
     for (k, r) in enumerate(rows)
         nbrs = filter(!isnothing, [lower_neighbor(ctx, r, axis) for axis in 1:2])

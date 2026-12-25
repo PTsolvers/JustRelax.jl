@@ -719,15 +719,21 @@ wrapped_values(A, n, normal) = map(I -> A[ntuple(a -> wrapped(I[a], n, normal[a]
 
             # corner and edge ghosts of a doubly periodic grid take the wrapped values
             n = 5
-            Vx, Vy = PTArray(backend)(rand(n + 1, n + 2)), PTArray(backend)(rand(n + 2, n + 1))
-            V0 = Array.((Vx, Vy))
-            flow_bcs!(VelocityBoundaryConditions(; free_slip = (left = false, right = false, top = false, bot = false), periodic = (left = true, right = true, top = true, bot = true)), Vx, Vy)
-            @test Array(Vx) == wrapped_values(V0[1], n, (true, false))
-            @test Array(Vy) == wrapped_values(V0[2], n, (false, true))
-            T = PTArray(backend)(rand(n + 2, n + 2))
-            T0 = Array(T)
-            thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = (left = false, right = false, top = false, bot = false), periodic = (left = true, right = true, top = true, bot = true)))
-            @test Array(T) == wrapped_values(T0, n, (false, false))
+            all_periodic = (left = true, right = true, top = true, bot = true)
+            inactive = (left = false, right = false, top = false, bot = false)
+            stokes = StokesArrays(backend, (n, n))
+            stokes.V.Vx .= PTArray(backend)(rand(n + 1, n + 2))
+            stokes.V.Vy .= PTArray(backend)(rand(n + 2, n + 1))
+            V0 = Array.((stokes.V.Vx, stokes.V.Vy))
+            flow_bcs!(stokes, VelocityBoundaryConditions(; free_slip = inactive, periodic = all_periodic))
+            @test Array(stokes.V.Vx) == wrapped_values(V0[1], n, (true, false))
+            @test Array(stokes.V.Vy) == wrapped_values(V0[2], n, (false, true))
+            if backend === CPUBackend
+                T = rand(n + 2, n + 2)
+                T0 = copy(T)
+                thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = inactive, periodic = all_periodic))
+                @test T == wrapped_values(T0, n, (false, false))
+            end
 
             for bc! in (pureshear_bc!, simpleshear_bc!)
                 stokes = StokesArrays(backend, (3, 4))

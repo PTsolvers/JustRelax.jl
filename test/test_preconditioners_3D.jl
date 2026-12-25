@@ -106,6 +106,8 @@ end
 # momentum rows `(d, i, j, k)`, stored at `V[d][i + 1, j + 1, k + 1]`
 momentum_rows(ctx) = [(d, Tuple(I)...) for d in 1:3 for I in CartesianIndices(ctx.residuals[d])]
 unit!(A, (d, i, j, k)) = (A[d] .= device(setindex!(zeros(size(A[d])), 1.0, i + 1, j + 1, k + 1)); A)
+# spacings on the host, for control volumes evaluated outside a kernel
+host_spacing(di) = map(d -> map(x -> x isa Number ? x : Array(x), d), (; di.center, di.vertex))
 control_volume(di, (d, i, j, k)) = JR3D.control_volume3D(d, di.center, di.vertex, i, j, k)
 
 # -A V on the momentum rows, from the stress of the solver at the frozen viscosity
@@ -133,10 +135,11 @@ function dense_matrices(ctx)
     dVdτ = map(zero, ctx.residuals)
     SA, GtG = zeros(length(rows), length(rows)), zeros(length(rows), length(rows))
     dirichlet = values(ctx.dirichlet)
+    di = host_spacing(ctx.grid.di)
     for (k, r) in enumerate(rows)
         foreach(A -> fill!(A, 0), V)
         R = residual!(ctx, unit!(V, r))
-        SA[:, k] .= [-control_volume(ctx.grid.di, s) * R[s[1]][s[2:end]...] for s in rows]
+        SA[:, k] .= [-control_volume(di, s) * R[s[1]][s[2:end]...] for s in rows]
         foreach(A -> fill!(A, 0), (V..., dVdτ..., state.R...))
         unit!(state.R, r)
         JR3D.update!(state, V, dVdτ, 0.0, 1.0, dirichlet)
@@ -158,7 +161,8 @@ end
 function reference_factor(ctx, SA, rows)
     index = Dict(r => k for (k, r) in enumerate(rows))
     D = map(Array, ctx.fields.D)
-    SD(r) = control_volume(ctx.grid.di, r) * D[r[1]][r[2:end]...]
+    di = host_spacing(ctx.grid.di)
+    SD(r) = control_volume(di, r) * D[r[1]][r[2:end]...]
     G = zeros(size(SA))
     for (k, r) in enumerate(rows)
         nbrs = filter(!isnothing, [lower_neighbor(ctx, r, axis) for axis in 1:3])

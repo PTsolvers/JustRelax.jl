@@ -37,8 +37,9 @@ mutable struct AcceleratedIteration{T}
     λmax::T        # bound of the largest eigenvalue of the preconditioned operator
     dτ²::T         # squared pseudo-time step
     k::Int         # iterations since the last momentum restart
+    R²::T          # smallest squared norm of the residual since that restart
 end
-AcceleratedIteration{T}() where {T} = AcceleratedIteration{T}(zero(T), zero(T), 0)
+AcceleratedIteration{T}() where {T} = AcceleratedIteration{T}(zero(T), zero(T), 0, T(Inf))
 
 # State of the FSAI preconditioner `M = GᵀG S`, with `S` the control volumes. Every array is shaped
 # like its velocity component: momentum row (i, j) is stored at (i + 1, j + 1). The outermost entries

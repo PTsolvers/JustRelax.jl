@@ -1,6 +1,6 @@
 # Velocity iteration of the preconditioners `M` with a global pseudo-time step dτ² = 4 CFL² / λmax(M A)
-# and momentum m = (k - 1)/(k + 2), restarted when it points against the residual. `state` holds the
-# preconditioner, which implements
+# and momentum m = (k - 1)/(k + 2), restarted when it points against the residual or the residual
+# grows. `state` holds the preconditioner, which implements
 #   build!(state, ctx) -> λmax                      refresh M from the current viscosity
 #   update!(state, V, dVdτ, m, β, dirichlet)        dVdτ = m dVdτ + M R, V += β dVdτ
 #   rebuild_factor(state)                           viscosity change that triggers a rebuild
@@ -8,8 +8,14 @@
 # `state.R` holds the residual times the control volume. Its halo is exchanged before `update!`, so
 # that a velocity node two ranks share gets the same update on both.
 
-# iterations between two tests of the momentum direction
+# iterations between two tests of the momentum
 const MOMENTUM_TEST_INTERVAL = 10
+
+# Growth of the squared residual norm since the last restart that restarts the momentum. Non-associated
+# plasticity makes the operator nonsymmetric. The damping of the momentum falls as 3/k, and below
+# |Im μ| / √(Re μ) a mode with a complex eigenvalue μ grows, however small the pseudo-time step is.
+# The momentum may still point along the residual then.
+const MOMENTUM_GROWTH_LIMIT = 2.0^2
 
 # Constructor option -> state stored in `DYREL`
 preconditioner_state(::Jacobi, ni, periodic) = Jacobi()
@@ -58,6 +64,7 @@ function setup!(state, ctx)
     # the outermost vertices of a rank hold averages of the cells on one side only
     @timed_section timer "halo exchange" update_halo_synced!(stokes.viscosity.ηv)
     state.iteration.k = 0
+    state.iteration.R² = Inf
     # with a free surface, `start_pass!` builds the preconditioner before each velocity solve
     iszero(ctx.free_surface) && @timed_section timer "pseudo-time-step update" rebuild!(state, ctx)
     return nothing
@@ -104,7 +111,10 @@ function inner_step!(state, ctx, iter)
         if iszero(iter % MOMENTUM_TEST_INTERVAL)
             R, dVdτ = interior(ctx, residuals), interior(ctx, fields.dVdτ)
             descent = sum(ntuple(d -> sum_mpi((w, r, v) -> w ? r * v : zero(r), weightR[d], R[d], dVdτ[d]), dim))
-            descent < 0 && (iteration.k = 0)
+            R² = sum(ntuple(d -> sum_mpi((w, r) -> w ? abs2(r) : zero(r), weightR[d], R[d]), dim))
+            restart = descent < 0 || R² > MOMENTUM_GROWTH_LIMIT * iteration.R²
+            restart && (iteration.k = 0)
+            iteration.R² = restart ? oftype(R², Inf) : min(iteration.R², R²)
         end
         iteration.k += 1
         m = oftype(iteration.dτ², (iteration.k - 1) / (iteration.k + 2))

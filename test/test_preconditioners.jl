@@ -322,6 +322,16 @@ end
         ctx.ρg[2] .= device(rand(12, 12))
         JR2D.inner_step!(state, ctx, 1)
         @test iteration.k == 1
+        # The momentum restarts once the residual norm exceeds twice its smallest value since the last
+        # restart. The residual of these calls is constant, and the momentum points along it.
+        JR2D.inner_step!(state, ctx, 10)
+        R² = iteration.R²
+        @test isfinite(R²)
+        for (growth, k) in ((1.9, 6), (2.1, 1))
+            iteration.k, iteration.R² = 5, R² / growth^2
+            JR2D.inner_step!(state, ctx, 10)
+            @test iteration.k == k
+        end
         η_build = Array(state.η_build[1])
         # a check rebuilds the factor once the viscosity changed by more than 10 %, either way
         ctx.stokes.viscosity.η .*= 0.95

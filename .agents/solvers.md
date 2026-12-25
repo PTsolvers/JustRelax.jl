@@ -151,7 +151,7 @@ the density. `ctx.ϕ` is the `RockRatio` or `nothing` and selects the masked ker
 `D`, and on nonuniform grids by the control volumes too.
 
 `FSAI()` runs the global-step iteration of `accelerated.jl` (`dτ² = 4CFL²/λmax`, `λmax = 4`,
-momentum with restarts, rebuild once the viscosity changes by 1.1×); a preconditioner for it
+momentum restarted when it opposes the residual or the residual norm doubles, rebuild once the viscosity changes by 1.1×); a preconditioner for it
 implements `build!`, `update!`, `rebuild_factor` and `preconditioner_name`. Its state
 arrays are shaped like the velocity, so that `update_halo!` applies to them. `state.R` holds the
 residual times the control volume, and the error norm uses the raw residual in place of `D·R`. In

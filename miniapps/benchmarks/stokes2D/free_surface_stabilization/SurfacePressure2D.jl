@@ -49,7 +49,7 @@ function surface_pressure_benchmark(n = 32; solver = :pt, amplitude = 0.5)
                 iterMax = 50_000, nout = 250, verbose = false,
             )
         else
-            dyrel = DYREL(CPUBackend, stokes, rheology, phase, ϕ, grid.di, 0.01; ϵ = 1.0e-7)
+            dyrel = DYREL(CPUBackend, stokes, rheology, phase, ϕ, grid.di, 0.01; ϵ = 1.0e-7, preconditioner = FSAI())
             solve_VariationalDYREL!(
                 stokes, ρg, dyrel, flow_bcs, phase, ϕ, rheology, args, grid, 0.01, igg;
                 surface_pressure = load, free_surface = true, linear_viscosity = true,

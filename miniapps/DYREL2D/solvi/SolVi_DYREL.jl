@@ -95,7 +95,7 @@ function solVi_DYREL(;
 
     # Solve ----------------------------------------------
     !isnothing(figdir) && take(figdir)
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8, preconditioner = FSAI())
     iters = solve_DYREL!(
         stokes,
         ρg,

@@ -130,7 +130,7 @@ function solCx_DYREL(;
     # γ is scaled per-cell by the local viscosity (γ ≈ γfact·η locally), so γfact is the
     # numerical bulk-to-shear ratio, not a factor on a domain mean. γfact ≈ 20 sits in the
     # robust range reported by Duretz et al. 2026 (GMD 19, 5343).
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ, γfact, global_penalty = false)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ, γfact, global_penalty = false, preconditioner = FSAI())
 
     iters = solve_DYREL!(
         stokes,

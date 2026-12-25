@@ -205,6 +205,7 @@ function run_case(
     flow_bcs!(stokes, flow_bcs)
     update_halo!(@velocity(stokes)...)
 
+    # Jacobi: the velocity solve with FSAI diverges once the crust yields.
     dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6)
 
     # output: figures per step, and a ParaView time series next to them

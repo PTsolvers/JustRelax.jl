@@ -152,7 +152,7 @@ function main(li, origin, phases_GMG, igg; nx = 16, ny = 16, figdir = "figs2D", 
 
     centroid2particle!(pT, thermal.T, particles)
 
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 3.0e-5)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 3.0e-5, preconditioner = FSAI())
 
     dt₀ = similar(thermal.T)
 

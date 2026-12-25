@@ -79,7 +79,9 @@ remembers earlier corrections,
 
 where $k$ counts the iterations since the last restart. Every 10 iterations the solver checks
 the direction and restarts the momentum ($k = 1$) if $\boldsymbol{w}$ points against the
-residual. It rebuilds $G$ once a viscosity has changed by more than 10 %.
+residual, or if the residual norm exceeds twice its smallest value since the last restart. The
+second test limits the momentum where non-associated plasticity makes $A$ nonsymmetric. The solver
+rebuilds $G$ once a viscosity has changed by more than 10 %.
 
 One application takes two small stencil passes instead of a division, and one more halo
 exchange per iteration under MPI. `FSAI()` stores ten more velocity-sized arrays and a copy of

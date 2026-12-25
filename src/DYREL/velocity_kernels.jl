@@ -509,53 +509,53 @@ end
         Rx::AbstractArray{T, 3}, Ry, Rz, Vx, Vy, Vz, P, ΔPψ, τxx, τyy, τzz, τyz, τxz, τxy, ρgx, ρgy, ρgz, _di_center, _di_vertex, dt, dirichlet
     ) where {T}
     # `dirichlet` is always empty in 3D; see `check_velocity_dirichlet`
-
-    # Cell-centred fields are differenced with the wrapping stencil: a momentum row reaches the
-    # last cell index only when its direction is periodic, and that row is the seam face, whose
-    # forward neighbour is cell 1. The vertex reads (`τxy`, `τxz`, `τyz`) and the velocity writes
-    # land on the seam plane of their own arrays and need no wrap.
-    Base.@propagate_inbounds @inline d_xa(A, _dx) = _d_xa_wrap(A, _dx, i, j, k)
-    Base.@propagate_inbounds @inline d_ya(A, _dy) = _d_ya_wrap(A, _dy, i, j, k)
-    Base.@propagate_inbounds @inline d_za(A, _dz) = _d_za_wrap(A, _dz, i, j, k)
-    Base.@propagate_inbounds @inline av_x(A) = _av_xa_wrap(A, i, j, k)
-    Base.@propagate_inbounds @inline av_y(A) = _av_ya_wrap(A, i, j, k)
-    Base.@propagate_inbounds @inline av_z(A) = _av_za_wrap(A, i, j, k)
-
-    if i ≤ size(Rx, 1) && j ≤ size(Rx, 2) && k ≤ size(Rx, 3)
-        _dx = @dx(_di_center, i)
-        _dy = @dy(_di_vertex, j)
-        _dz = @dz(_di_vertex, k)
-
-        Rx[i, j, k] =
-            d_xa(τxx, _dx) +
-            _dy * (τxy[i + 1, j + 1, k] - τxy[i + 1, j, k]) +
-            _dz * (τxz[i + 1, j, k + 1] - τxz[i + 1, j, k]) -
-            d_xa(P, _dx) - d_xa(ΔPψ, _dx) - av_x(ρgx)
-    end
-    if i ≤ size(Ry, 1) && j ≤ size(Ry, 2) && k ≤ size(Ry, 3)
-        _dx = @dx(_di_vertex, i)
-        _dy = @dy(_di_center, j)
-        _dz = @dz(_di_vertex, k)
-
-        Ry[i, j, k] =
-            d_ya(τyy, _dy) +
-            _dx * (τxy[i + 1, j + 1, k] - τxy[i, j + 1, k]) +
-            _dz * (τyz[i, j + 1, k + 1] - τyz[i, j + 1, k]) -
-            d_ya(P, _dy) - d_ya(ΔPψ, _dy) - av_y(ρgy)
-    end
-    if i ≤ size(Rz, 1) && j ≤ size(Rz, 2) && k ≤ size(Rz, 3)
-        _dx = @dx(_di_vertex, i)
-        _dy = @dy(_di_vertex, j)
-        _dz = @dz(_di_center, k)
-
-        ρg_correction = fssa_residual(dt, Vz, (Vx, Vy), ρgz, nothing, _di_center, (size(Rx, 1) == size(ρgz, 1), size(Ry, 2) == size(ρgz, 2), false), (i, j, k))
-        Rz[i, j, k] =
-            d_za(τzz, _dz) +
-            _dx * (τxz[i + 1, j, k + 1] - τxz[i, j, k + 1]) +
-            _dy * (τyz[i, j + 1, k + 1] - τyz[i, j, k + 1]) -
-            d_za(P, _dz) - d_za(ΔPψ, _dz) - av_z(ρgz) + ρg_correction
+    R, V, τ, ρg = (Rx, Ry, Rz), (Vx, Vy, Vz), (τxx, τyy, τzz, τyz, τxz, τxy), (ρgx, ρgy, ρgz)
+    periodic = (size(Rx, 1) == size(ρgz, 1), size(Ry, 2) == size(ρgz, 2), false)
+    Base.Cartesian.@nexprs 3 d -> begin
+        if i ≤ size(R[d], 1) && j ≤ size(R[d], 2) && k ≤ size(R[d], 3)
+            R[d][i, j, k] = momentum_residual3D(Val(d), V, P, ΔPψ, τ, ρg, _di_center, _di_vertex, dt, periodic, i, j, k)
+        end
     end
     return nothing
+end
+
+# Momentum residual of velocity component `d` in row (i, j, k), with the free-surface stabilization
+# in the z row. Cell-centred fields are differenced with the wrapping stencil: a momentum row reaches
+# the last cell index only when its direction is periodic, and that row is the seam face, whose
+# forward neighbour is cell 1. The vertex reads (`τxy`, `τxz`, `τyz`) land on the seam plane of their
+# own arrays and need no wrap.
+Base.@propagate_inbounds @inline function momentum_residual3D(::Val{1}, V, P, ΔPψ, τ, ρg, _di_center, _di_vertex, dt, periodic, i, j, k)
+    τxx, _, _, _, τxz, τxy = τ
+    _dx = @dx(_di_center, i)
+    _dy = @dy(_di_vertex, j)
+    _dz = @dz(_di_vertex, k)
+    return _d_xa_wrap(τxx, _dx, i, j, k) +
+        _dy * (τxy[i + 1, j + 1, k] - τxy[i + 1, j, k]) +
+        _dz * (τxz[i + 1, j, k + 1] - τxz[i + 1, j, k]) -
+        _d_xa_wrap(P, _dx, i, j, k) - _d_xa_wrap(ΔPψ, _dx, i, j, k) - _av_xa_wrap(ρg[1], i, j, k)
+end
+
+Base.@propagate_inbounds @inline function momentum_residual3D(::Val{2}, V, P, ΔPψ, τ, ρg, _di_center, _di_vertex, dt, periodic, i, j, k)
+    _, τyy, _, τyz, _, τxy = τ
+    _dx = @dx(_di_vertex, i)
+    _dy = @dy(_di_center, j)
+    _dz = @dz(_di_vertex, k)
+    return _d_ya_wrap(τyy, _dy, i, j, k) +
+        _dx * (τxy[i + 1, j + 1, k] - τxy[i, j + 1, k]) +
+        _dz * (τyz[i, j + 1, k + 1] - τyz[i, j + 1, k]) -
+        _d_ya_wrap(P, _dy, i, j, k) - _d_ya_wrap(ΔPψ, _dy, i, j, k) - _av_ya_wrap(ρg[2], i, j, k)
+end
+
+Base.@propagate_inbounds @inline function momentum_residual3D(::Val{3}, V, P, ΔPψ, τ, ρg, _di_center, _di_vertex, dt, periodic, i, j, k)
+    _, _, τzz, τyz, τxz, _ = τ
+    _dx = @dx(_di_vertex, i)
+    _dy = @dy(_di_vertex, j)
+    _dz = @dz(_di_center, k)
+    ρg_correction = fssa_residual(dt, V[3], (V[1], V[2]), ρg[3], nothing, _di_center, periodic, (i, j, k))
+    return _d_za_wrap(τzz, _dz, i, j, k) +
+        _dx * (τxz[i + 1, j, k + 1] - τxz[i, j, k + 1]) +
+        _dy * (τyz[i, j + 1, k + 1] - τyz[i, j, k + 1]) -
+        _d_za_wrap(P, _dz, i, j, k) - _d_za_wrap(ΔPψ, _dz, i, j, k) - _av_za_wrap(ρg[3], i, j, k) + ρg_correction
 end
 
 # Non-fused 3D DR residual (no damped velocity update). Used to probe the discretized momentum

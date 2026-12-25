@@ -133,7 +133,7 @@ function main3D(li, origin, phases_GMG, igg; nx = 16, ny = 16, nz = 16, figdir =
     # Time loop
     t, it = 0.0, 0
     t_max = nondimensionalize(10 * Myr, CharDim)
-    dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-3, CFL = 0.99, γfact = 80.0)
+    dyrel = DYREL(backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-3, CFL = 0.99, γfact = 80.0, preconditioner = FSAI())
     while t < t_max
 
         # # interpolate fields from particles to centroids

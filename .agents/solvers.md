@@ -150,17 +150,26 @@ the density. `ctx.ϕ` is the `RockRatio` or `nothing` and selects the masked ker
 `Jacobi()` (default) is the per-node scheme above. Its smallest-eigenvalue estimate is weighted by
 `D`, and on nonuniform grids by the control volumes too.
 
-`FSAI()` runs the global-step iteration of `accelerated.jl` (`dτ² = 4CFL²/λmax`, `λmax = 4`,
-momentum with restarts, rebuild once the viscosity changes by 1.1×); a preconditioner for it
+`FSAI()` runs the global-step iteration of `accelerated.jl` (`dτ² = 4CFL²/λmax`, `λmax = 4` in 2D, 6 in 3D,
+momentum restarted when it opposes the residual or the residual norm doubles, rebuild once the viscosity changes by 1.1×); a preconditioner for it
 implements `build!`, `update!`, `rebuild_factor` and `preconditioner_name`. Its state
 arrays are shaped like the velocity, so that `update_halo!` applies to them. `state.R` holds the
-residual times the control volume, and the error norm uses the raw residual in place of `D·R`. In
+residual times the control volume (the diagonal during a build), and the error norm uses the raw
+residual in place of `D·R`. `inner_step!` writes the raw residual only on the iterations whose
+momentum test or `check!` reads it, so it relies on `check!` coming every `ctx.nout` iterations.
+`update!` applies `GᵀG` in one pass in 2D, and in two with `G S R` in `state.W` in 3D. In
 the factor, prescribed, eliminated (void) and out-of-domain rows have an infinite diagonal, which
-removes them and the couplings to them. FSAI is 2D and nonperiodic, on one or several ranks
-([`mpi.md`](mpi.md)); a free surface needs the variational solver. `validate` rejects the rest
-before the solver changes any field. `λmax ≤ 4` is proven in 2D (`verification/JustRelax/FSAIBound.lean`)
-except for the horizontal free-surface stabilization, and convergence of the restarted momentum is
-not.
+removes them and the couplings to them. A row of `G` holds a node and its west and south neighbors
+in 2D (`fsai.jl`), and also its bottom neighbor in 3D (`fsai3D.jl`, included in the 3D modules only).
+FSAI runs on one or several ranks ([`mpi.md`](mpi.md)); a free surface needs the variational solver.
+On a periodic axis its pattern wraps: the first row takes the last one as its lower neighbor
+(`prev_row`, `next_row`), which needs at least 3
+cells along that axis; `periodic_rows` reads the periodic directions from the shape of the
+momentum-row arrays. The constructor and `validate` reject the rest before the solver changes any
+field. `λmax ≤ 4` is proven in 2D (`verification/JustRelax/FSAIBound.lean`, and
+`FSAIPeriodic.lean` for periodic axes) and `λmax ≤ 6` in 3D (`FSAIBound3D.eigenvalue_le_six`), except
+for the horizontal free-surface stabilization, and
+convergence of the restarted momentum is not.
 
 With either preconditioner, `lowest_error` stops both solvers with an error when the momentum error
 at a check exceeds `RESIDUAL_GROWTH_LIMIT` times its smallest value in the same velocity solve. It

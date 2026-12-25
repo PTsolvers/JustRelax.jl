@@ -123,7 +123,7 @@ function solVi3D(;
 
     dyrel = DYREL(
         backend, stokes, rheology, phase_ratios, grid.di, dt;
-        ϵ = 1.0e-8, CFL = 0.99, γfact = 20.0,
+        ϵ = 1.0e-8, CFL = 0.99, γfact = 20.0, preconditioner = FSAI(),
     )
 
     ## Time loop

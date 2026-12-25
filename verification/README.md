@@ -339,8 +339,13 @@ the cells (`Operator3D.eigenvalue_le`), and 6 is the best constant for all penal
 (`Box3D.six_sharp`). With `γ = 20 η` and three cells per direction an eigenvalue is already above 4
 (`Box3D.default_penalty`). `Gershgorin3D.lean` shows that the row sums of the solver bound the spectrum
 too, and that they exceed 6 on anisotropic cells. `FSAIBound3D.lean` treats a factor whose rows hold a
-node and its west, south and bottom neighbors; the solver has no 3D FSAI. Neither bound covers the
-horizontal free-surface term (`Box3D.advection_eigenvalue`).
+node and its west, south and bottom neighbors, the factor of `fsai_factor3D!`, and gives the bound 6
+(`FSAIBound3D.eigenvalue_le_six`) that its pseudo-time step uses. Neither bound covers the
+horizontal free-surface term (`Box3D.advection_eigenvalue`). Without the third velocity component the
+FSAI constant is 4 for any penalty (`FSAIBound3D.eigenvalue_le_four_planar`). `FSAIPeriodic.lean`
+applies this to the 2D operator on a wrapped grid, one cell layer in z: the factor of `fsai_factor!`
+on periodic axes, whose first row takes the last one as its west or south neighbor
+(`FSAIPeriodic.eigenvalue_le_four`).
 
 `FSSAShift.lean` bounds the effect of the horizontal free-surface term `E`, which the bounds above
 leave out, on bounded 2D grids. The real parts of the eigenvalues of `D⁻¹(A − E)` move by at most
@@ -416,6 +421,12 @@ bounds (`opCoeffs_nonneg`); that they follow the Julia kernels rests on the refe
 `ExportOperators3D.lean` evaluates them on 14 problems of 36 to 64 cells with random nonuniform
 spacings, viscosities and penalties: each no-slip wall on its own, all walls free-slip, all no-slip, a
 density load with free-surface stabilization, and rock fractions with cut cells and eliminated rows.
+It also writes the 3D FSAI factor with the pattern {self, W, S, B} (`g²`, `g·gW`, `g·gS`, `g·gB`),
+`M r`, and `M A V` without a density load. They are evaluated in the export program from the closed form
+of `FSAIBound3D.pivotP_three`, with no theorem tying them to `FSAIBound3D`; the couplings are the terms of
+`diagX`, `diagY` and `diagZ` for the lower neighbors. The two problems with random rock fractions have a
+zero pivot, so their operator is singular (`FSAIBound3D.operator_singular`) and they have no factor; the
+Julia build has to stop with an error there.
 `test/test_preconditioner_reference_3D.jl` compares the production kernels with them as in 2D.
 
 ## Adiabatic heating

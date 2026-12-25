@@ -193,7 +193,7 @@ function main(igg, nx, ny)
     t, it = 0.0, 0
     dt = 10.0e3 * (3600 * 24 * 365.25)
     dt_max = 25.0e3 * (3600 * 24 * 365.25)
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6, γfact = 50)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-6, γfact = 50, preconditioner = FSAI())
 
     while it < 200
 

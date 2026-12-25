@@ -10,6 +10,7 @@ using GeoParams
 using JustRelax, JustRelax.JustRelax2D
 using ParallelStencil
 using Random
+using LinearAlgebra: eigvals
 
 const backend = @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     @init_parallel_stencil(AMDGPU, Float64, 2)
@@ -172,6 +173,196 @@ function test_operators()
 end
 
 # ------------------------------------------------------------------------------------ #
+# Periodic grids
+# ------------------------------------------------------------------------------------ #
+# Free slip on the sides of the directions that are not periodic
+periodic_bcs((px, py)) = VelocityBoundaryConditions(;
+    free_slip = (left = !px, right = !px, top = !py, bot = !py),
+    periodic = (left = px, right = px, top = py, bot = py),
+)
+
+# `operator_context` with the periodic directions `periodic`; `uniform` gives one viscosity and one
+# shear modulus
+function periodic_context(ni, periodic, preconditioner; stretch = false, uniform = false, contrast = 1.0e3)
+    dt = 1.0
+    flow_bcs = periodic_bcs(periodic)
+    grid = stretch ? Geometry(device, stretched(ni[1]), stretched(ni[2]); distributed = false, periodic) : Geometry(ni, (1.0, 1.0))
+    stokes = StokesArrays(backend, ni, flow_bcs)
+    phase_ratios = PhaseRatios(backend_JP, 2, ni)
+    init_phases!(phase_ratios, grid.xci, grid.xvi, GGU.Circle((0.5, 0.5), 0.2))
+    G = uniform ? (10.0, 10.0) : (10.0, 1.0e3)
+    rheology = ntuple(i -> phase(i, LinearViscous(; η = 1.0), ConstantElasticity(; G = G[i], Kb = Inf)), Val(2))
+    η, ηv = uniform ? (ones(ni...), ones((ni .+ 1)...)) : (contrast .^ rand(ni...), contrast .^ rand((ni .+ 1)...))
+    # the two copies of a seam vertex are one vertex
+    periodic[1] && (ηv[end, :] .= ηv[1, :])
+    periodic[2] && (ηv[:, end] .= ηv[:, 1])
+    stokes.viscosity.η .= device(η)
+    stokes.viscosity.ηv .= device(ηv)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; preconditioner)
+    residuals = (stokes.R.Rx, stokes.R.Ry)
+    weightR = map(JR2D.owned_cells, residuals)
+    return (;
+        stokes, momentum_pressure = stokes.P, ϕ = nothing, air_phase = 0,
+        viscosities = (stokes.viscosity.η, stokes.viscosity.ηv),
+        dyrel, fields = JR2D.dyrel_fields(dyrel, Val(2)), residuals, θc = dyrel.P_num,
+        ρg = (@zeros(ni...), @zeros(ni...)), flow_bcs, grid, rheology, phase_ratios, dt,
+        dirichlet = JustRelax.velocity_dirichlet(flow_bcs), free_surface = false, linear_viscosity = false,
+        η_bound = (copy(stokes.viscosity.η), copy(stokes.viscosity.ηv)),
+        weightR, nR = map(sum, weightR), trim = (A, d) -> A, lx = 1.0, nout = 10, dim = Val(2), timer = nothing,
+        nblocks = JR2D.thread_blocks(ni)[1], nthreads = JR2D.thread_blocks(ni)[2],
+    )
+end
+
+# momentum rows `(d, i, j)`, stored at `V[d][i + 1, j + 1]`
+momentum_rows(ctx) = [(d, i, j) for d in 1:2 for j in axes(ctx.residuals[d], 2) for i in axes(ctx.residuals[d], 1)]
+row_views(ctx) = R -> map((A, B) -> view(A, 1 .+ axes(B, 1), 1 .+ axes(B, 2)), R, ctx.residuals)
+unit!(A, (d, i, j)) = (A[d] .= device(setindex!(zeros(size(A[d])), 1.0, i + 1, j + 1)); A)
+
+# spacings on the host, for control volumes evaluated outside a kernel
+host_spacing(di) = map(d -> map(x -> x isa Number ? x : Array(x), d), (; di.center, di.vertex))
+control_volume(di, (d, i, j)) = d == 1 ?
+    JustRelax.@dx(di.center, i) * JustRelax.@dy(di.vertex, j) : JustRelax.@dx(di.vertex, i) * JustRelax.@dy(di.center, j)
+
+# dense `S A` from the residual of unit velocities, and dense `GᵀG` of the kernels from the update of
+# zero velocity for a unit `S R`
+function dense_matrices(ctx)
+    rows = momentum_rows(ctx)
+    state = ctx.dyrel.preconditioner
+    A! = frozen_operator(ctx; rows = row_views(ctx))
+    V = map(similar, @velocity(ctx.stokes))
+    R = map(similar, V)
+    dVdτ = map(similar, ctx.residuals)
+    SA, GtG = zeros(length(rows), length(rows)), zeros(length(rows), length(rows))
+    entries(A) = (A = map(Array, A); [A[c][p + 1, q + 1] for (c, p, q) in rows])
+    for (k, r) in enumerate(rows)
+        foreach(A -> fill!(A, 0), (V..., R...))
+        unit!(V, r)
+        A!(R, V)
+        SA[:, k] .= .-control_volume.(Ref(host_spacing(ctx.grid.di)), rows) .* entries(R)
+        foreach(A -> fill!(A, 0), (V..., dVdτ..., state.R...))
+        unit!(state.R, r)
+        JR2D.update!(state, V, dVdτ, 0.0, 1.0, unconstrained)
+        GtG[:, k] .= entries(V)
+    end
+    return SA, GtG, rows
+end
+
+# lower neighbor of a row along `axis`, wrapped across a periodic seam; `nothing` beyond a wall
+function lower_neighbor(ctx, (d, i, j), axis)
+    k = (i, j)[axis]
+    shift(m) = axis == 1 ? (d, m, j) : (d, i, m)
+    k > 1 && return shift(k - 1)
+    return JustRelax.periodic_dims(ctx.stokes)[axis] ? shift(size(ctx.residuals[d], axis)) : nothing
+end
+
+# `G` with the wrapped pattern {self, W, S}, from the entries of `S A` and the diagonal `S D` of the
+# Gershgorin kernel
+function reference_factor(ctx, SA, rows)
+    index = Dict(r => k for (k, r) in enumerate(rows))
+    D = map(Array, ctx.fields.D)
+    di = host_spacing(ctx.grid.di)
+    SD(r) = control_volume(di, r) * D[r[1]][r[2], r[3]]
+    G = zeros(size(SA))
+    for (k, r) in enumerate(rows)
+        nbrs = filter(!isnothing, [lower_neighbor(ctx, r, axis) for axis in 1:2])
+        f = [-SA[k, index[s]] / SD(s) for s in nbrs]
+        g = inv(sqrt(SD(r) - sum(f .^ 2 .* SD.(nbrs); init = 0.0)))
+        G[k, k] = g
+        foreach((s, fs) -> G[k, index[s]] = fs * g, nbrs, f)
+    end
+    return G
+end
+
+function test_periodic_operators()
+    @testset "periodic = $periodic, ni = $ni, stretched = $stretch" for periodic in ((true, false), (false, true), (true, true)),
+            ni in ((7, 6), (3, 3)), stretch in (false, true)
+
+        ctx = periodic_context(ni, periodic, FSAI(); stretch)
+        state = ctx.dyrel.preconditioner
+        @test JR2D.build!(state, ctx) == 4
+        SA, GtG, rows = dense_matrices(ctx)
+        # symmetric, the corner couplings of a doubly periodic grid included
+        @test SA ≈ SA' rtol = 1.0e-12
+        G = reference_factor(ctx, SA, rows)
+        @test GtG ≈ G' * G rtol = 1.0e-12
+        # `M A = GᵀG S A` is similar to the symmetric `G S A Gᵀ`; the bound is proven in
+        # verification/JustRelax/FSAIPeriodic.lean
+        λ = eigvals(GtG * SA)
+        @test maximum(abs ∘ imag, λ) ≤ 1.0e-10
+        @test maximum(real, λ) ≤ 4
+        @test minimum(real, λ) ≥ -1.0e-10
+    end
+
+    # with one viscosity and one shear modulus on a uniform grid, the factor is the same at every row
+    # along a periodic axis, seam rows included
+    @testset "translation invariance, periodic = $periodic" for periodic in ((true, false), (false, true), (true, true))
+        ctx = periodic_context((7, 6), periodic, FSAI(); uniform = true)
+        state = ctx.dyrel.preconditioner
+        JR2D.build!(state, ctx)
+        for A in (state.g, state.gW, state.gS), d in 1:2
+            B = Array(A[d])[1 .+ axes(ctx.residuals[d], 1), 1 .+ axes(ctx.residuals[d], 2)]
+            for axis in 1:2
+                periodic[axis] && @test circshift(B, axis == 1 ? (1, 0) : (0, 1)) ≈ B rtol = 1.0e-14
+            end
+        end
+    end
+    return nothing
+end
+
+# phase 2 fraction varying along `axis`, one period across the domain
+function periodic_phases!(phase_ratios, ni, axis)
+    @parallel_indices (i, j) function fill_phases!(phases, ni, axis, offset)
+        f = 0.5 * (1 + sinpi(2 * ((i, j)[axis] - offset) / ni[axis]))
+        @index phases[1, i, j] = f
+        @index phases[2, i, j] = 1 - f
+        return nothing
+    end
+    @parallel (@idx ni) fill_phases!(phase_ratios.center, ni, axis, 0.5)
+    @parallel (@idx ni .+ 1) fill_phases!(phase_ratios.vertex, ni, axis, 1.0)
+    return nothing
+end
+
+# Simple shear across the direction that is not periodic, driven by the ghost velocities of its two
+# boundaries, which carry no boundary condition; the viscosity varies along the periodic `axis`
+function periodic_shear(igg, n, axis; preconditioner, variational = false)
+    ni = (n, n)
+    grid = Geometry(ni, (1.0, 1.0); origin = (0.0, 0.0))
+    p = axis == 1, axis == 2
+    flow_bcs = VelocityBoundaryConditions(;
+        free_slip = no_side, no_slip = no_side, periodic = (left = p[1], right = p[1], top = p[2], bot = p[2]),
+    )
+    rheology = (phase(1, LinearViscous(; η = 1.0)), phase(2, LinearViscous(; η = 100.0)))
+    phase_ratios = PhaseRatios(backend_JP, 2, ni)
+    periodic_phases!(phase_ratios, ni, axis)
+    stokes = StokesArrays(backend, ni, flow_bcs)
+    dt = Inf
+    args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
+    compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
+    V = @velocity(stokes)
+    across = Array(grid.xi_vel[axis][3 - axis])
+    V0 = axis == 1 ? [2 * y - 1 for _ in 1:(n + 1), y in across] : [2 * x - 1 for x in across, _ in 1:(n + 1)]
+    axis == 1 ? (V0[:, 2:(end - 1)] .= 0) : (V0[2:(end - 1), :] .= 0)
+    V[axis] .= device(V0)
+    fill!(V[3 - axis], 0)
+    flow_bcs!(stokes, flow_bcs)
+    ρg = @zeros(ni...), @zeros(ni...)
+    kwargs = (;
+        verbose_PH = false, verbose_DR = false, iterMax = 100.0e3, total_iterMax = 200.0e3, nout = 50,
+        rel_drop = 1.0e-3, linear_viscosity = true, viscosity_cutoff = (-Inf, Inf),
+    )
+    out = if variational
+        ϕ = RockRatio(backend, ni)
+        foreach(A -> fill!(A, 1.0), (ϕ.center, ϕ.vertex, ϕ.Vx, ϕ.Vy))
+        dyrel = DYREL(backend, stokes, rheology, phase_ratios, ϕ, grid.di, dt; ϵ = 1.0e-8, preconditioner)
+        solve_VariationalDYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, grid, dt, igg; kwargs)
+    else
+        dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-8, preconditioner)
+        solve_DYREL!(stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg; kwargs)
+    end
+    return (; Vx = Array(stokes.V.Vx), Vy = Array(stokes.V.Vy), P = Array(stokes.P), out.iter, out.converged)
+end
+
+# ------------------------------------------------------------------------------------ #
 # Full solves, with the setups of test_SolBenchmarks_DYREL.jl and test_shearband2D_DYREL.jl
 # ------------------------------------------------------------------------------------ #
 @inline passthrough_εII(::CustomRheology, TauII; η_target = 1.0, kwargs...) = TauII / η_target * 0.5
@@ -275,16 +466,24 @@ end
         @test DYREL(backend, (8, 8, 8)).preconditioner === Jacobi()
         dyrel = DYREL(backend, 8, 6; preconditioner = FSAI())
         state = dyrel.preconditioner
-        @test state isa JustRelax.FSAIState{typeof(dyrel.Dx), Float64}
-        for A in (state.g, state.gW, state.gS, state.W, state.R)
+        @test state isa JustRelax.FSAIState{2, typeof(dyrel.Dx), Tuple{}, Float64}
+        for A in (state.g, state.gW, state.gS, state.R)
             @test map(size, A) == ((9, 8), (10, 7))
         end
         @test map(size, state.η_build) == ((8, 6), (9, 7))
+        @test DYREL(backend, (3, 3), (true, true); preconditioner = FSAI()).preconditioner isa JustRelax.FSAIState
+        state = DYREL(backend, (8, 6, 5); preconditioner = FSAI()).preconditioner
+        for A in (state.g, state.gW, state.gS, state.gB, state.W, state.R)
+            @test map(size, A) == ((9, 8, 7), (10, 7, 7), (10, 8, 6))
+        end
+        @test map(size, state.η_build) == ((8, 6, 5), (9, 7, 6))
     end
 
     @testset "rejections" begin
-        @test_throws ArgumentError("the `FSAI` preconditioner supports 2D grids only") DYREL(backend, (8, 8, 8); preconditioner = FSAI())
-        @test_throws ArgumentError("the `FSAI` preconditioner does not support periodic boundaries") DYREL(backend, (8, 8), (true, false); preconditioner = FSAI())
+        @test_throws ArgumentError("the `FSAI` preconditioner needs at least 3 cells along a periodic direction; direction 3 has 2") DYREL(backend, (8, 8, 2), (false, false, true); preconditioner = FSAI())
+        for (ni, periodic, d) in (((2, 8), (true, false), 1), ((8, 2), (true, true), 2))
+            @test_throws ArgumentError("the `FSAI` preconditioner needs at least 3 cells along a periodic direction; direction $d has 2") DYREL(backend, ni, periodic; preconditioner = FSAI())
+        end
 
         m = 8
         ctx = operator_context(m, FSAI(); flow_bcs = free_slip)
@@ -322,6 +521,16 @@ end
         ctx.ρg[2] .= device(rand(12, 12))
         JR2D.inner_step!(state, ctx, 1)
         @test iteration.k == 1
+        # The momentum restarts once the residual norm exceeds twice its smallest value since the last
+        # restart. The residual of these calls is constant, and the momentum points along it.
+        JR2D.inner_step!(state, ctx, 10)
+        R² = iteration.R²
+        @test isfinite(R²)
+        for (growth, k) in ((1.9, 6), (2.1, 1))
+            iteration.k, iteration.R² = 5, R² / growth^2
+            JR2D.inner_step!(state, ctx, 10)
+            @test iteration.k == k
+        end
         η_build = Array(state.η_build[1])
         # a check rebuilds the factor once the viscosity changed by more than 10 %, either way
         ctx.stokes.viscosity.η .*= 0.95
@@ -354,6 +563,8 @@ end
     end
 
     @testset "FSAI factor" test_operators()
+
+    @testset "FSAI factor on periodic grids" test_periodic_operators()
 
     @testset "rows without a pivot" begin
         ctx = operator_context(12, FSAI(); flow_bcs = free_slip, surface = true)
@@ -398,6 +609,17 @@ end
         τII = Array(stokes.τ.II)
         @test minimum(τII) ≈ 1.5439872631289675 atol = 1.0e-3
         @test maximum(τII) ≈ 1.639686985915161 atol = 1.0e-3
+    end
+
+    # Jacobi takes 7750 and 8900 iterations in either direction, FSAI 4850 and 5650
+    @testset "FSAI periodic solve, axis $axis, variational = $variational" for axis in (1, 2), variational in (false, true)
+        jacobi, fsai = map(pc -> periodic_shear(igg, n, axis; preconditioner = pc, variational), (Jacobi(), FSAI()))
+        @test jacobi.converged && fsai.converged
+        @test fsai.iter < jacobi.iter
+        scale = maximum(abs, jacobi.Vx) + maximum(abs, jacobi.Vy)
+        @test maximum(abs, fsai.Vx - jacobi.Vx) ≤ 1.0e-8 * scale
+        @test maximum(abs, fsai.Vy - jacobi.Vy) ≤ 1.0e-8 * scale
+        @test fsai.P ≈ jacobi.P rtol = 1.0e-6
     end
 
     linear = surface_rheology(LinearViscous(; η = 1.0), LinearViscous(; η = 1.0e2))

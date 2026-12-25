@@ -57,6 +57,7 @@ module JustRelax3D
 
     include("../src/common.jl")
     include("../src/DYREL/variational3D.jl")
+    include("../src/preconditioner/fsai3D.jl")
     include("../src/stokes/Stokes3D.jl")
     include("../src/variational_stokes/Stokes3D.jl")
     include("../src/DYREL/solver.jl")

@@ -15,6 +15,8 @@ directions (west, south, bottom).
   `g = (d - aW²/dW - aS²/dS - aB²/dB)^(-1/2)`, `gW = aW/dW g`, `gS = aS/dS g`, `gB = aB/dB g`.
 * `eigenvalue_le_six`: every eigenvalue of `M A` is at most `6`, the constant of the Jacobi bound.
   `eigenvalue_le` gives the same dependence on `γ / η`.
+* `eigenvalue_le_four_planar`: the bound `4` when no `Vz` is an unknown, the 2D operator on a wrapped
+  grid (`FSAIPeriodic`).
 * `pivot_eq_zero_iff`: when a pivot vanishes.
 -/
 
@@ -328,14 +330,16 @@ theorem backward_supp (z : Node ι → ℝ) (s : Node ι) (hs : ¬act s) :
 
 variable {r : Fin 3 → Fin 3 → ι → ℝ} {a : Coeffs ι} {Λ : ℝ}
 
-/-- `G S A Gᵀ ≤ Λ`. -/
-theorem form_backward_le (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b) (hr : Admissible r)
-    (h4 : 4 ≤ Λ) (hΛ : ∀ i, 6 * b.g i ≤ Λ * b.normal i) (hD : ∀ s, 0 < SD G b act s)
+/-- `G S A Gᵀ ≤ Λ`, given the cell bound for the velocities supported on the unknowns. -/
+theorem form_backward_le_of (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b)
+    (hr : Admissible r) (h4 : 4 ≤ Λ)
+    (hC : ∀ X : Node ι → ℝ, (∀ n, ¬act n → X n = 0) → CellBound G a b X Λ)
+    (hD : ∀ s, 0 < SD G b act s)
     (hp : ∀ s, act s → 0 < pivotSum (lower G b act) (SD G b act) s) (z : Node ι → ℝ) :
     form G r a (backward G b act z) (backward G b act z) ≤ Λ * ∑ s, z s ^ 2 := by
   have hb := ha.of_le hab
   have hs := backward_supp (G := G) (b := b) (act := act) z
-  have h1 := form_le_lap hU hs ha hab hr h4 hΛ
+  have h1 := form_le_lap_of hU hs ha hab hr h4 (hC _ hs)
   have h1' := quad_eq (b := b) hU hs 1
   simp only [one_mul] at h1'
   have h2 := quad_lift_le (lower_nonneg (G := G) (act := act) hb) hD (exc_nonneg hb)
@@ -355,16 +359,24 @@ theorem form_backward_le (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b) (h
   nlinarith [mul_le_mul_of_nonneg_left (h2.trans (mul_le_mul_of_nonneg_left h3 zero_le_two))
     (by linarith : 0 ≤ Λ / 2)]
 
+/-- `G S A Gᵀ ≤ Λ` for `Λ ≥ 4` and `6 γ ≤ Λ (γ + 4/3 η)`. -/
+theorem form_backward_le (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b) (hr : Admissible r)
+    (h4 : 4 ≤ Λ) (hΛ : ∀ i, 6 * b.g i ≤ Λ * b.normal i) (hD : ∀ s, 0 < SD G b act s)
+    (hp : ∀ s, act s → 0 < pivotSum (lower G b act) (SD G b act) s) (z : Node ι → ℝ) :
+    form G r a (backward G b act z) (backward G b act z) ≤ Λ * ∑ s, z s ^ 2 :=
+  form_backward_le_of hU ha hab hr h4 (fun _ _ => cellBound ha hab h4 hΛ) hD hp z
+
 /-- `S A X` on the unknowns: the residual times the control volume, zero in the other rows. -/
 noncomputable def applySA (G : Grid ι) (r : Fin 3 → Fin 3 → ι → ℝ) (a : Coeffs ι)
     (act : Node ι → Prop) [DecidablePred act] (X : Node ι → ℝ) (n : Node ι) : ℝ :=
   if act n then G.cv n.1 n.2 * row G r a X n.1 n.2 else 0
 
-/-- **FSAI bound in terms of the penalty.** Every eigenvalue of `M A`, with `M = Gᵀ G S`, is at most
-`Λ` if `Λ ≥ 4` and `6 γ ≤ Λ (γ + 4/3 η)` in every cell. The diagonals and pivots of the unknowns must
-be positive. -/
-theorem eigenvalue_le (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b) (hr : Admissible r)
-    (h4 : 4 ≤ Λ) (hΛ : ∀ i, 6 * b.g i ≤ Λ * b.normal i) (hD : ∀ s, 0 < SD G b act s)
+/-- **FSAI bound from the cell bound.** Every eigenvalue of `M A`, with `M = Gᵀ G S`, is at most
+`Λ ≥ 4` if the cell terms satisfy `CellBound` for the velocities supported on the unknowns. The
+diagonals and pivots of the unknowns must be positive. -/
+theorem eigenvalue_le_of (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b) (hr : Admissible r)
+    (h4 : 4 ≤ Λ) (hC : ∀ X : Node ι → ℝ, (∀ n, ¬act n → X n = 0) → CellBound G a b X Λ)
+    (hD : ∀ s, 0 < SD G b act s)
     (hp : ∀ s, act s → 0 < pivotSum (lower G b act) (SD G b act) s) {μ : ℝ}
     (hX : ∀ s, ¬act s → X s = 0) (hne : X ≠ 0)
     (h : ∀ s, backward G b act (forward G b act (applySA G r a act X)) s = μ * X s) : μ ≤ Λ := by
@@ -401,7 +413,7 @@ theorem eigenvalue_le (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b) (hr :
     congr 1
     rw [mul_sum]
     exact sum_congr rfl fun s _ => by ring
-  have h5 := form_backward_le hU ha hab hr h4 hΛ hD hp z
+  have h5 := form_backward_le_of hU ha hab hr h4 hC hD hp z
   rw [e3, show μ ^ 2 * ∑ s, X s * y s = μ * ∑ s, z s ^ 2 by rw [e2]; ring] at h5
   rcases (sum_nonneg fun s _ => sq_nonneg (z s) : 0 ≤ ∑ s, z s ^ 2).eq_or_lt with h0 | h0
   · have hz0 : ∀ s, z s = 0 := fun s => by
@@ -415,6 +427,27 @@ theorem eigenvalue_le (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b) (hr :
     · rw [h6]; linarith
     · exact absurd h6 hs
   · exact le_of_mul_le_mul_right h5 h0
+
+/-- **FSAI bound in terms of the penalty.** Every eigenvalue of `M A`, with `M = Gᵀ G S`, is at most
+`Λ` if `Λ ≥ 4` and `6 γ ≤ Λ (γ + 4/3 η)` in every cell. The diagonals and pivots of the unknowns must
+be positive. -/
+theorem eigenvalue_le (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b) (hr : Admissible r)
+    (h4 : 4 ≤ Λ) (hΛ : ∀ i, 6 * b.g i ≤ Λ * b.normal i) (hD : ∀ s, 0 < SD G b act s)
+    (hp : ∀ s, act s → 0 < pivotSum (lower G b act) (SD G b act) s) {μ : ℝ}
+    (hX : ∀ s, ¬act s → X s = 0) (hne : X ≠ 0)
+    (h : ∀ s, backward G b act (forward G b act (applySA G r a act X)) s = μ * X s) : μ ≤ Λ :=
+  eigenvalue_le_of hU ha hab hr h4 (fun _ _ => cellBound ha hab h4 hΛ) hD hp hX hne h
+
+/-- **`λmax(M A) ≤ 4` for FSAI without the third component.** If no `(2, i)` is an unknown, the
+penalty does not enter the bound. This is the 2D operator on any wrapped grid: a single cell layer in
+the third direction, `s 2 = 1`, and no couplings across it (`FSAIPeriodic`). -/
+theorem eigenvalue_le_four_planar (hU : Unknowns G act) (ha : a.Nonneg) (hab : a.Le b)
+    (hr : Admissible r) (hz : ∀ i, ¬act (2, i)) (hD : ∀ s, 0 < SD G b act s)
+    (hp : ∀ s, act s → 0 < pivotSum (lower G b act) (SD G b act) s) {μ : ℝ}
+    (hX : ∀ s, ¬act s → X s = 0) (hne : X ≠ 0)
+    (h : ∀ s, backward G b act (forward G b act (applySA G r a act X)) s = μ * X s) : μ ≤ 4 :=
+  eigenvalue_le_of hU ha hab hr le_rfl
+    (fun _ hY => cellBound_planar ha hab le_rfl fun i => hY _ (hz i)) hD hp hX hne h
 
 /-- **`λmax(M A) ≤ 6` for FSAI in 3D**, under the conditions of the Jacobi bound and positive
 pivots. -/

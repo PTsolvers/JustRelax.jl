@@ -1,5 +1,46 @@
 """
-    struct DYREL{T, F, P}
+    abstract type AbstractPenalty end
+
+Viscosity scale `η_γ` of the numerical penalty `γ_num = γfact * η_γ` of the DYREL solvers, passed as
+`DYREL(...; penalty)`. The available ones are [`GlobalPenalty`](@ref), [`LocalPenalty`](@ref) and
+[`BoundedPenalty`](@ref). The converged solution does not depend on it.
+"""
+abstract type AbstractPenalty end
+
+"""
+    GlobalPenalty()
+
+Scale the numerical penalty with the arithmetic mean of the finite cell viscosities of the domain. It is
+the same as `global_penalty = true`.
+"""
+struct GlobalPenalty <: AbstractPenalty end
+
+"""
+    LocalPenalty()
+
+Scale the numerical penalty with the viscosity of each cell. Cells of infinite viscosity use the mean of
+[`GlobalPenalty`](@ref). It is the same as `global_penalty = false`.
+"""
+struct LocalPenalty <: AbstractPenalty end
+
+"""
+    BoundedPenalty()
+
+Scale the numerical penalty of each cell with a bounded viscosity. It is the default of `DYREL`:
+
+    min(A, max(30 * η_loc, 10 * H))
+
+where `η_loc` is the largest viscosity of the cell and, in 2D, of its four vertices, and `A` and `H` are the
+arithmetic and harmonic means of the finite cell viscosities of the domain. In 3D `η_loc` is the cell
+viscosity. `solve_VariationalDYREL!` leaves void cells and void vertices out of `η_loc` and the means.
+
+The factors 30 and 10 are tuned on 2D models with uniform, nonperiodic grids. The means weight all cells
+equally, whatever their size.
+"""
+struct BoundedPenalty <: AbstractPenalty end
+
+"""
+    struct DYREL{T, F, P, M}
 
 Structure containing parameters and arrays for the DYREL (Dynamic Relaxation) solver.
 
@@ -18,13 +59,13 @@ Structure containing parameters and arrays for the DYREL (Dynamic Relaxation) so
 - `Rx0`, `Ry0`, `Rz0`: Velocity residual history scratch fields.
 - `CFL`: Courant-Friedrichs-Lewy number.
 - `γfact`: Penalty scaling factor.
-- `global_penalty`: Use a viscosity scale averaged across the domain.
+- `penalty`: Viscosity scale of the numerical penalty: [`GlobalPenalty`](@ref), [`LocalPenalty`](@ref) or [`BoundedPenalty`](@ref).
 - `ϵ`: General convergence tolerance.
 - `ϵ_vel`: Velocity convergence tolerance.
 - `c_fact`: Damping scaling factor.
 - `preconditioner`: Preconditioner of the velocity solve: [`Jacobi`](@ref), or the state of another one.
 """
-struct DYREL{T, F, P}
+struct DYREL{T, F, P, M}
     γ_eff::T  # penalty parameter
     Dx::T     # diagonal preconditioner
     Dy::T     # diagonal preconditioner
@@ -57,7 +98,7 @@ struct DYREL{T, F, P}
     Rz0::T    # velocity residual history scratch (3D)
     CFL::F    # Courant-Friedrichs-Lewy condition
     γfact::F  # penalty scaling factor
-    global_penalty::Bool # use domain-mean viscosity for numerical penalty
+    penalty::M # viscosity scale of the numerical penalty
     ϵ::F      # convergence criterion
     ϵ_vel::F  # convergence criterion
     c_fact::F # damping factor

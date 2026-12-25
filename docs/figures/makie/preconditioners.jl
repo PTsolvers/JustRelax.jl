@@ -66,7 +66,7 @@ function solvi_spectrum(preconditioner; n = 32)
     sides = (left = true, right = true, top = true, bot = true)
     flow_bcs = VelocityBoundaryConditions(; free_slip = sides)
     compute_viscosity!(stokes, phase_ratios, args, rheology, (-Inf, Inf))
-    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; preconditioner)
+    dyrel = DYREL(backend, stokes, rheology, phase_ratios, grid.di, dt; preconditioner, penalty = GlobalPenalty())
     return spectrum((; stokes, dyrel, rheology, phase_ratios, grid, dt, flow_bcs))
 end
 

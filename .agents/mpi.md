@@ -45,6 +45,8 @@ where a stencil is about to read a neighbor's data:
   kernel and the return mapping, which reads them in the outermost local cells; on GPU
   this follows a blocking launch (`update_halo_synced!` in DYREL), since `update_halo!`
   does not wait for earlier asynchronous launches;
+- `γ_eff` of `BoundedPenalty` once per solve, because it reads `ηv`, whose outermost entries on a rank are
+  one-sided until the first stress update;
 - the vertex (2D) or edge (3D) plastic multipliers once at the end of a solve (outermost layer one-sided);
 - with the `FSAI` preconditioner: `ηv` at the start of a solve; the diagonal, then the factor, at
   each build; the whole overlap of the residual times the control volume in every iteration, because
@@ -142,7 +144,7 @@ JULIA_JUSTRELAX_BACKEND=CPU mpiexec -n 2 julia --project=. --startup-file=no tes
 ```
 
 Existing coverage: `test_periodic_boundary_conditions_MPI.jl`,
-`test_diffusion2D_multiphase_MPI.jl`, `test_diffusion3D_multiphase_MPI.jl`,
+`test_dyrel_penalty_MPI.jl`, `test_diffusion2D_multiphase_MPI.jl`, `test_diffusion3D_multiphase_MPI.jl`,
 `test_lithostatic_pressure2D_MPI.jl`, `test_lithostatic_pressure3D_MPI.jl`,
 `test_shearband2D_MPI.jl`, `test_shearband3D_MPI.jl`, `test_IO_MPI.jl`,
 `test_preconditioners_MPI.jl` (same operator, solution and iterations as on one rank).

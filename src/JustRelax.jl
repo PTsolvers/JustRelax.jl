@@ -244,6 +244,7 @@ include("preconditioner/types.jl")
 export Jacobi, FSAI
 
 include("DYREL/types.jl")
+export GlobalPenalty, LocalPenalty, BoundedPenalty
 
 include("types/weno.jl")
 

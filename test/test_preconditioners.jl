@@ -377,7 +377,7 @@ end
         @test_throws "has a pivot that is not positive" JR2D.setup!(state, ctx)
     end
 
-    # The bounds are 1.2 times the CPU iteration counts. Jacobi takes 3000, 2500 and 19650.
+    # The bounds are 1.2 times the CPU iteration counts. Jacobi takes 3000, 2800 and 19650.
     @testset "FSAI solves" begin
         stokes, iter, converged = @suppress solcx(igg, n; preconditioner = FSAI())
         @test converged
@@ -388,7 +388,7 @@ end
 
         stokes, iter, converged = @suppress solvi(igg, n; preconditioner = FSAI())
         @test converged
-        @test iter ≤ 1.2 * 1800
+        @test iter ≤ 1.2 * 1700
         @test maximum(abs, Array(stokes.P)) ≈ 2.517811125543723 rtol = 1.0e-6
 
         stokes, iter, converged = @suppress shear_band(igg, n; preconditioner = FSAI())

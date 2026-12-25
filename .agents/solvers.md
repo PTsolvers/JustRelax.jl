@@ -135,9 +135,11 @@ value it was computed from (`viscosity_outgrew_bound`); a stale bound makes the 
 large and the iteration diverges. This removes CFL/damping hand-tuning for strongly
 heterogeneous or non-linear rheologies.
 
-`DYREL(...; global_penalty=true)` uses mean finite viscosity for the numerical penalty
-scale; `global_penalty=false` uses local viscosity. The default is global for standard and
-variational DYREL. Under MPI, the mean is reduced across ranks.
+`DYREL(...; penalty)` selects the viscosity scale of the numerical penalty by dispatch
+(`penalty_viscosity`): `GlobalPenalty()` the mean finite viscosity, `LocalPenalty()` the cell
+viscosity, `BoundedPenalty()` (default) `min(A, max(30 η_loc, 10 H))` with `η_loc` over the cell and its 2D vertices
+and `A`, `H` the arithmetic and harmonic means. `global_penalty = true/false` selects the first two.
+Under MPI the means are reduced across ranks. Only `BoundedPenalty` leaves void cells out of them.
 
 `DYREL(...; preconditioner)` selects the velocity iteration through the type of
 `dyrel.preconditioner` (`src/preconditioner/`). `_solve_DYREL!` and `_solve_VariationalDYREL!`

@@ -109,8 +109,9 @@ either precomputed `K`/`ρCp` arrays or `rheology` (with optional `phase_ratios`
 `RockRatio(backend, ni)` / `update_rock_ratio!(ϕ, phase_ratios, air_phase)` — the volume
 fractions the variational solvers use to mask air cells.
 
-`DYREL(backend, stokes, rheology, phase_ratios[, ϕ], di, dt; global_penalty=true, ...)` —
-dynamic-relaxation state; must be built before the time loop. `global_penalty=true` uses
+`DYREL(backend, stokes, rheology, phase_ratios[, ϕ], di, dt; penalty=BoundedPenalty(), ...)` —
+dynamic-relaxation state; must be built before the time loop. `penalty` is `GlobalPenalty()`,
+`LocalPenalty()` or `BoundedPenalty()` ([solvers](solvers.md)); `global_penalty=true` (the first) uses
 mean finite viscosity for the numerical penalty scale; `false` uses local viscosity.
 `preconditioner = Jacobi()` (default) or `FSAI()` selects the velocity preconditioner; these
 option types are exported by the root module, and `DYREL` stores the state built from them.

@@ -205,9 +205,9 @@ function test_fsai(ctx, data, reference)
     if haskey(data, "MAVx")
         # `S A V` of the kernels, from the residual at `V` and at zero velocity
         V = padded(reference("V"))
-        SAV = map((s, R0, R) -> s .* (R0 - R), S, outer_residual!(ctx, map(zero, V)), outer_residual!(ctx, V))
+        residual_AV = map((s, R0, R) -> s .* (R0 - R), S, outer_residual!(ctx, map(zero, V)), outer_residual!(ctx, V))
         MAV = reference("MAV")
-        @test relative_error(apply_fsai!(ctx, state, SAV), MAV, largest(MAV)) ≤ RTOL
+        @test relative_error(apply_fsai!(ctx, state, residual_AV), MAV, largest(MAV)) ≤ RTOL
     end
     return nothing
 end

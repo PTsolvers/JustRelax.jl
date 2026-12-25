@@ -113,7 +113,7 @@ For `solve_VariationalDYREL!`, pass the `RockRatio` after `phase_ratios`, as des
 | `solve_DYREL!` | 2D, 3D | 2D, without a free surface |
 | `solve_VariationalDYREL!`, free surface included | 2D, 3D | 2D |
 | Nonuniform grids | as the solver | yes |
-| Periodic boundaries | as the solver | no |
+| Periodic boundaries | as the solver | 2D, at least 3 cells along a periodic direction |
 | Several MPI ranks | yes | yes |
 
 Unsupported combinations throw an `ArgumentError`. The iteration count of `FSAI()` does not depend
@@ -121,8 +121,8 @@ on the number of ranks, up to round-off.
 
 ## Which one to use
 
-Keep `Jacobi()` for 3D models, periodic boundaries, and a free surface in `solve_DYREL!`. For
-other 2D models, try `FSAI()`. On 32 × 32 cells and with the default penalty, the solvers take
+Keep `Jacobi()` for 3D models and a free surface in `solve_DYREL!`. For other 2D models, try
+`FSAI()`. On 32 × 32 cells and with the default penalty, the solvers take
 these iterations:
 
 | Setup | `Jacobi()` | `FSAI()` | Change |
@@ -153,7 +153,8 @@ Two cases call for `Jacobi()` in 2D as well:
 
 The bound $\lambda_{\max}(M A) \le 4$ in 2D is machine-checked in Lean, as
 `Operator.eigenvalue_le_four` for Jacobi and `FSAIBound.eigenvalue_le_four` for FSAI, in
-[`verification/`](https://github.com/PTsolvers/JustRelax.jl/tree/main/verification). The proof
+[`verification/`](https://github.com/PTsolvers/JustRelax.jl/tree/main/verification).
+`FSAIPeriodic.eigenvalue_le_four` gives the same bound for FSAI on periodic grids. The proof
 leaves out the horizontal part of the free-surface stabilization, which makes $A$ nonsymmetric.
 Convergence of the restarted iteration is not proven.
 

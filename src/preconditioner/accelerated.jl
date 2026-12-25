@@ -21,15 +21,11 @@ const MOMENTUM_GROWTH_LIMIT = 2.0^2
 preconditioner_state(::Jacobi, ni, periodic) = Jacobi()
 preconditioner_state(::FSAI, ::NTuple{3, Integer}, periodic) = throw(ArgumentError("the `FSAI` preconditioner supports 2D grids only"))
 
-reject_periodic_preconditioner(name, periodic) =
-    any(periodic) && throw(ArgumentError("the `$name` preconditioner does not support periodic boundaries"))
-
 # Rejects unsupported problems. The solvers call it before they change any field. A free surface needs
 # the `RockRatio` of the variational solver, which passes no `free_surface`.
 validate(::Jacobi, stokes, flow_bcs, free_surface = false) = nothing
 function validate(state, stokes, flow_bcs, free_surface = false)
     name = preconditioner_name(state)
-    reject_periodic_preconditioner(name, periodic_dims(stokes))
     iszero(free_surface) && !flow_bcs.free_surface ||
         throw(ArgumentError("`solve_DYREL!` with the `$name` preconditioner does not support a free surface; use `solve_VariationalDYREL!`"))
     return nothing

@@ -37,8 +37,9 @@ end
 
 # Function `A!(R, V)` that writes `-A V` on the momentum rows of `R`, with `A` the momentum operator the
 # Gershgorin bound describes: viscoelastic stress at the current viscosity, without plasticity or
-# free-surface stabilization. It overwrites the ghost and halo values of `V`.
-function frozen_operator(ctx)
+# free-surface stabilization. It overwrites the ghost and halo values of `V`. `rows(R)` gives the
+# residual-shaped momentum rows of `R`.
+function frozen_operator(ctx; rows = R -> map(momentum_view, R))
     (; stokes, ϕ, air_phase, dyrel, flow_bcs, grid, rheology, phase_ratios, dt, dirichlet) = ctx
     (; _di) = grid
     ni = size(stokes.P)
@@ -62,7 +63,7 @@ function frozen_operator(ctx)
         @. Pγ = -dyrel.γ_eff * ∇V
         isnothing(ϕ) || (Pγ .*= ϕ.center)
         @parallel (@idx ni) JR2D.compute_PH_residual_V!(
-            map(momentum_view, R)..., V..., no_load, Pγ, εxx, εyy, εxy, no_load, no_load,
+            rows(R)..., V..., no_load, Pγ, εxx, εyy, εxy, no_load, no_load,
             fractions..., _di.center, _di.vertex, zero(dt), dirichlet,
         )
         return nothing

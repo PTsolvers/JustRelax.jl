@@ -24,8 +24,9 @@ usually takes fewer iterations than [`Jacobi`](@ref).
 
 It stores ten more face arrays and two viscosity copies. It works with
 [`solve_DYREL!`](@ref JustRelax.JustRelax2D.solve_DYREL!) and `solve_VariationalDYREL!` in 2D,
-on uniform and nonuniform grids, and on several MPI ranks. Periodic boundaries, 3D grids, and a free
-surface in `solve_DYREL!` throw an `ArgumentError`.
+on uniform and nonuniform grids, on periodic boundaries, and on several MPI ranks. Along a periodic
+direction the coupling wraps across the seam, and the grid needs at least 3 cells there. 3D grids, a
+periodic direction with fewer cells, and a free surface in `solve_DYREL!` throw an `ArgumentError`.
 
 The pseudo-time step relies on the bound 4 of the largest eigenvalue, which is proven for these cases,
 except for the horizontal part of the free-surface stabilization (see `verification/`).

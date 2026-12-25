@@ -156,11 +156,14 @@ implements `build!`, `update!`, `rebuild_factor` and `preconditioner_name`. Its 
 arrays are shaped like the velocity, so that `update_halo!` applies to them. `state.R` holds the
 residual times the control volume, and the error norm uses the raw residual in place of `D·R`. In
 the factor, prescribed, eliminated (void) and out-of-domain rows have an infinite diagonal, which
-removes them and the couplings to them. FSAI is 2D and nonperiodic, on one or several ranks
-([`mpi.md`](mpi.md)); a free surface needs the variational solver. `validate` rejects the rest
-before the solver changes any field. `λmax ≤ 4` is proven in 2D (`verification/JustRelax/FSAIBound.lean`)
-except for the horizontal free-surface stabilization, and convergence of the restarted momentum is
-not.
+removes them and the couplings to them. FSAI is 2D, on one or several ranks ([`mpi.md`](mpi.md));
+a free surface needs the variational solver. On a periodic axis its pattern wraps: the first row
+takes the last one as its west or south neighbor (`prev_row`, `next_row`), which needs at least 3
+cells along that axis; `periodic_rows` reads the periodic directions from the shape of the
+momentum-row arrays. The constructor and `validate` reject the rest before the solver changes any
+field. `λmax ≤ 4` is proven in 2D (`verification/JustRelax/FSAIBound.lean`, and
+`FSAIPeriodic.lean` for periodic axes) except for the horizontal free-surface stabilization, and
+convergence of the restarted momentum is not.
 
 With either preconditioner, `lowest_error` stops both solvers with an error when the momentum error
 at a check exceeds `RESIDUAL_GROWTH_LIMIT` times its smallest value in the same velocity solve. It

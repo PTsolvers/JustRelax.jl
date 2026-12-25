@@ -383,6 +383,17 @@ times the true value, so the solver estimates `λmax` with Lanczos steps instead
 `λmax` is tested, not proven. The BPX part of `Decomposition.lean` gives the halo exchanges that several
 ranks need (`bpx_partition_independent`, `bpx_overlap_independent`).
 
+`BPXPeriodic.lean` covers the interpolation tables of a periodic axis (`periodic_axis_rows`) with an even number
+`2n` of fine cells or faces, the seam last. Faces and cells share one table that wraps the coarse indices into
+`1, …, n`; the coarse centers continue across the seam translated by the domain length. For any fractions and
+`n ≥ 2` the restriction is the transpose of the prolongation (`cyclicChild_eq`, `Rcyc_eq_transpose`), also in 2D
+with any mix of periodic and bounded directions (`kronecker_eq_transpose`). On any grid with increasing vertices
+the weights lie in `[0, 1]` and every row adds to 1 (`ptCell_mem`, `rowSum_cyclic`, `cyclicCells_substochastic`,
+`cyclicFaces_substochastic`); on a uniform grid the cell weights are 3/4 and 1/4, the seam rows included
+(`ptCell_uniform_odd`, `ptCell_uniform_even`). `BPXPeriodic.bpx_eigenvalue_le` is the bound of
+`BPXBound.bpx_eigenvalue_le` on the doubly periodic grid of `FSAIPeriodic.lean`. The mass, stiffness and mean
+tables of `periodic_axis_rows`, which build the coarse diagonals, are not covered.
+
 `BPXDiagonal.lean` covers two rules of `bpx_diagonal!`. The part `e ≥ 0` of the fine diagonal that the
 coefficients of the levels miss is restricted with the weights of `P`, not with their squares. The result
 bounds the energy `Σ e v²` of every interpolated `v` over any number of levels (`energy_extra_le`), because
@@ -445,8 +456,8 @@ cells and eliminated rows. The square root of the factor is avoided by exporting
 `M r` and `M A V` are rational. `test/test_preconditioner_reference.jl` runs the production kernels on
 these inputs, which `Float64` holds exactly, and compares with a relative tolerance of `1e-13`, scaled by
 the sum of the absolute terms of an entry and by the cancellation in the pivot. The `transfer-*` rows hold
-prolongation matrices of `BPXTransfers.lean` for 2 to 4 coarse cells or faces, which the test compares with
-the tables of `BPX()`.
+prolongation matrices of `BPXTransfers.lean` and `BPXPeriodic.lean` for 2 to 4 coarse cells or faces, which the
+test compares with the tables of `BPX()`.
 
 `Reference3D.lean` holds the rational versions for the 3D `Jacobi` iteration: the rows of the operator
 (`rowX_cast`, `rowY_cast`, `rowZ_cast`, `advection_cast`), the diagonal (`diagX_cast`, `diagY_cast`,

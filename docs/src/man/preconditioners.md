@@ -297,7 +297,9 @@ Lean files prove several properties of the preconditioner. `BPX.multilevel_posDe
 symmetric positive definite for positive diagonals and any interpolation.
 `BPXTransfers.RVx_eq_transpose` and `BPXTransfers.RVy_eq_transpose` state, for uniform spacing, an even number of
 cells and walls on both sides, that the restriction of each velocity component is the transpose of its interpolation.
-The wrapped tables of a periodic direction are not covered.
+`BPXPeriodic.Rcyc_eq_transpose` states the same for the wrapped tables of a periodic direction, on any grid
+with at least two coarse cells, and `BPXPeriodic.kronecker_eq_transpose` carries it to both velocity components
+for any mix of periodic and bounded directions.
 
 See also [Using the APT method with auto tuned damping coefficients](@ref) for the solver
 around the preconditioner, its tolerance and its other options.

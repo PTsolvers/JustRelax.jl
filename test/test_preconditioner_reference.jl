@@ -243,11 +243,12 @@ end
 # 1D prolongation of the BPX preconditioner, and its restriction, the exact transpose. A case without
 # `nodes` is on a uniform grid.
 function test_transfer(name, data)
-    kind = startswith(name, "transfer-faces") ? :face : :cell
+    periodic = startswith(name, "transfer-periodic")
+    kind = occursin("-faces", name) ? :face : :cell
     m, N = Int.(data["size"])
     P = reshape(data["P"], m, N)
-    x = get(data, "nodes", collect(0.0:(kind === :face ? m + 1 : m)))
-    rows = JR2D.axis_rows(x, get(data, "ghosts", (1, 1)))
+    x = get(data, "nodes", collect(0.0:(kind === :face && !periodic ? m + 1 : m)))
+    rows = JR2D.axis_rows(x, get(data, "ghosts", (1, 1)), periodic)
     # the tables index arrays shaped like the velocity
     dense(table, n) = [sum(w for (k, w) in row if k == i + 1; init = 0.0) for row in table, i in 1:n]
     parents, children = kind === :face ? (rows.face_parents, rows.face_children) : (rows.cell_parents, rows.cell_children)
@@ -262,7 +263,7 @@ end
     transfers = filter(startswith("transfer-") ∘ first, cases)
     operators = setdiff(cases, transfers)
     @test length(operators) == 23
-    @test length(transfers) == 45
+    @test length(transfers) == 57
     @testset "$name" for (name, data) in operators
         test_reference_case(data)
     end

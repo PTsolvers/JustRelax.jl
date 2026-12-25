@@ -253,7 +253,7 @@ end
     # the global reductions of the FSAI build need MPI
     JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
     cases = read_reference(joinpath(@__DIR__, "fixtures", "lean_operators_3D.tsv"))
-    @test length(cases) == 14
+    @test length(cases) == 16
     @testset "$name" for (name, data) in cases
         test_reference_case(data)
     end

@@ -70,6 +70,23 @@ def steppedRocks (nx ny nz : Nat) : Gen Rocks := do
            fz := gridOf nx ny (nz + 1) node, yz := gridOf nx (ny + 1) (nz + 1) node,
            xz := gridOf (nx + 1) ny (nz + 1) node, xy := gridOf (nx + 1) (ny + 1) nz cell }
 
+/-- The rock fraction `f x y z` at every location, with coordinates in cell widths from the
+lower corner of the grid. -/
+def levelRocks (f : Rat → Rat → Rat → Rat) (nx ny nz : Nat) : Gen Rocks := do
+  let loc (dx dy dz : Rat) (i j l : Nat) : Rat := f (i + dx) (j + dy) (l + dz)
+  return { c := gridOf nx ny nz (loc (1 / 2) (1 / 2) (1 / 2)), v := gridOf (nx + 1) (ny + 1) (nz + 1) (loc 0 0 0),
+           fx := gridOf (nx + 1) ny nz (loc 0 (1 / 2) (1 / 2)), fy := gridOf nx (ny + 1) nz (loc (1 / 2) 0 (1 / 2)),
+           fz := gridOf nx ny (nz + 1) (loc (1 / 2) (1 / 2) 0), yz := gridOf nx (ny + 1) (nz + 1) (loc (1 / 2) 0 0),
+           xz := gridOf (nx + 1) ny (nz + 1) (loc 0 (1 / 2) 0), xy := gridOf (nx + 1) (ny + 1) nz (loc 0 0 (1 / 2)) }
+
+/-- Rock below a sloping surface that crosses the cell layer below the top one. -/
+def slabRocks (nx ny nz : Nat) : Gen Rocks :=
+  levelRocks (fun x y z => max 0 (min 1 ((nz : Rat) - 3 / 2 + x / 8 + y / 16 - z))) nx ny nz
+
+/-- Rock everywhere but in cell (1, 1, 2) and its six faces, a pocket of air the rock encloses. -/
+def airPocketRocks (nx ny nz : Nat) : Gen Rocks :=
+  levelRocks (fun x y z => if (x - 3 / 2) ^ 2 + (y - 3 / 2) ^ 2 + (z - 5 / 2) ^ 2 < 1 / 2 then 0 else 1) nx ny nz
+
 def wallName (r : List Rat) : String := String.join (r.map fun g => if g = 1 then "f" else "n")
 
 /-- Size, name and options. The letters of `walls-…` are the west, east, south, north, bottom and top
@@ -90,7 +107,9 @@ def cases : List ((Nat × Nat × Nat) × String × Options) :=
    ((4, 3, 5), "variational-stepped", { walls := [1, 1, 1, 1, -1, 1], rock := some steppedRocks, invGdt := 1 / 64 }),
    ((4, 3, 5), "variational-stepped-load", { rock := some steppedRocks, θdt := 1 / 2 }),
    ((4, 4, 4), "variational-random", { walls := [-1, 1, 1, -1, 1, 1], rock := some randomRocks }),
-   ((4, 4, 4), "variational-random-load", { rock := some randomRocks, invGdt := 1 / 64, θdt := 1 / 2 })]
+   ((4, 4, 5), "variational-slab", { walls := [-1, 1, 1, -1, 1, 1], rock := some slabRocks }),
+   ((4, 3, 5), "variational-slab-load", { rock := some slabRocks, invGdt := 1 / 64, θdt := 1 / 2 }),
+   ((3, 3, 4), "variational-air-pocket", { walls := [1, 1, -1, 1, -1, 1], rock := some airPocketRocks, θdt := 1 / 2 })]
 
 /-! ### Output -/
 

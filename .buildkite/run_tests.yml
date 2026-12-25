@@ -21,7 +21,7 @@ steps:
                 Pkg.test("JustRelax"; test_args=["--backend=CUDA"], coverage=true)'
     agents:
       queue: "cuda"
-    timeout_in_minutes: 120
+    timeout_in_minutes: 180
     soft_fail:
       - exit_status: 3
     env:

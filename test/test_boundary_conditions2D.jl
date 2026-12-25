@@ -529,6 +529,12 @@ wrapped_values(A, n, normal) = map(I -> A[ntuple(a -> wrapped(I[a], n, normal[a]
                 @test @views Vx[:, end] == Vx0[:, end - 1]
                 @test @views Vy[1, :] == Vy0[2, :]
                 @test @views Vy[end, :] == Vy0[end - 1, :]
+
+                # corner ghosts take the mirrored values
+                T = PTArray(backend)(rand(nx + 2, ny + 2))
+                T0 = Array(T)
+                thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = all_on))
+                @test Array(T) == T0[clamp.(1:(nx + 2), 2, nx + 1), clamp.(1:(ny + 2), 2, ny + 1)]
             else
                 @test true === true
             end

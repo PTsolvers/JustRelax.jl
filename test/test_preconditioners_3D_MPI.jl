@@ -126,11 +126,9 @@ JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
             end
             @test out.converged
             @test out.iter == reference.iter
-            # The boundary conditions set the velocity ghost values from the interior; on the edges of the
-            # domain the result depends on the order of the halo exchange and the boundary conditions
-            inner(k, A) = k === :P ? A : view(A, 2:(size(A, 1) - 1), 2:(size(A, 2) - 1), 2:(size(A, 3) - 1))
+            # every entry, the ghost and halo planes included
             for k in keys(expected)
-                @test max_mpi(maximum(abs, inner(k, out[k]) - inner(k, expected[k]))) ≤ 1.0e-10 * maximum(abs, reference[k])
+                @test max_mpi(maximum(abs, out[k] - expected[k])) ≤ 1.0e-10 * maximum(abs, reference[k])
             end
         end
         jacobi = on_grid((igg, ni) -> solve_inclusion(igg, ni, n; variational, preconditioner = Jacobi()), n, (1, 1, 1); comm = JustRelax.MPI.COMM_SELF)

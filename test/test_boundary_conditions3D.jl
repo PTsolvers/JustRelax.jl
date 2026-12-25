@@ -23,6 +23,9 @@ end
 wrapped(k, n, normal) = normal ? (k == 1 ? n + 1 : k) : (k == 1 ? n + 1 : k == n + 2 ? 2 : k)
 # `A` with every entry replaced by the one it repeats; `normal[a]` marks a normal axis
 wrapped_values(A, n, normal) = map(I -> A[ntuple(a -> wrapped(I[a], n, normal[a]), ndims(A))...], CartesianIndices(A))
+# `A` with every ghost entry replaced by its mirror inside the domain, as free slip on every face
+# sets it; `normal[a]` marks a normal axis, which has no ghost planes
+mirrored_values(A, normal) = map(I -> A[ntuple(a -> normal[a] ? I[a] : clamp(I[a], 2, size(A, a) - 1), ndims(A))...], CartesianIndices(A))
 
 @testset "Boundary Conditions 3D" begin
     @testset "TemperatureBoundaryConditions" begin
@@ -466,6 +469,19 @@ wrapped_values(A, n, normal) = map(I -> A[ntuple(a -> wrapped(I[a], n, normal[a]
             @test @views Vx[:, 1:(end - 1), :] == Vx0[:, 1:(end - 1), :]
             @test @views Vz[:, 1:(end - 1), :] == Vz0[:, 1:(end - 1), :]
             @test Vy == Vy0
+
+            # edge and corner ghosts take the mirrored values
+            Vx, Vy, Vz = newV()
+            V0 = Array.((Vx, Vy, Vz))
+            all_on = map(!, inactive)
+            flow_bcs!(VelocityBoundaryConditions(; no_slip = inactive, free_slip = all_on), Vx, Vy, Vz)
+            for (d, V) in enumerate((Vx, Vy, Vz))
+                @test Array(V) == mirrored_values(V0[d], ntuple(==(d), 3))
+            end
+            T = PTArray(backend)(rand(n + 2, n + 2, n + 2))
+            T0 = Array(T)
+            thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = all_on))
+            @test Array(T) == mirrored_values(T0, (false, false, false))
         else
             @test true === true
         end

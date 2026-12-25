@@ -144,7 +144,7 @@ function main3D(igg; ar = 8, ny = 16, nx = ny * 8, nz = ny * 8, figdir = "figs3D
         Vz_v = @zeros(ni .+ 1...)
     end
     dyrel = JustRelax3D.DYREL(
-        backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-6
+        backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-6, preconditioner = FSAI()
     )
 
     # Time loop

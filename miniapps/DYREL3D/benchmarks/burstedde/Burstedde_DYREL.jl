@@ -208,7 +208,7 @@ function burstedde(; nx = 16, ny = 16, nz = 16, β = 10.0, init_MPI = true, fina
 
     dyrel = DYREL(
         backend, stokes, rheology, phase_ratios, grid.di, dt;
-        ϵ = 1.0e-8, CFL = 0.99, c_fact = 0.5, γfact = 20.0,
+        ϵ = 1.0e-8, CFL = 0.99, c_fact = 0.5, γfact = 20.0, preconditioner = FSAI(),
     )
 
     # Physical time loop

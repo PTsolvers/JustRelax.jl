@@ -523,11 +523,52 @@ theorem form_nonneg (hU : Unknowns G act) (hX : ∀ n, ¬act n → X n = 0) (ha 
   unfold form
   linarith
 
+/-- **Cell bound with two normal strain rates**, as in 2D: the form of a cell has the eigenvalues `2η`
+and `2/3 η + 2γ`. -/
+theorem cell_le_planar {e g κ Λ : ℝ} (h1 : 4 * e ≤ Λ * κ) (h2 : 4 * g + 4 / 3 * e ≤ Λ * κ)
+    (a : Fin 3 → ℝ) (h0 : a 2 = 0) :
+    2 * e * (∑ c, a c * a c - (∑ c, a c) * (∑ c, a c) / 3) + g * ((∑ c, a c) * (∑ c, a c)) ≤
+      Λ / 2 * (κ * ∑ c, a c ^ 2) := by
+  simp only [Fin.sum_univ_three, h0]
+  nlinarith [mul_nonneg (sub_nonneg.mpr h1) (sq_nonneg (a 0 - a 1)),
+    mul_nonneg (sub_nonneg.mpr h2) (sq_nonneg (a 0 + a 1))]
+
+/-- The cell term of `form` at a cell is at most `Λ/2` times the solver's normal coefficient times the
+squared normal strain rates. -/
+def CellBound (G : Grid ι) (a b : Coeffs ι) (X : Node ι → ℝ) (Λ : ℝ) : Prop :=
+  ∀ i, 2 * a.e i * (∑ c, nrm G X c i * nrm G X c i - dvg G X i * dvg G X i / 3) +
+    a.g i * (dvg G X i * dvg G X i) ≤ Λ / 2 * (b.normal i * ∑ c, nrm G X c i ^ 2)
+
+omit [Fintype ι] in
+theorem normal_bounds (ha : a.Nonneg) {b : Coeffs ι} (hab : a.Le b) {Λ : ℝ} (h4 : 4 ≤ Λ) (i : ι) :
+    4 * a.e i ≤ Λ * b.normal i ∧ 4 * a.g i + 4 / 3 * a.e i ≤ Λ * b.normal i := by
+  have hn : 0 ≤ b.normal i := by
+    have := (ha.e i).trans (hab.e i); have := (ha.g i).trans (hab.g i)
+    unfold Coeffs.normal; positivity
+  have : 4 * b.normal i ≤ Λ * b.normal i := mul_le_mul_of_nonneg_right h4 hn
+  have := hab.e i; have := hab.g i; have := ha.g i; have := ha.e i
+  unfold Coeffs.normal at *
+  constructor <;> linarith
+
+omit [Fintype ι] in
+/-- The cell bound in 3D: `Λ ≥ 4` and `6 γ ≤ Λ (γ + 4/3 η)`. -/
+theorem cellBound (ha : a.Nonneg) {b : Coeffs ι} (hab : a.Le b) {Λ : ℝ} (h4 : 4 ≤ Λ)
+    (hΛ : ∀ i, 6 * b.g i ≤ Λ * b.normal i) : CellBound G a b X Λ := fun i =>
+  cell_le (normal_bounds ha hab h4 i).1 (le_trans (by linarith [hab.g i]) (hΛ i)) _
+
+omit [Fintype ι] in
+/-- **The cell bound without the third component**: with `X (2, ·) = 0`, `Λ ≥ 4` suffices for any
+penalty. -/
+theorem cellBound_planar (ha : a.Nonneg) {b : Coeffs ι} (hab : a.Le b) {Λ : ℝ} (h4 : 4 ≤ Λ)
+    (hz : ∀ i, X (2, i) = 0) : CellBound G a b X Λ := fun i =>
+  cell_le_planar (normal_bounds ha hab h4 i).1 (normal_bounds ha hab h4 i).2 _
+    (by simp only [nrm, hz, sub_self, zero_div])
+
 /-- **`S A ≤ (Λ/2) · (one-component part)`.** `a` holds the coefficients of the operator, `b` those of
-the diagonal. `Λ` is at least `4`, and at least `6 γ / (γ + 4/3 η)` in every cell. -/
-theorem form_le_lap (hU : Unknowns G act) (hX : ∀ n, ¬act n → X n = 0) (ha : a.Nonneg)
+the diagonal. `Λ` is at least `4`, and the cell terms satisfy `CellBound`. -/
+theorem form_le_lap_of (hU : Unknowns G act) (hX : ∀ n, ¬act n → X n = 0) (ha : a.Nonneg)
     {b : Coeffs ι} (hab : a.Le b) (hr : Admissible r) {Λ : ℝ} (h4 : 4 ≤ Λ)
-    (hΛ : ∀ i, 6 * b.g i ≤ Λ * b.normal i) : form G r a X X ≤ Λ / 2 * lap G b X 1 := by
+    (hC : CellBound G a b X Λ) : form G r a X X ≤ Λ / 2 * lap G b X 1 := by
   have cells : ∑ i, G.vol i * (2 * a.e i * (∑ c, nrm G X c i * nrm G X c i -
       dvg G X i * dvg G X i / 3) + a.g i * (dvg G X i * dvg G X i)) ≤
       Λ / 2 * ∑ c, ∑ i, (1 + 1 * wall G c c i) * (K G b c c i * dif G X c c i ^ 2) := by
@@ -546,17 +587,8 @@ theorem form_le_lap (hU : Unknowns G act) (hX : ∀ n, ¬act n → X n = 0) (ha 
     rw [sum_congr rfl fun c _ => e c, sum_comm, mul_sum]
     refine sum_le_sum fun i _ => ?_
     rw [← mul_sum, ← mul_sum]
-    have hn : 0 ≤ b.normal i := by
-      have := (ha.e i).trans (hab.e i); have := (ha.g i).trans (hab.g i)
-      unfold Coeffs.normal; positivity
-    have h1 : 4 * a.e i ≤ Λ * b.normal i := by
-      have : 4 * b.normal i ≤ Λ * b.normal i := mul_le_mul_of_nonneg_right h4 hn
-      have := hab.e i; have := (ha.g i).trans (hab.g i); have := ha.e i
-      unfold Coeffs.normal at *; linarith
-    have h2 : 6 * a.g i ≤ Λ * b.normal i := le_trans (by linarith [hab.g i]) (hΛ i)
     calc _ ≤ G.vol i * (Λ / 2 * (b.normal i * ∑ c, nrm G X c i ^ 2)) :=
-          mul_le_mul_of_nonneg_left (cell_le h1 h2 fun c => nrm G X c i)
-            (G.vol_pos i).le
+          mul_le_mul_of_nonneg_left (hC i) (G.vol_pos i).le
       _ = _ := by ring
   have edges : ∑ c, ∑ d ∈ univ.erase c, ∑ i, G.cv c i / G.w d i *
       (τ G r a X c d i * dif G X c d i) ≤
@@ -643,6 +675,12 @@ theorem form_le_lap (hU : Unknowns G act) (hX : ∀ n, ¬act n → X n = 0) (ha 
     exact sum_congr rfl fun c _ => (add_sum_erase _ _ (mem_univ c)).symm
   rw [e, form]
   linarith
+
+/-- **`S A ≤ (Λ/2) · (one-component part)`** for `Λ ≥ 4` and `6 γ ≤ Λ (γ + 4/3 η)` in every cell. -/
+theorem form_le_lap (hU : Unknowns G act) (hX : ∀ n, ¬act n → X n = 0) (ha : a.Nonneg)
+    {b : Coeffs ι} (hab : a.Le b) (hr : Admissible r) {Λ : ℝ} (h4 : 4 ≤ Λ)
+    (hΛ : ∀ i, 6 * b.g i ≤ Λ * b.normal i) : form G r a X X ≤ Λ / 2 * lap G b X 1 :=
+  form_le_lap_of hU hX ha hab hr h4 (cellBound ha hab h4 hΛ)
 
 omit [Fintype ι] in
 theorem Coeffs.Nonneg.of_le (ha : a.Nonneg) {b : Coeffs ι} (hab : a.Le b) : b.Nonneg :=

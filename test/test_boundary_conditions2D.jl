@@ -17,6 +17,13 @@ else
     CPUBackend
 end
 
+# Index of the entry inside the domain that entry `k` of an axis of `n` cells repeats on a periodic
+# grid: the boundary planes of a normal velocity component are one plane (`k = 1` repeats `n + 1`),
+# and the ghost planes of a cell-centered axis wrap around.
+wrapped(k, n, normal) = normal ? (k == 1 ? n + 1 : k) : (k == 1 ? n + 1 : k == n + 2 ? 2 : k)
+# `A` with every entry replaced by the one it repeats; `normal[a]` marks a normal axis
+wrapped_values(A, n, normal) = map(I -> A[ntuple(a -> wrapped(I[a], n, normal[a]), ndims(A))...], CartesianIndices(A))
+
 @testset "Boundary Conditions 2D" begin
     @suppress begin
         @testset "TemperatureBoundaryConditions" begin
@@ -123,6 +130,24 @@ end
                 no_flux = inactive,
                 constant_value = (front = 273.0,),
             )
+        end
+
+        @testset "bare arrays run on their own backend" begin
+            n = 5
+            on = (left = true, right = true, top = true, bot = true)
+            off = (left = false, right = false, top = false, bot = false)
+            V0 = rand(n + 1, n + 2), rand(n + 2, n + 1)
+            V = map(PTArray(backend), V0)
+            bcs = VelocityBoundaryConditions(; no_slip = off, free_slip = on)
+            flow_bcs!(bcs, V...)
+            flow_bcs!(bcs, V0...)
+            @test Array.(V) == V0
+            T0 = rand(n + 2, n + 2)
+            T = PTArray(backend)(T0)
+            bcs = TemperatureBoundaryConditions(; no_flux = on)
+            thermal_bcs!(T, bcs)
+            thermal_bcs!(T0, bcs)
+            @test Array(T) == T0
         end
 
         @testset "VelocityBoundaryConditions" begin
@@ -522,6 +547,12 @@ end
                 @test @views Vx[:, end] == Vx0[:, end - 1]
                 @test @views Vy[1, :] == Vy0[2, :]
                 @test @views Vy[end, :] == Vy0[end - 1, :]
+
+                # corner ghosts take the mirrored values
+                T = PTArray(backend)(rand(nx + 2, ny + 2))
+                T0 = Array(T)
+                thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = all_on))
+                @test Array(T) == T0[clamp.(1:(nx + 2), 2, nx + 1), clamp.(1:(ny + 2), 2, ny + 1)]
             else
                 @test true === true
             end
@@ -703,6 +734,24 @@ end
         @testset "background shear fields leave ghost layers untouched" begin
             xci = (LinRange(0.5, 2.5, 3), LinRange(0.5, 3.5, 4))
             xvi = (LinRange(0.0, 3.0, 4), LinRange(0.0, 4.0, 5))
+
+            # corner and edge ghosts of a doubly periodic grid take the wrapped values
+            n = 5
+            all_periodic = (left = true, right = true, top = true, bot = true)
+            inactive = (left = false, right = false, top = false, bot = false)
+            stokes = StokesArrays(backend, (n, n))
+            stokes.V.Vx .= PTArray(backend)(rand(n + 1, n + 2))
+            stokes.V.Vy .= PTArray(backend)(rand(n + 2, n + 1))
+            V0 = Array.((stokes.V.Vx, stokes.V.Vy))
+            flow_bcs!(stokes, VelocityBoundaryConditions(; free_slip = inactive, periodic = all_periodic))
+            @test Array(stokes.V.Vx) == wrapped_values(V0[1], n, (true, false))
+            @test Array(stokes.V.Vy) == wrapped_values(V0[2], n, (false, true))
+            if backend === CPUBackend
+                T = rand(n + 2, n + 2)
+                T0 = copy(T)
+                thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = inactive, periodic = all_periodic))
+                @test T == wrapped_values(T0, n, (false, false))
+            end
 
             for bc! in (pureshear_bc!, simpleshear_bc!)
                 stokes = StokesArrays(backend, (3, 4))

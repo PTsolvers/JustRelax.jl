@@ -17,7 +17,35 @@ else
     CPUBackend
 end
 
+# Index of the entry inside the domain that entry `k` of an axis of `n` cells repeats on a periodic
+# grid: the boundary planes of a normal velocity component are one plane (`k = 1` repeats `n + 1`),
+# and the ghost planes of a cell-centered axis wrap around.
+wrapped(k, n, normal) = normal ? (k == 1 ? n + 1 : k) : (k == 1 ? n + 1 : k == n + 2 ? 2 : k)
+# `A` with every entry replaced by the one it repeats; `normal[a]` marks a normal axis
+wrapped_values(A, n, normal) = map(I -> A[ntuple(a -> wrapped(I[a], n, normal[a]), ndims(A))...], CartesianIndices(A))
+# `A` with every ghost entry replaced by its mirror inside the domain, as free slip on every face
+# sets it; `normal[a]` marks a normal axis, which has no ghost planes
+mirrored_values(A, normal) = map(I -> A[ntuple(a -> normal[a] ? I[a] : clamp(I[a], 2, size(A, a) - 1), ndims(A))...], CartesianIndices(A))
+
 @testset "Boundary Conditions 3D" begin
+    @testset "bare arrays run on their own backend" begin
+        n = 5
+        on = (left = true, right = true, front = true, back = true, top = true, bot = true)
+        off = map(!, on)
+        V0 = rand(n + 1, n + 2, n + 2), rand(n + 2, n + 1, n + 2), rand(n + 2, n + 2, n + 1)
+        V = map(PTArray(backend), V0)
+        bcs = VelocityBoundaryConditions(; no_slip = off, free_slip = on)
+        flow_bcs!(bcs, V...)
+        flow_bcs!(bcs, V0...)
+        @test Array.(V) == V0
+        T0 = rand(n + 2, n + 2, n + 2)
+        T = PTArray(backend)(T0)
+        bcs = TemperatureBoundaryConditions(; no_flux = on)
+        thermal_bcs!(T, bcs)
+        thermal_bcs!(T0, bcs)
+        @test Array(T) == T0
+    end
+
     @testset "TemperatureBoundaryConditions" begin
         thermal_bc = TemperatureBoundaryConditions(
             no_flux = (left = false, right = false, top = false, bot = false),
@@ -459,6 +487,19 @@ end
             @test @views Vx[:, 1:(end - 1), :] == Vx0[:, 1:(end - 1), :]
             @test @views Vz[:, 1:(end - 1), :] == Vz0[:, 1:(end - 1), :]
             @test Vy == Vy0
+
+            # edge and corner ghosts take the mirrored values
+            Vx, Vy, Vz = newV()
+            V0 = Array.((Vx, Vy, Vz))
+            all_on = map(!, inactive)
+            flow_bcs!(VelocityBoundaryConditions(; no_slip = inactive, free_slip = all_on), Vx, Vy, Vz)
+            for (d, V) in enumerate((Vx, Vy, Vz))
+                @test Array(V) == mirrored_values(V0[d], ntuple(==(d), 3))
+            end
+            T = PTArray(backend)(rand(n + 2, n + 2, n + 2))
+            T0 = Array(T)
+            thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = all_on))
+            @test Array(T) == mirrored_values(T0, (false, false, false))
         else
             @test true === true
         end
@@ -566,6 +607,19 @@ end
             @test @views Vy[:, :, end] == Vy0[:, :, 2]
             @test @views Vz[:, :, 1] == Vz0[:, :, end]
             @test @views Vz[:, :, end] == Vz0[:, :, end]
+
+            # corner and edge ghosts of a triply periodic grid take the wrapped values
+            Vx, Vy, Vz = newV()
+            V0 = Array.((Vx, Vy, Vz))
+            all_periodic = (left = true, right = true, front = true, back = true, top = true, bot = true)
+            flow_bcs!(VelocityBoundaryConditions(; no_slip = inactive, free_slip = inactive, periodic = all_periodic), Vx, Vy, Vz)
+            for (d, V) in enumerate((Vx, Vy, Vz))
+                @test Array(V) == wrapped_values(V0[d], n, ntuple(==(d), 3))
+            end
+            T = PTArray(backend)(rand(n + 2, n + 2, n + 2))
+            T0 = Array(T)
+            thermal_bcs!(T, TemperatureBoundaryConditions(; no_flux = inactive, periodic = all_periodic))
+            @test Array(T) == wrapped_values(T0, n, (false, false, false))
 
             @test_throws "Periodic boundary conditions must be paired" VelocityBoundaryConditions(;
                 no_slip = inactive, free_slip = inactive,

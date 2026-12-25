@@ -19,17 +19,12 @@ const MOMENTUM_GROWTH_LIMIT = 2.0^2
 
 # Constructor option -> state stored in `DYREL`
 preconditioner_state(::Jacobi, ni, periodic) = Jacobi()
-preconditioner_state(::FSAI, ::NTuple{3, Integer}, periodic) = throw(ArgumentError("the `FSAI` preconditioner supports 2D grids only"))
-
-reject_periodic_preconditioner(name, periodic) =
-    any(periodic) && throw(ArgumentError("the `$name` preconditioner does not support periodic boundaries"))
 
 # Rejects unsupported problems. The solvers call it before they change any field. A free surface needs
 # the `RockRatio` of the variational solver, which passes no `free_surface`.
 validate(::Jacobi, stokes, flow_bcs, free_surface = false) = nothing
 function validate(state, stokes, flow_bcs, free_surface = false)
     name = preconditioner_name(state)
-    reject_periodic_preconditioner(name, periodic_dims(stokes))
     iszero(free_surface) && !flow_bcs.free_surface ||
         throw(ArgumentError("`solve_DYREL!` with the `$name` preconditioner does not support a free surface; use `solve_VariationalDYREL!`"))
     return nothing
@@ -58,6 +53,7 @@ end
 
 # Blocks of 256 threads: kernels that read the material model exceed the GPU limit for larger ones
 thread_blocks(ni::NTuple{2, Integer}) = (cld(ni[1], 32), cld(ni[2], 8), 1), (32, 8, 1)
+thread_blocks(ni::NTuple{3, Integer}) = cld.(ni, (32, 4, 1)), (32, 4, 1)
 
 function setup!(state, ctx)
     (; stokes, timer) = ctx
@@ -84,7 +80,7 @@ function rebuild!(state, ctx)
 end
 
 function inner_step!(state, ctx, iter)
-    (; stokes, momentum_pressure, ϕ, fields, residuals, θc, ρg, grid, dt, free_surface, dirichlet, weightR, linear_viscosity, dim, timer) = ctx
+    (; stokes, momentum_pressure, ϕ, fields, residuals, θc, ρg, grid, dt, free_surface, dirichlet, weightR, linear_viscosity, nout, dim, timer) = ctx
     (; di, _di) = grid
     (; iteration) = state
 
@@ -98,8 +94,10 @@ function inner_step!(state, ctx, iter)
     @timed_section timer "momentum residual and velocity update" begin
         ni = size(stokes.P)
         nblocks, nthreads = thread_blocks(ni)
+        # the momentum test and `check!`, which the solvers call every `nout` iterations, read `residuals`
+        raw = iszero(iter % MOMENTUM_TEST_INTERVAL) || iszero(iter % nout)
         @parallel_async (@idx ni) nblocks nthreads compute_volume_residual_V!(
-            state.R, residuals..., @velocity(stokes)..., momentum_pressure, θc, @stress(stokes)..., ρg...,
+            momentum_rows(state.R, residuals), raw, residuals..., @velocity(stokes)..., momentum_pressure, θc, @stress(stokes)..., ρg...,
             ϕ, _di.center, _di.vertex, di.center, di.vertex, dt * free_surface, dirichlet,
         )
     end
@@ -143,19 +141,27 @@ end
 fraction_argument(::Nothing) = ()
 fraction_argument(ϕ) = (ϕ,)
 
-# Momentum residual, and `R`: the same times the control volume, stored like the velocity
+# Momentum rows of the velocity-shaped arrays `A`, shaped like the `residuals`
+momentum_rows(A, residuals) = map((a, r) -> view(a, map(ax -> 1 .+ ax, axes(r))...), A, residuals)
+
+# Momentum residual times the control volume in `R`, the momentum rows of `state.R`, and if `raw` the
+# residual itself in `Rx`, `Ry`
 @parallel_indices (i, j) function compute_volume_residual_V!(
-        R, Rx, Ry, Vx, Vy, P, θc, τxx, τyy, τxy, ρgx, ρgy, ϕ, _di_center, _di_vertex, di_center, di_vertex, dt, dirichlet
+        R, raw, Rx, Ry, Vx, Vy, P, θc, τxx, τyy, τxy, ρgx, ρgy, ϕ, _di_center, _di_vertex, di_center, di_vertex, dt, dirichlet
     )
     compute_PH_residual_V_point!(
-        Rx, Ry, Vx, Vy, P, θc, τxx, τyy, τxy, ρgx, ρgy, fraction_argument(ϕ)..., _di_center, _di_vertex, dt, dirichlet, i, j,
+        R..., Vx, Vy, P, θc, τxx, τyy, τxy, ρgx, ρgy, fraction_argument(ϕ)..., _di_center, _di_vertex, dt, dirichlet, i, j,
     )
     @inbounds begin
         if i ≤ size(Rx, 1) && j ≤ size(Rx, 2)
-            R[1][i + 1, j + 1] = @dx(di_center, i) * @dy(di_vertex, j) * Rx[i, j]
+            r = R[1][i, j]
+            raw && (Rx[i, j] = r)
+            R[1][i, j] = @dx(di_center, i) * @dy(di_vertex, j) * r
         end
         if i ≤ size(Ry, 1) && j ≤ size(Ry, 2)
-            R[2][i + 1, j + 1] = @dx(di_vertex, i) * @dy(di_center, j) * Ry[i, j]
+            r = R[2][i, j]
+            raw && (Ry[i, j] = r)
+            R[2][i, j] = @dx(di_vertex, i) * @dy(di_center, j) * r
         end
     end
     return nothing

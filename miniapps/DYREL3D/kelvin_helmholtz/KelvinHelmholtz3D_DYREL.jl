@@ -221,7 +221,7 @@ function main3D(igg; nx = 64, ny = 16, nz = 16, figdir = "KelvinHelmholtz3D", do
     # the first inner iteration.
     dt = 0.25 * min(di...) / (2 * εbg * lz)
     dyrel = DYREL(
-        backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-6, CFL = 0.99
+        backend_JR, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-6, CFL = 0.99, preconditioner = FSAI()
     )
 
     # Time loop

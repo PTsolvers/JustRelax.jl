@@ -349,7 +349,7 @@ function main3D(igg; figdir = "output", nx = 64, ny = 64, nz = 64, do_vtk = fals
     @copy thermal.Told thermal.T
     dyrel = DYREL(
         backend, stokes, rheology, phase_ratios, grid.di, dt;
-        ϵ = 1.0e-4, CFL = 0.99, γfact = 2.5,
+        ϵ = 1.0e-4, CFL = 0.99, γfact = 2.5, preconditioner = FSAI(),
     )
 
     while it < 2

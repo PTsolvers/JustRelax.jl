@@ -50,8 +50,9 @@ where a stencil is about to read a neighbor's data:
 - the vertex (2D) or edge (3D) plastic multipliers once at the end of a solve (outermost layer one-sided);
 - with the `FSAI` preconditioner: `ηv` at the start of a solve; the diagonal, then the factor, at
   each build; the whole overlap of the residual times the control volume in every iteration, because
-  the factor spreads the one-sided stabilization of a rank's outermost rows inward. The forward pass
-  runs one row into the high-side halo, so its result needs no exchange;
+  the factor spreads the one-sided stabilization of a rank's outermost rows inward. `G S R` is
+  evaluated one row into the high-side halo (on the fly in 2D, by the forward pass in 3D), so it
+  needs no exchange. It reads the residual at diagonal neighbors, which the halo corners supply;
 - `@velocity(stokes)...` after each velocity update and `flow_bcs!`; the DYREL solvers
   exchange the whole overlap (`update_overlap_halo_synced!`), because the horizontal density
   gradients of the free-surface stabilization are one-sided in the outermost cells of a rank;

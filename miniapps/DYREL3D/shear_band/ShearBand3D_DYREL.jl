@@ -162,6 +162,7 @@ function main3D(
         CFL = 0.99,
         γfact = 5.0,
         c_fact = 0.4,
+        preconditioner = FSAI(),
     )
 
     t = 0.0

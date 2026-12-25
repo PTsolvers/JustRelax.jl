@@ -196,8 +196,7 @@ end
     T[2:(end - 1), 2:(end - 1), 2:(end - 1)] .= [Float64(i^2 + 3j - 2k^2) for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
     thermal.T .= PTArray(backend)(T)
     periodic = (left = true, right = true, front = true, back = true, top = true, bot = true)
-    n = maximum(size(thermal.T))
-    @parallel (@idx (n, n)) JR3K.periodic_boundary!(thermal.T, periodic)
+    JR3K.periodic_boundaries!(thermal.T, periodic)
     K = [1.0 + i + 2j + 3k for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
     @parallel (@idx (ni .+ 1)) JR3K.compute_flux!(
         thermal.qTx, thermal.qTy, thermal.qTz, thermal.qTx2, thermal.qTy2, thermal.qTz2,

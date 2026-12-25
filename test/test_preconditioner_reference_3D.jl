@@ -1,5 +1,5 @@
-# Compare the 3D momentum operator of the DYREL velocity solve, its diagonal and the row sums behind the
-# pseudo-time steps with the exact values of the Lean model in `verification/JustRelax/Reference3D.lean`
+# Compare the 3D momentum operator of the DYREL velocity solve, its diagonal, the row sums behind the
+# pseudo-time steps and the FSAI factor with the exact values of the Lean model in `verification/JustRelax/Reference3D.lean`
 # (see `verification/README.md`). The inputs are dyadic rationals, which `Float64` holds exactly, so
 # every difference is round-off of the kernels.
 push!(LOAD_PATH, "..")
@@ -169,6 +169,49 @@ function outer_residual!(ctx, V)
     return host(residuals)
 end
 
+# control volumes of the momentum rows
+function volumes(grid, ni)
+    dc, dv = map(Array, grid.di.center), map(Array, grid.di.vertex)
+    return ntuple(d -> [JR3D.control_volume3D(d, dc, dv, Tuple(I)...) for I in CartesianIndices(rows(ni)[d])], 3)
+end
+inner(A) = map(a -> Array(a)[2:(end - 1), 2:(end - 1), 2:(end - 1)], A)
+
+# M y, as the velocity update of the solver from zero velocity, for a momentum-shaped `S y`
+function apply_fsai!(ctx, state, Sy)
+    foreach(copyto!, state.R, padded(Sy))
+    V = map(zero, @velocity(ctx.stokes))
+    JR3D.update!(state, V, map(zero, ctx.residuals), 0.0, 1.0, values(ctx.dirichlet))
+    return inner(V)
+end
+
+function test_fsai(ctx, data, reference)
+    ni = size(ctx.stokes.P)
+    state = JR3D.preconditioner_state(FSAI(), ni, (false, false, false))
+    if haskey(data, "singular")
+        @test_throws "has a pivot that is not positive" JR3D.build!(state, ctx)
+        return nothing
+    end
+    @test JR3D.build!(state, ctx) == 6
+    g = inner(state.g)
+    @test relative_error(map(a -> a .^ 2, g), reference("g2")) ≤ RTOL
+    for (key, A) in (("ggW", state.gW), ("ggS", state.gS), ("ggB", state.gB))
+        @test relative_error(map(.*, g, inner(A)), reference(key)) ≤ RTOL
+    end
+    # the terms of `M y` cancel, so round-off is measured against its largest entry
+    largest(A) = map(a -> fill(maximum(abs, a), size(a)), A)
+    S = volumes(ctx.grid, ni)
+    Mr = reference("Mr")
+    @test relative_error(apply_fsai!(ctx, state, map(.*, S, reference("r"))), Mr, largest(Mr)) ≤ RTOL
+    if haskey(data, "MAVx")
+        # `S A V` of the kernels, from the residual at `V` and at zero velocity
+        V = padded(reference("V"))
+        SAV = map((s, R0, R) -> s .* (R0 - R), S, outer_residual!(ctx, map(zero, V)), outer_residual!(ctx, V))
+        MAV = reference("MAV")
+        @test relative_error(apply_fsai!(ctx, state, SAV), MAV, largest(MAV)) ≤ RTOL
+    end
+    return nothing
+end
+
 function test_reference_case(data)
     ctx = reference_context(data)
     (; stokes, fields, dyrel) = ctx
@@ -202,10 +245,13 @@ function test_reference_case(data)
     @testset "operator, fused residual and update" begin
         @test maximum(operator_error(fused_residual!)) ≤ RTOL
     end
+    @testset "FSAI factor" test_fsai(ctx, data, reference)
     return nothing
 end
 
 @testset "Lean reference cases of the 3D DYREL operator" begin
+    # the global reductions of the FSAI build need MPI
+    JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
     cases = read_reference(joinpath(@__DIR__, "fixtures", "lean_operators_3D.tsv"))
     @test length(cases) == 14
     @testset "$name" for (name, data) in cases

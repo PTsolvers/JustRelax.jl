@@ -18,18 +18,19 @@ struct Jacobi <: AbstractPreconditioner end
 """
     FSAI()
 
-Factorized sparse approximate inverse of the 2D momentum operator, with a global pseudo-time step
-and restarted momentum. It couples each velocity node to its neighbors of the same component, and
+Factorized sparse approximate inverse of the momentum operator, with a global pseudo-time step and
+restarted momentum. It couples each velocity node to its neighbors of the same component, and
 usually takes fewer iterations than [`Jacobi`](@ref).
 
-It stores ten more face arrays and two viscosity copies. It works with
-[`solve_DYREL!`](@ref JustRelax.JustRelax2D.solve_DYREL!) and `solve_VariationalDYREL!` in 2D,
-on uniform and nonuniform grids, on periodic boundaries, and on several MPI ranks. Along a periodic
-direction the coupling wraps across the seam, and the grid needs at least 3 cells there. 3D grids, a
-periodic direction with fewer cells, and a free surface in `solve_DYREL!` throw an `ArgumentError`.
+It stores ten more face arrays in 2D and eighteen in 3D, and two viscosity copies. It works with
+[`solve_DYREL!`](@ref JustRelax.JustRelax2D.solve_DYREL!) and `solve_VariationalDYREL!` in 2D and
+3D, on uniform and nonuniform grids, on periodic boundaries, and on several MPI ranks. Along a
+periodic direction the coupling wraps across the seam, and the grid needs at least 3 cells there. A
+periodic direction with fewer cells and a free surface in `solve_DYREL!` throw an `ArgumentError`.
 
-The pseudo-time step relies on the bound 4 of the largest eigenvalue, which is proven for these cases,
-except for the horizontal part of the free-surface stabilization (see `verification/`).
+The pseudo-time step relies on the bound 4 in 2D and 6 in 3D of the largest eigenvalue, which is
+proven for these cases, except for the horizontal part of the free-surface stabilization (see
+`verification/`).
 """
 struct FSAI <: AbstractPreconditioner end
 
@@ -43,15 +44,16 @@ end
 AcceleratedIteration{T}() where {T} = AcceleratedIteration{T}(zero(T), zero(T), 0, T(Inf))
 
 # State of the FSAI preconditioner `M = GᵀG S`, with `S` the control volumes. Every array is shaped
-# like its velocity component: momentum row (i, j) is stored at (i + 1, j + 1). The outermost entries
-# hold rows of the neighboring rank; on the domain boundary they are zero, except in `W`, where they
-# are not used.
-struct FSAIState{A, T}
-    g::NTuple{2, A}        # diagonal of G
-    gW::NTuple{2, A}       # west neighbor
-    gS::NTuple{2, A}       # south neighbor
-    W::NTuple{2, A}        # G S R
-    R::NTuple{2, A}        # S R, with R the momentum residual
+# like its velocity component: momentum row (i, j[, k]) is stored at (i + 1, j + 1[, k + 1]). The
+# outermost entries hold rows of the neighboring rank; on the domain boundary they are zero, except in
+# `W`, where they are not used. `gB` is empty in 2D.
+struct FSAIState{N, A, B, T}
+    g::NTuple{N, A}        # diagonal of G
+    gW::NTuple{N, A}       # west neighbor
+    gS::NTuple{N, A}       # south neighbor
+    gB::B                  # bottom neighbor
+    W::NTuple{N, A}        # G S R
+    R::NTuple{N, A}        # S R, with R the momentum residual
     η_build::NTuple{2, A}  # center and vertex viscosities of the last build
     iteration::AcceleratedIteration{T}
 end

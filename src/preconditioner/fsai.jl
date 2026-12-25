@@ -8,21 +8,39 @@
 # Along a periodic axis the pattern wraps: the first row takes the last one as its west or south
 # neighbor, so that `G` is translation invariant.
 
-function preconditioner_state(::FSAI, ni::NTuple{2, Integer}, periodic)
+function preconditioner_state(::FSAI, ni::NTuple{N, Integer}, periodic) where {N}
     # with fewer cells the west and east neighbors of a row coincide, and the closed form is not the
     # FSAI row of the matrix
-    for d in 1:2
+    for d in 1:N
         periodic[d] && ni[d] < 3 && throw(ArgumentError("the `FSAI` preconditioner needs at least 3 cells along a periodic direction; direction $d has $(ni[d])"))
     end
-    nx, ny = ni
-    face_arrays() = (@zeros(nx + 1, ny + 2), @zeros(nx + 2, ny + 1))
-    η_build = (@zeros(nx, ny), @zeros(nx + 1, ny + 1))
+    face_arrays() = ntuple(d -> @zeros(ntuple(c -> ni[c] + 2 - (c == d), Val(N))...), Val(N))
+    η_build = (@zeros(ni...), @zeros((ni .+ 1)...))
     iteration = AcceleratedIteration{eltype(η_build[1])}()
-    return FSAIState(ntuple(_ -> face_arrays(), Val(5))..., η_build, iteration)
+    g, gW, gS, W, R = ntuple(_ -> face_arrays(), Val(5))
+    gB = N == 3 ? face_arrays() : ()
+    return FSAIState(g, gW, gS, gB, W, R, η_build, iteration)
 end
 
 preconditioner_name(::FSAIState) = "FSAI"
 rebuild_factor(::FSAIState) = 1.1
+
+function build!(state::FSAIState, ctx)
+    (; stokes) = ctx
+    η = (stokes.viscosity.η, stokes.viscosity.ηv)
+    momentum_diagonal!(ctx)
+    # `W` is free until the next update: it holds the diagonal S D, which a row next to a rank
+    # interface reads from the neighboring rank. An infinite diagonal removes a row and the couplings
+    # to it from the factor: prescribed velocities, eliminated rows and what lies outside the domain.
+    foreach(A -> fill!(A, Inf), state.W)
+    build_factor!(state, ctx)
+    # a global count of the owned rows, so that every rank throws
+    invalid = sum(A -> sum_mpi(x -> isfinite(x) ? 0 : 1, view(A, owned_ranges(A)...)), state.g)
+    iszero(invalid) || error("the FSAI factor of $invalid velocity rows has a pivot that is not positive. A free-surface stabilization or viscosity that is not finite and positive causes this, and so does a cut cell without a connection to the rest of the rock, where the momentum operator is singular; use `preconditioner = Jacobi()`")
+    update_halo_synced!(state.g..., state.gW..., state.gS..., state.gB...)
+    foreach(copyto!, state.η_build, η)
+    return fsai_bound(state)
+end
 
 # λmax(M A) ≤ 4 is a proven bound in 2D: `FSAIBound.eigenvalue_le_four` in verification/JustRelax/. It covers
 # variable viscosity and spacing, the penalty, free-slip, no-slip and prescribed velocities, rock
@@ -30,33 +48,25 @@ rebuild_factor(::FSAIState) = 1.1
 # diagonals and pivots. The horizontal part of the stabilization is not covered. On periodic axes
 # `FSAIBound3D.eigenvalue_le_four_planar` and `FSAIPeriodic.eigenvalue_le_four` give the same bound
 # for the wrapped pattern.
-function build!(state::FSAIState, ctx)
+fsai_bound(::FSAIState{2}) = 4
+
+# S D in `W`, then the factor
+function build_factor!(state::FSAIState{2}, ctx)
     (; stokes, ϕ, air_phase, dyrel, fields, rheology, phase_ratios, grid, dt, dirichlet) = ctx
-    (; g, gW, gS, W, η_build) = state
+    (; g, gW, gS, W) = state
     (; di) = grid
     ni = size(stokes.P)
-    η = (stokes.viscosity.η, stokes.viscosity.ηv)
-    momentum_diagonal!(ctx)
-    # `W` is free until the next update: it holds the diagonal S D, which a row next to a rank
-    # interface reads from the neighboring rank. An infinite diagonal removes a row and the couplings
-    # to it from the factor: prescribed velocities, eliminated rows and what lies outside the domain.
-    foreach(A -> fill!(A, Inf), W)
     nblocks, nthreads = thread_blocks(ni)
     @parallel (@idx ni) nblocks nthreads fsai_diagonal!(W, fields.D, fields.λmaxV, ϕ, di.center, di.vertex, dirichlet)
     update_halo_synced!(W...)
     @parallel (@idx ni) nblocks nthreads fsai_factor!(
-        g, gW, gS, W, η..., dyrel.γ_eff, ϕ, air_phase, di.center, di.vertex, di.velocity,
+        g, gW, gS, W, stokes.viscosity.η, stokes.viscosity.ηv, dyrel.γ_eff, ϕ, air_phase, di.center, di.vertex, di.velocity,
         phase_ratios.vertex, phase_ratios.center, rheology, dt, periodic_rows(fields.D, ni),
     )
-    # a global count of the owned rows, so that every rank throws
-    invalid = sum(A -> sum_mpi(x -> isfinite(x) ? 0 : 1, view(A, owned_ranges(A)...)), g)
-    iszero(invalid) || error("the FSAI factor of $invalid velocity rows has a pivot that is not positive. A free-surface stabilization or viscosity that is not finite and positive causes this, and so does a cut cell without a connection to the rest of the rock, where the momentum operator is singular; use `preconditioner = Jacobi()`")
-    update_halo_synced!(g..., gW..., gS...)
-    foreach(copyto!, η_build, η)
-    return 4
+    return nothing
 end
 
-function update!(state::FSAIState, V, dVdτ, m, β, dirichlet)
+function update!(state::FSAIState{2}, V, dVdτ, m, β, dirichlet)
     (; g, gW, gS, W, R) = state
     ni = size(state.η_build[1])
     periodic = periodic_rows(dVdτ, ni)
@@ -66,7 +76,7 @@ function update!(state::FSAIState, V, dVdτ, m, β, dirichlet)
 end
 
 # Periodic directions of momentum-row arrays shaped like the residuals: one row per cell
-periodic_rows(A, ni::NTuple{2, Integer}) = (size(A[1], 1) == ni[1], size(A[2], 2) == ni[2])
+periodic_rows(A, ni::NTuple{N, Integer}) where {N} = ntuple(d -> size(A[d], d) == ni[d], Val(N))
 
 # Storage index of the previous and next momentum row along an axis of `n` cells. On a periodic
 # axis the rows are stored at 2:n+1, and the first and the last are neighbors across the seam.

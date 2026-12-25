@@ -463,16 +463,21 @@ end
         @test DYREL(backend, (8, 8, 8)).preconditioner === Jacobi()
         dyrel = DYREL(backend, 8, 6; preconditioner = FSAI())
         state = dyrel.preconditioner
-        @test state isa JustRelax.FSAIState{typeof(dyrel.Dx), Float64}
+        @test state isa JustRelax.FSAIState{2, typeof(dyrel.Dx), Tuple{}, Float64}
         for A in (state.g, state.gW, state.gS, state.W, state.R)
             @test map(size, A) == ((9, 8), (10, 7))
         end
         @test map(size, state.η_build) == ((8, 6), (9, 7))
         @test DYREL(backend, (3, 3), (true, true); preconditioner = FSAI()).preconditioner isa JustRelax.FSAIState
+        state = DYREL(backend, (8, 6, 5); preconditioner = FSAI()).preconditioner
+        for A in (state.g, state.gW, state.gS, state.gB, state.W, state.R)
+            @test map(size, A) == ((9, 8, 7), (10, 7, 7), (10, 8, 6))
+        end
+        @test map(size, state.η_build) == ((8, 6, 5), (9, 7, 6))
     end
 
     @testset "rejections" begin
-        @test_throws ArgumentError("the `FSAI` preconditioner supports 2D grids only") DYREL(backend, (8, 8, 8); preconditioner = FSAI())
+        @test_throws ArgumentError("the `FSAI` preconditioner needs at least 3 cells along a periodic direction; direction 3 has 2") DYREL(backend, (8, 8, 2), (false, false, true); preconditioner = FSAI())
         for (ni, periodic, d) in (((2, 8), (true, false), 1), ((8, 2), (true, true), 2))
             @test_throws ArgumentError("the `FSAI` preconditioner needs at least 3 cells along a periodic direction; direction $d has 2") DYREL(backend, ni, periodic; preconditioner = FSAI())
         end

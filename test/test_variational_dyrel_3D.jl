@@ -53,12 +53,12 @@ end
 end
 
 
-function variational_setup3D(ni; G = 0.2, Kb = Inf, heterogeneous = false, plasticity = ())
+function variational_setup3D(ni; G = 0.2, Kb = Inf, heterogeneous = false, plasticity = (), ρ = (0.0, 0.0), g = 0.0)
     grid = Geometry(ni, (1.0, 1.3, 0.9))
     elasticity = ConstantElasticity(; G, Kb)
     rheology = (
         SetMaterialParams(;
-            Phase = 1, Density = ConstantDensity(; ρ = 0.0), Gravity = ConstantGravity(; g = 0.0),
+            Phase = 1, Density = ConstantDensity(; ρ = ρ[1]), Gravity = ConstantGravity(; g),
             CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), elasticity, plasticity...)), Elasticity = elasticity,
         ),
     )
@@ -66,7 +66,7 @@ function variational_setup3D(ni; G = 0.2, Kb = Inf, heterogeneous = false, plast
         elasticity2 = ConstantElasticity(; G = 5.0, Kb)
         rheology = (
             rheology..., SetMaterialParams(;
-                Phase = 2, Density = ConstantDensity(; ρ = 0.0), Gravity = ConstantGravity(; g = 0.0),
+                Phase = 2, Density = ConstantDensity(; ρ = ρ[2]), Gravity = ConstantGravity(; g),
                 CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), elasticity2)), Elasticity = elasticity2,
             ),
         )
@@ -184,6 +184,41 @@ end
         @test all(isfinite, Array(stokes.P))
         @test all(iszero, Array(stokes.P)[:, :, 7:end])
         @test maximum(abs, Array(stokes.V.Vz)) > 0
+    finally
+        finalize_global_grid(; finalize_MPI = false)
+    end
+end
+
+# Two densities below an embedded surface, with the free-surface stabilization
+@testset "Variational DYREL 3D, FSAI against Jacobi" begin
+    ni = (8, 8, 8)
+    igg = IGG(init_global_grid(ni...; init_MPI = !JustRelax.MPI.Initialized())...)
+    try
+        jacobi, fsai = map((Jacobi(), FSAI())) do preconditioner
+            grid, rheology, phases, stokes, ϕ, bcs = variational_setup3D(ni; Kb = 5.0, heterogeneous = true, ρ = (1.0, 2.0), g = 1.0)
+            for f in fieldnames(typeof(ϕ))
+                a = getfield(ϕ, f)
+                a[:, :, 7:end] .= 0.0
+                a[:, :, 6] .= 0.25
+            end
+            ρg = ntuple(_ -> @zeros(ni...), Val(3))
+            dt = 0.1
+            args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
+            dyrel = DYREL(backend, stokes, rheology, phases, ϕ, grid.di, dt; ϵ = 1.0e-8, preconditioner)
+            out = solve_VariationalDYREL!(
+                stokes, ρg, dyrel, bcs, phases, ϕ, rheology, args, grid, dt, igg;
+                free_surface = true, nout = 20, iterMax_DR = 5000, total_iterMax = 20_000,
+                linear_viscosity = true, verbose_PH = false, verbose_DR = false
+            )
+            (; out.iter, out.converged, V = map(Array, @velocity(stokes)), P = Array(stokes.P))
+        end
+        @test jacobi.converged && fsai.converged
+        scale = sum(V -> maximum(abs, V), jacobi.V)
+        for (a, b) in zip(jacobi.V, fsai.V)
+            @test maximum(abs, a - b) ≤ 1.0e-6 * scale
+        end
+        @test maximum(abs, jacobi.P - fsai.P) ≤ 1.0e-6 * maximum(abs, jacobi.P)
+        @info "iterations" jacobi.iter fsai.iter
     finally
         finalize_global_grid(; finalize_MPI = false)
     end

@@ -9,7 +9,8 @@ Reference data of the 3D DYREL kernels, evaluated with the definitions of `JustR
 The inputs come from the generator of `JustRelax/ReferenceInputs.lean`.
 -/
 
-open JustRelax.Reference3D JustRelax.ReferenceInputs
+open JustRelax.Reference3D JustRelax.ReferenceInputs JustRelax.Grid
+open JustRelax.Reference (velDist)
 
 abbrev Grid3 := Array (Array (Array Rat))
 
@@ -106,10 +107,13 @@ def emitCase (n : Nat × Nat × Nat) (name : String) (o : Options) : Gen (IO Uni
   let γs ← drawGrid nx ny nz (return 16 * (← drawViscosity))
   let rocks ← o.rock.mapM fun f => f nx ny nz
   let ρs ← drawGrid nx ny nz (if o.θdt = 0 then return 0 else return 64 * (1 + (← drawSigned)))
+  let (N, M, L) := (nx - 1, ny - 1, nz - 1)
   let us ← drawGrid (nx + 1) ny nz drawSigned
   let vs ← drawGrid nx (ny + 1) nz drawSigned
   let ws ← drawGrid nx ny (nz + 1) drawSigned
-  let (N, M, L) := (nx - 1, ny - 1, nz - 1)
+  let rs ← drawGrid N ny nz drawSigned
+  let ss ← drawGrid nx M nz drawSigned
+  let ts ← drawGrid nx ny L drawSigned
   let x : Nat → Rat := fun i => xs[i]!
   let y : Nat → Rat := fun i => ys[i]!
   let z : Nat → Rat := fun i => zs[i]!
@@ -132,6 +136,74 @@ def emitCase (n : Nat × Nat × Nat) (name : String) (o : Options) : Gen (IO Uni
     emit name s!"{key}x" <| gridText N ny nz fun k j l => if 0 < ϕ.fx (k + 1) j l then X k j l else 0
     emit name s!"{key}y" <| gridText nx M nz fun i m l => if 0 < ϕ.fy i (m + 1) l then Y i m l else 0
     emit name s!"{key}z" <| gridText nx ny L fun i j q => if 0 < ϕ.fz i j (q + 1) then Z i j q else 0
+  -- FSAI with the pattern {self, W, S, B}: component `c` and indices `i j l` of a momentum row
+  let rowSize : Nat → Nat × Nat × Nat
+    | 0 => (N, ny, nz)
+    | 1 => (nx, M, nz)
+    | _ => (nx, ny, L)
+  let inRows (c i j l : Nat) : Bool := let (p, q, r) := rowSize c; i < p && j < q && l < r
+  let rock : Nat → Nat → Nat → Nat → Bool
+    | 0, k, j, l => 0 < ϕ.fx (k + 1) j l
+    | 1, i, m, l => 0 < ϕ.fy i (m + 1) l
+    | _, i, j, q => 0 < ϕ.fz i j (q + 1)
+  let vol : Nat → Nat → Nat → Nat → Rat
+    | 0, i, j, l => cdist x i * width y j * width z l
+    | 1, i, j, l => width x i * cdist y j * width z l
+    | _, i, j, l => width x i * width y j * cdist z l
+  let diag : Nat → Nat → Nat → Nat → Rat
+    | 0, i, j, l => diagX x y z M L a i j l
+    | 1, i, j, l => diagY x y z N L a i j l
+    | _, i, j, l => diagZ x y z N M a i j l
+  let act (c i j l : Nat) : Bool := inRows c i j l && rock c i j l && 0 < diag c i j l
+  let SD (c i j l : Nat) : Rat := if act c i j l then vol c i j l * diag c i j l else 1
+  let normal (i j l : Nat) : Rat := a.g i j l + 4 / 3 * a.e i j l
+  -- the term of the diagonal for the lower neighbor along axis `d`, times the control volume
+  let low : Nat → Nat → Nat → Nat → Nat → Rat
+    | 0, 0, i, j, l => normal i j l * width y j * width z l / width x i
+    | 0, 1, i, j, l => a.hxy (i + 1) j l * cdist x i * width z l / velDist y M j
+    | 0, _, i, j, l => a.hxz (i + 1) j l * cdist x i * width y j / velDist z L l
+    | 1, 0, i, j, l => a.hxy i (j + 1) l * cdist y j * width z l / velDist x N i
+    | 1, 1, i, j, l => normal i j l * width x i * width z l / width y j
+    | 1, _, i, j, l => a.hyz i (j + 1) l * width x i * cdist y j / velDist z L l
+    | _, 0, i, j, l => a.hxz i j (l + 1) * width y j * cdist z l / velDist x N i
+    | _, 1, i, j, l => a.hyz i j (l + 1) * width x i * cdist z l / velDist y M j
+    | _, _, i, j, l => normal i j l * width x i * width y j / width z l
+  let lower : Nat → Nat → Nat → Nat → Option (Nat × Nat × Nat)
+    | 0, i, j, l => if 0 < i then some (i - 1, j, l) else none
+    | 1, i, j, l => if 0 < j then some (i, j - 1, l) else none
+    | _, i, j, l => if 0 < l then some (i, j, l - 1) else none
+  let upper : Nat → Nat → Nat → Nat → Nat × Nat × Nat
+    | 0, i, j, l => (i + 1, j, l)
+    | 1, i, j, l => (i, j + 1, l)
+    | _, i, j, l => (i, j, l + 1)
+  -- `G` has `g` on the diagonal and `f g` at the lower neighbors
+  let f (c d i j l : Nat) : Rat := match lower d i j l with
+    | some (p, q, r) => if act c i j l && act c p q r then low c d i j l / SD c p q r else 0
+    | none => 0
+  let pivot (c i j l : Nat) : Rat := SD c i j l - (List.range 3).foldl (fun s d => s + low c d i j l * f c d i j l) 0
+  let g2 (c i j l : Nat) : Rat := if act c i j l then 1 / pivot c i j l else 0
+  let tables (F : Nat → Nat → Nat → Nat → Rat) : Array Grid3 :=
+    #[0, 1, 2].map fun c => let (p, q, r) := rowSize c; gridOf p q r (F c)
+  -- `M y = Σ_r g_r² (v_r · y) v_r`, with `v_r` the row of `G` over `g_r`
+  let applyM (y : Array Grid3) : Array Grid3 :=
+    let yv (c : Nat) (n : Option (Nat × Nat × Nat)) : Rat := match n with
+      | some (p, q, r) => at3 y[c]! p q r
+      | none => 0
+    let w := tables fun c i j l =>
+      g2 c i j l * (at3 y[c]! i j l + (List.range 3).foldl (fun s d => s + f c d i j l * yv c (lower d i j l)) 0)
+    tables fun c i j l => at3 w[c]! i j l + (List.range 3).foldl (fun s d =>
+      let (p, q, r) := upper d i j l; s + f c d p q r * at3 w[c]! p q r) 0
+  let F := tables fun c i j l => if act c i j l then pivot c i j l else 1
+  let positive := (List.range 3).all fun c => let (p, q, r) := rowSize c
+    (List.range p).all fun i => (List.range q).all fun j => (List.range r).all fun l => 0 < at3 F[c]! i j l
+  let rTab : Array Grid3 := #[gridOf N ny nz (at3 rs), gridOf nx M nz (at3 ss), gridOf nx ny L (at3 ts)]
+  let Mr := applyM (tables fun c i j l => vol c i j l * at3 rTab[c]! i j l)
+  let AVrow : Nat → Nat → Nat → Nat → Rat
+    | 0, k, j, l => rowX x y z N M L lo hi a u v w k j l
+    | 1, i, m, l => rowY x y z N M L lo hi a u v w i m l
+    | _, i, j, q => rowZ x y z N M L lo hi a u v w i j q
+  let MAV := applyM (tables fun c i j l => if rock c i j l then vol c i j l * AVrow c i j l else 0)
+  let table3 (key : String) (T : Array Grid3) := emitRows key (at3 T[0]!) (at3 T[1]!) (at3 T[2]!)
   return do
     emit name "x" (listText xs.toList)
     emit name "y" (listText ys.toList)
@@ -158,6 +230,19 @@ def emitCase (n : Nat × Nat × Nat) (name : String) (o : Options) : Gen (IO Uni
     emitRows "V" (fun k j l => u (k + 1) j l) (fun i m l => v i (m + 1) l) fun i j q => w i j (q + 1)
     emitRows "AV" (rowX x y z N M L lo hi a u v w) (rowY x y z N M L lo hi a u v w) fun i j q =>
       rowZ x y z N M L lo hi a u v w i j q - advection x y N M u v o.θdt ρ i j q
+    -- a pivot that is not positive marks a singular operator, which has no FSAI factor
+    if positive then
+      table3 "g2" (tables g2)
+      table3 "ggW" (tables fun c i j l => f c 0 i j l * g2 c i j l)
+      table3 "ggS" (tables fun c i j l => f c 1 i j l * g2 c i j l)
+      table3 "ggB" (tables fun c i j l => f c 2 i j l * g2 c i j l)
+      table3 "r" rTab
+      table3 "Mr" Mr
+      -- the horizontal free-surface term is not part of `S A`
+      if o.θdt = 0 then
+        table3 "MAV" MAV
+    else
+      emit name "singular" "1/1"
 
 def main : IO Unit := do
   IO.println "# Generated by verification/ExportOperators3D.lean."
@@ -165,5 +250,7 @@ def main : IO Unit := do
   IO.println "# ghosts: ghost over first interior velocity at the west, east, south, north, bottom and top wall, 1 free slip, -1 no slip."
   IO.println "# Suffixes x, y and z: rows of Vx, Vy and Vz at the interior velocity nodes, 0 where the velocity is eliminated."
   IO.println "# D: diagonal, C: sum of the absolute entries as the solver estimates it, AV: operator applied to V."
+  IO.println "# g2, ggW, ggS, ggB: g², g·gW, g·gS, g·gB of the FSAI factor. Mr = GᵀG S r, MAV = GᵀG S A V."
+  IO.println "# singular: a pivot of the FSAI factor is not positive, and the case has no factor."
   for ((n, name, o), k) in cases.zipIdx do
     ((emitCase n name o).run (301 + k)).1

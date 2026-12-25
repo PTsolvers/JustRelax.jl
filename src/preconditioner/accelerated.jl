@@ -19,7 +19,6 @@ const MOMENTUM_GROWTH_LIMIT = 2.0^2
 
 # Constructor option -> state stored in `DYREL`
 preconditioner_state(::Jacobi, ni, periodic) = Jacobi()
-preconditioner_state(::FSAI, ::NTuple{3, Integer}, periodic) = throw(ArgumentError("the `FSAI` preconditioner supports 2D grids only"))
 
 # Rejects unsupported problems. The solvers call it before they change any field. A free surface needs
 # the `RockRatio` of the variational solver, which passes no `free_surface`.
@@ -54,6 +53,7 @@ end
 
 # Blocks of 256 threads: kernels that read the material model exceed the GPU limit for larger ones
 thread_blocks(ni::NTuple{2, Integer}) = (cld(ni[1], 32), cld(ni[2], 8), 1), (32, 8, 1)
+thread_blocks(ni::NTuple{3, Integer}) = cld.(ni, (32, 4, 1)), (32, 4, 1)
 
 function setup!(state, ctx)
     (; stokes, timer) = ctx

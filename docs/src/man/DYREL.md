@@ -56,17 +56,36 @@ where $\varepsilon_m$ is the machine epsilon, $\Delta x_{\min}$ the smallest gri
 \max\bigl(e_{v_1}, \dots, e_{v_d},\ e_P,\ e_\eta\bigr) < \epsilon .
 ```
 
-The `global_penalty` constructor keyword selects how DYREL scales its numerical
-pressure penalty. It defaults to `true`, using mean finite viscosity across the
-domain (and MPI ranks when MPI is initialized). Set `global_penalty = false` to
-scale the penalty with local viscosity:
+The solver couples pressure and velocity through a penalty $\gamma_\mathrm{eff}$, the harmonic combination of
+$K\,\Delta t$ and the numerical penalty $\gamma_\mathrm{num} = \gamma_\mathrm{fact}\,\eta_\gamma$. The `penalty`
+keyword of the constructor selects the viscosity $\eta_\gamma$. It changes the number of iterations, and the converged
+solution stays the same within the tolerance:
 
 ```julia
-dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; global_penalty = false)
+dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; penalty = GlobalPenalty())
 ```
 
-This switch applies to standard and variational DYREL. In the variational solver,
-the rock-fraction correction remains applied to the penalty in both modes.
+| `penalty` | $\eta_\gamma$ of a cell | When to use |
+|---|---|---|
+| `GlobalPenalty()` | $A$ | a sharp viscosity jump encloses a region, such as a stiff or weak inclusion |
+| `LocalPenalty()` | $\eta$ | the viscosity varies smoothly or is nonlinear, or a jump crosses the whole domain |
+| `BoundedPenalty()` (default) | $\min(A, \max(30\,\eta_\mathrm{loc}, 10\,H))$ | all other models, in particular when the better of the two is unknown |
+
+$A$ and $H$ are the arithmetic and harmonic means of the finite cell viscosities of the domain, on all MPI ranks.
+$\eta_\mathrm{loc}$ is the largest viscosity of the cell and its four vertices in 2D, and the cell viscosity in 3D. A cell of
+infinite viscosity uses $A$ in every mode. The choice makes no difference where $K\,\Delta t \ll \gamma_\mathrm{num}$.
+
+A mismatched mode can be expensive: with a 1000 times weaker inclusion on 32 × 32 cells and `Jacobi()`, the global,
+local and bounded modes take 3620, 30540 and 2320 iterations. With a viscosity jump of 1000 across the domain they take
+3560, 800 and 1420, so `BoundedPenalty()` is not always the fastest.
+
+The factors 30 and 10 are tuned on 2D CPU models. `BoundedPenalty()` accepts refined grids and periodic boundaries, but
+its iteration counts are not validated there. $A$ and $H$ count every cell once, whatever its size, so refining a region
+gives its viscosity more weight.
+
+The modes apply to standard and variational DYREL. In the variational solver, the rock-fraction correction applies to
+the penalty in every mode, and `BoundedPenalty()` leaves the void out of $\eta_\mathrm{loc}$, $A$ and $H$.
+`global_penalty = true` and `global_penalty = false` select `GlobalPenalty()` and `LocalPenalty()`.
 
 > [!NOTE]
 > Note that the `DYREL` arrays need the effective viscosity of the model, so

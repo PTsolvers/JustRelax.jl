@@ -115,7 +115,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
         @test wrapped.di.velocity[2][1][[1, end]] ≈ fill(wrapped.di.center[1][end], 2)
     end
 
-    @testset "shift invariance across the seam, $(stretched ? "stretched" : "uniform") grid" for stretched in (false, true)
+    @testset "shift invariance across the seam, $(stretched ? "stretched" : "uniform") grid, $penalty" for stretched in (false, true), penalty in (GlobalPenalty(), BoundedPenalty())
         # A material field that varies in x, translated by `m` cells, must translate the solution
         # by `m` cells. Any stencil that special-cases the seam instead of wrapping breaks this.
         # On the stretched grid the cell widths are translated with the material, so the seam
@@ -158,7 +158,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
 
             ρg = @zeros(ni...), @zeros(ni...)
             dyrel = JustRelax2D.DYREL(
-                backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-10, CFL = 0.99
+                backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-10, CFL = 0.99, penalty
             )
             solve_DYREL!(
                 stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg;

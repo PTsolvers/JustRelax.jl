@@ -526,6 +526,44 @@ end
         @test iszero(out[17])
     end
 
+    @testset "bounded penalty" begin
+        γfact, Kb = 7.0, 100.0
+        el = ConstantElasticity(; G = 1.0, Kb)
+        rheology = (SetMaterialParams(; Phase = 1, Density = ConstantDensity(; ρ = 0.0), CompositeRheology = CompositeRheology((LinearViscous(; η = 1.0), el)), Elasticity = el),)
+        phase_ratios = PhaseRatios(backend_JP, 1, ni)
+        @parallel (@idx ni) _init_single_phase_3D!(phase_ratios.center)
+        # `η_loc` is the cell viscosity: the vertex viscosities of the containers stay unset
+        function expected(η, rock)
+            finite = η[rock .& isfinite.(η)]
+            A, H = sum(finite) / length(finite), length(finite) / sum(inv, finite)
+            γ_num = @. γfact * min(A, max(30 * η, 10 * H))
+            return @. γ_num * Kb * dt / (γ_num + Kb * dt)
+        end
+        η = reshape(10.0 .^ range(-3, 3; length = prod(ni)), ni)
+        η[2, 2, 2] = Inf
+        stokes = StokesArrays(backend, ni)
+        stokes.viscosity.η .= PTArray(backend)(η)
+        dyrel = DYREL(backend, ni; γfact, penalty = BoundedPenalty())
+        JR3K.compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, γfact, dt)
+        @test Array(dyrel.γ_eff) ≈ expected(η, trues(ni)) rtol = 1.0e-13
+
+        # the top layer of cells is void, and the one below is cut
+        ϕ = RockRatio(backend, ni)
+        nz = ni[3]
+        for A in (ϕ.center, ϕ.Vx, ϕ.Vy, ϕ.Vz)
+            A[:, :, 1:nz] .= 1.0
+            A === ϕ.Vz || (A[:, :, nz:nz] .= 0.0)
+        end
+        ϕ.center[:, :, (nz - 1):(nz - 1)] .= 0.5
+        JR3K.compute_bulk_viscosity_and_penalty!(dyrel, stokes, rheology, phase_ratios, ϕ, γfact, dt, 0)
+        center = Array(ϕ.center)
+        rock = center .> 0
+        γ = Array(dyrel.γ_eff)
+        @test count(!, rock) == ni[1] * ni[2]
+        @test all(iszero, γ[.!rock])
+        @test (γ .* center)[rock] ≈ expected(η, rock)[rock] rtol = 1.0e-13
+    end
+
     @testset "Gershgorin shear staggering G=$G, stretched=$stretched" for G in (Inf, 0.2, 5.0), stretched in (false, true)
         η_host = [10.0^mod(i + 2j + 3k, 4) for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]
         γ_host = [isodd(i + j + k) ? 0.01 : 1000.0 for i in 1:ni[1], j in 1:ni[2], k in 1:ni[3]]

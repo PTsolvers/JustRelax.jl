@@ -29,7 +29,7 @@ contrasts increase $\kappa$, and a better $M$ lowers it.
 
 ![Two rows of tick marks on a logarithmic eigenvalue axis. With Jacobi the eigenvalues span 6.2e-5 to 3.8, with FSAI 1.6e-4 to 3.1. A dashed line marks the bound 4 to the right of both](../assets/preconditioner_spectrum.svg)
 
-*Computed eigenvalues of $M A$ for the SolVi benchmark on 32 × 32 cells, a circular inclusion 1000 times weaker than its surroundings. Both spectra stay below the bound 4. FSAI raises the smallest eigenvalue, and $\kappa$ falls from 62,000 to 19,000.*
+*Computed eigenvalues of $M A$ for the SolVi benchmark on 32 × 32 cells, a circular inclusion 1000 times weaker than its surroundings, with `GlobalPenalty()`. Both spectra stay below the bound 4. FSAI raises the smallest eigenvalue, and $\kappa$ falls from 62,000 to 19,000.*
 
 ## Jacobi
 
@@ -120,15 +120,16 @@ on the number of ranks, up to round-off.
 ## Which one to use
 
 Keep `Jacobi()` for 3D models, periodic boundaries, and a free surface in `solve_DYREL!`. For
-other 2D models, try `FSAI()`. On 32 × 32 cells the solvers take these iterations:
+other 2D models, try `FSAI()`. On 32 × 32 cells and with the default penalty, the solvers take
+these iterations:
 
 | Setup | `Jacobi()` | `FSAI()` | Change |
 |:---|---:|---:|---:|
-| SolCx | 3000 | 2600 | −13 % |
-| SolVi | 2500 | 1800 | −28 % |
+| SolCx | 2700 | 1100 | −59 % |
+| SolVi | 2800 | 1700 | −39 % |
 | Shear band, 10 steps | 19650 | 14200 | −28 % |
-| Free surface, linear, 2 steps | 4020 | 2080 | −48 % |
-| Free surface, power law, 2 steps | 3080 | 1560 | −49 % |
+| Free surface, linear, 2 steps | 3700 | 2000 | −46 % |
+| Free surface, power law, 2 steps | 3220 | 1600 | −50 % |
 
 An iteration with `FSAI()` costs more, so compare run times on your own model and hardware
 before a long run.

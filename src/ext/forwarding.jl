@@ -24,6 +24,11 @@ end
 # The methods below keep explicit signatures: a vararg method would be ambiguous with the
 # generic methods of `JR`.
 
+# Boundary conditions applied to bare arrays
+JR.flow_bcs!(bcs::JustRelax.AbstractFlowBoundaryConditions, Vx::DeviceArray, V::Vararg{DeviceArray, N}) where {N} =
+    flow_bcs!(bcs, Vx, V...)
+JR.thermal_bcs!(T::DeviceArray, bcs::JustRelax.TemperatureBoundaryConditions) = thermal_bcs!(T, bcs)
+
 JR.accumulate_tensor!(trait::ModuleTrait, II, A::JustRelax.SymmetricTensor, dt) =
     accumulate_tensor!(trait, II, A, dt)
 

@@ -28,6 +28,24 @@ wrapped_values(A, n, normal) = map(I -> A[ntuple(a -> wrapped(I[a], n, normal[a]
 mirrored_values(A, normal) = map(I -> A[ntuple(a -> normal[a] ? I[a] : clamp(I[a], 2, size(A, a) - 1), ndims(A))...], CartesianIndices(A))
 
 @testset "Boundary Conditions 3D" begin
+    @testset "bare arrays run on their own backend" begin
+        n = 5
+        on = (left = true, right = true, front = true, back = true, top = true, bot = true)
+        off = map(!, on)
+        V0 = rand(n + 1, n + 2, n + 2), rand(n + 2, n + 1, n + 2), rand(n + 2, n + 2, n + 1)
+        V = map(PTArray(backend), V0)
+        bcs = VelocityBoundaryConditions(; no_slip = off, free_slip = on)
+        flow_bcs!(bcs, V...)
+        flow_bcs!(bcs, V0...)
+        @test Array.(V) == V0
+        T0 = rand(n + 2, n + 2, n + 2)
+        T = PTArray(backend)(T0)
+        bcs = TemperatureBoundaryConditions(; no_flux = on)
+        thermal_bcs!(T, bcs)
+        thermal_bcs!(T0, bcs)
+        @test Array(T) == T0
+    end
+
     @testset "TemperatureBoundaryConditions" begin
         thermal_bc = TemperatureBoundaryConditions(
             no_flux = (left = false, right = false, top = false, bot = false),

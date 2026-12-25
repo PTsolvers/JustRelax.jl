@@ -245,6 +245,16 @@ CPU rank, with a convergence check every 20 iterations:
 | | 128 × 64 | 8400 | 3440 | 2.4 |
 | | 256 × 128 | 19580 | 3980 | 4.9 |
 
+With periodic boundaries the counts of `BPX()` also stay flat as the grid is refined. Simple shear on a grid
+periodic along x, with a viscosity ratio of 100 along that direction, takes these iterations in `solve_DYREL!`
+with the default penalty:
+
+| Cells | `Jacobi()` | `FSAI()` | `BPX()` |
+|:---|---:|---:|---:|
+| 32 × 32 | 7750 | 4850 | 2500 |
+| 64 × 64 | 13800 | 7800 | 2450 |
+| 128 × 128 | 24600 | 13400 | 2600 |
+
 `BPX()` gains less, or nothing, in two situations:
 
 - **Small grids.** On 64 × 64 cells or fewer, the saved iterations can be too few to pay for the

@@ -180,6 +180,8 @@ The loop is two-level: an outer Powell–Hestenes loop on the pressure/plastic m
 loop on velocity (`iterMax_DR`, `λ_relaxation_DR`, `rel_drop`), with `total_iterMax`
 bounding the sum. `verbose_PH` and `verbose_DR` control the two progress streams
 separately. `linear_viscosity = true` skips the non-linear viscosity update.
+With `free_surface ≠ 0` each PH pass ends with a secant shift of the mean pressure
+(`correct_pressure_mean!`), because the stabilization makes the constant pressure mode slow.
 Each solve allocates the trial-stress scratch arrays once (`trial_buffers(stokes)`).
 
 ## `heatdiffusion_PT!` — pseudo-transient thermal diffusion

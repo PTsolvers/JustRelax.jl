@@ -104,7 +104,8 @@ function extended_velocity(igg, grid, ϕ, ni)
     return faces(stokes)
 end
 
-# A fixed number of iterations of `solver`, so that both runs stop at the same state
+# A fixed number of iterations of `solver`, so that both runs stop at the same state. Four PH
+# passes, so that the free-surface runs also apply the secant correction of the mean pressure.
 function solved_fields(solver, free_surface, niter)
     return function (igg, grid, ϕ, ni)
         phases = PhaseRatios(backend_JP, 2, ni)
@@ -118,7 +119,7 @@ function solved_fields(solver, free_surface, niter)
         stokes, dt = StokesArrays(backend, ni), 10.0
         ρg = @zeros(ni...), @zeros(ni...)
         args = (; T = @zeros(ni .+ 2...), P = stokes.P, dt)
-        dr = (; free_surface, iterMax_PH = 2, iterMax_DR = niter ÷ 2 - 1, nout = 10, verbose_PH = false, verbose_DR = false)
+        dr = (; free_surface, iterMax_PH = 4, iterMax_DR = niter ÷ 4 - 1, nout = 10, verbose_PH = false, verbose_DR = false)
         if solver == :solve_DYREL!
             compute_ρg!(ρg, phases, rheology, args)
             compute_viscosity!(stokes, phases, args, rheology, (-Inf, Inf))
@@ -142,7 +143,7 @@ const nprocs = MPI.Comm_size(MPI.COMM_WORLD)
             @test maximum(rank_mismatch(extended_velocity, dims, H)) < 1.0e-12
         end
         @testset "$solver, free_surface = $free_surface, H = $H" for solver in (:solve_DYREL!, :solve_VariationalDYREL!), (free_surface, H) in ((false, 0.5), (true, 0.5), (true, 0.7031))
-            @test maximum(@suppress rank_mismatch(solved_fields(solver, free_surface, 40), dims, H)) < 1.0e-10
+            @test maximum(@suppress rank_mismatch(solved_fields(solver, free_surface, 80), dims, H)) < 1.0e-10
         end
     end
 end

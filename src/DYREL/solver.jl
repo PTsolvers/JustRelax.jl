@@ -217,6 +217,7 @@ function _solve_DYREL!(
     P_trial = trial_pressure_buffer(stokes.P, rheology)
     anderson = iszero(anderson_PH) ? nothing : anderson_history(stokes.P, anderson_PH)
     itAA, err_PH_prev = 0, Inf
+    pressure_mean = pressure_mean_secant(free_surface, stokes.P)
 
     # recompute all the DYREL variables
     if update_material
@@ -391,6 +392,7 @@ function _solve_DYREL!(
                 @timed_section timer "pressure update" begin
                     # update pressure
                     compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, _di, ni, dt, false; args...)
+                    means = pressure_means(pressure_mean, stokes.P, stokes.R.RP, weightRP, one(eltype(stokes.P)))
                     isnothing(anderson) || copyto!(anderson.f, stokes.P)
                     @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
                     # In a closed domain the momentum equations see only ∇P, so the update above relaxes
@@ -405,6 +407,7 @@ function _solve_DYREL!(
                         @. stokes.P -= anderson.f
                         anderson_pressure_update!(stokes.P, anderson, itAA)
                     end
+                    correct_pressure_mean!(pressure_mean, means, stokes.P, weightRP, one(eltype(stokes.P)), true, lx / Vspan, ϵ)
                 end
             end
         end
@@ -582,6 +585,53 @@ end
 # residual the inner solve measures. The floor `ϵ` keeps an identically zero momentum residual
 # (boundary-driven flow) from setting a zero tolerance and running to `iterMax_DR`.
 dyrel_inner_tolerance(errV, rel_drop, ϵ) = max(maximum(errV) * rel_drop, ϵ)
+
+# Secant correction of the mean pressure under the free-surface stabilization. The stabilization
+# resists a uniform uplift of the free surface with a stiffness proportional to θΔt and the density
+# jump, so the constant pressure mode, which drives that uplift, changes the divergence little and
+# the plain update relaxes it slowly. Each pass, a secant on the last two pairs of weighted means
+# (P̄, R̄) of the pressure and of its residual shifts the pressure uniformly toward R̄ = 0. The state
+# is `nothing` without the stabilization, which leaves every other solve untouched.
+function pressure_mean_secant(free_surface, P)
+    return iszero(free_surface) ? nothing : (P̄ = Ref(convert(eltype(P), NaN)), R̄ = Ref(convert(eltype(P), NaN)))
+end
+
+# Means over the cells in `weight`, each weighted by `fraction` (the rock fraction, or one): the
+# pressure P̄, the residual R̄, and the share |R̄| / rms(RP) the constant mode takes of the residual.
+pressure_means(::Nothing, P, RP, weight, fraction) = nothing
+function pressure_means(::NamedTuple, P, RP, weight, fraction)
+    T = eltype(P)
+    W = sum_mpi((w, f) -> w ? T(f) : zero(T), weight, fraction)
+    P̄ = sum_mpi((w, f, p) -> w ? f * p : zero(T), weight, fraction, P) / W
+    R̄ = sum_mpi((w, f, r) -> w ? f * r : zero(T), weight, fraction, RP) / W
+    R² = sum_mpi((w, f, r) -> w ? f * abs2(r) : zero(T), weight, fraction, RP) / W
+    return (; P̄, R̄, share = iszero(R²) ? zero(T) : abs(R̄) / sqrt(R²), W)
+end
+
+# Shift of the pressure in `mask` after the pass update. `means` are those measured before the
+# update; `scale` turns R̄ into the units of the PH error, so |R̄|·scale < ϵ needs no correction.
+correct_pressure_mean!(::Nothing, means, P, weight, fraction, mask, scale, ϵ) = nothing
+function correct_pressure_mean!(secant::NamedTuple, means, P, weight, fraction, mask, scale, ϵ)
+    T = eltype(P)
+    (; P̄, R̄, share, W) = means
+    P̄_prev, R̄_prev = secant.P̄[], secant.R̄[]
+    secant.P̄[], secant.R̄[] = P̄, R̄
+    isnan(R̄_prev) && return nothing
+    abs(R̄) * scale < ϵ / 10 && return nothing
+    # Shift only while the constant mode carries most of the residual (|R̄| ≥ 0.7 rms(RP)). With a
+    # smaller share, typical of compressible-elastic states, the mean is not the slow mode, and
+    # shifting it perturbs the pass without shortening the solve.
+    share < 0.7 && return nothing
+    ΔR̄, ΔP̄ = R̄ - R̄_prev, P̄ - P̄_prev
+    (iszero(ΔP̄) || abs(ΔR̄) ≤ sqrt(eps(T)) * abs(R̄)) && return nothing
+    P̄_now = sum_mpi((w, f, p) -> w ? f * p : zero(T), weight, fraction, P) / W
+    δ = P̄ - R̄ * ΔP̄ / ΔR̄ - P̄_now
+    # A secant across a nearly flat R̄ extrapolates far; the shift stays within 10 mean-pressure steps.
+    bound = 10 * max(abs(ΔP̄), abs(P̄_now - P̄))
+    δ = clamp(δ, -bound, bound)
+    @. P += ifelse(mask, δ, zero(T))
+    return nothing
+end
 
 @inline volumetric_compliance(ηb) = ηb > 0 ? inv(ηb) : zero(ηb)
 

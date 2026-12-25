@@ -135,6 +135,7 @@ function _solve_VariationalDYREL!(
     stress_buffers = N == 3 ? stress_pass_buffers(stokes, phase_ratios) : nothing
     anderson = iszero(anderson_PH) ? nothing : anderson_history(stokes.P, anderson_PH, maskP)
     itAA, err_PH_prev = 0, Inf
+    pressure_mean = pressure_mean_secant(free_surface, stokes.P)
     volumetric_mode = volumetric_mode_closed(ϕ)
 
     ρg_fs = surface_buoyancy(ρg)
@@ -335,6 +336,7 @@ function _solve_VariationalDYREL!(
                     # update pressure — refresh RP from the final velocity first (do_strain_rate = false leaves
                     # the strain-rate arrays untouched), otherwise the pressure correction lags one velocity update
                     compute_∇V_strain_rate_RP!(stokes, dyrel, rheology, phase_ratios, ϕ, _di, ni, dt, false; args..., air_phase)
+                    means = pressure_means(pressure_mean, stokes.P, stokes.R.RP, maskPi, ϕ.center)
                     isnothing(anderson) || copyto!(anderson.f, stokes.P)
                     @. stokes.P += pressure_relaxation * dyrel.γ_eff * stokes.R.RP
                     # The uniform volumetric mode is fitted to what the local update above left behind, so RP
@@ -351,6 +353,7 @@ function _solve_VariationalDYREL!(
                         @. stokes.P -= anderson.f
                         anderson_pressure_update!(stokes.P, anderson, itAA)
                     end
+                    correct_pressure_mean!(pressure_mean, means, stokes.P, maskPi, ϕ.center, maskP, lx / Vspan, ϵ)
                     N == 3 && update_halo_synced!(stokes.P)
                 end
             end

@@ -157,8 +157,8 @@ dyrel = DYREL(backend, stokes, rheology, phase_ratios, di, dt; preconditioner = 
 
 [Preconditioners](@ref) explains `Jacobi()`, `FSAI()` and `BPX()`, when to use which, and what each supports.
 `BPX()` adds corrections from coarser grids, which removes slow long-wavelength errors. It supports the
-same problems as `FSAI()`; on several MPI ranks it also needs suitable local grid sizes. With the
-free-surface stabilization, `BPX()` stops with an error if the time step is too large.
+same problems as `FSAI()`, in 2D and 3D, except periodic boundaries on several MPI ranks. On several ranks it
+also needs suitable local grid sizes. With the free-surface stabilization, `BPX()` stops with an error if the time step is too large.
 
 With any preconditioner, the solver stops with an error if the momentum error exceeds 1000
 times its smallest value in the same velocity solve. Then use a smaller `CFL`, a smaller time

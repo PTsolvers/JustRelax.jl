@@ -6,12 +6,13 @@ function reference_value(q)
     return Float64(parse(BigInt, n) // parse(BigInt, d))
 end
 
-# case => (quantity => values)
-function read_reference(file)
+# case => (quantity => values), for the cases whose name satisfies `keep`
+function read_reference(file; keep = Returns(true))
     cases = Pair{String, Dict{String, Vector{Float64}}}[]
     for line in eachline(file)
         startswith(line, '#') && continue
         name, key, list = split(line, '\t')
+        keep(name) || continue
         isempty(cases) || first(last(cases)) == name || @assert all(c -> first(c) != name, cases)
         (isempty(cases) || first(last(cases)) != name) && push!(cases, name => Dict{String, Vector{Float64}}())
         last(last(cases))[key] = map(reference_value, split(list, ','))

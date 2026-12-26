@@ -138,6 +138,7 @@ include("DYREL/Gershgorin_VS.jl")
 include("preconditioner/jacobi.jl")
 include("preconditioner/accelerated.jl")
 include("preconditioner/fsai.jl")
+include("preconditioner/bpx.jl")
 
 # thermal diffusion
 

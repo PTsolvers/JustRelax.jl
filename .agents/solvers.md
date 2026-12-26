@@ -171,9 +171,24 @@ field. `λmax ≤ 4` is proven in 2D (`verification/JustRelax/FSAIBound.lean`, a
 for the horizontal free-surface stabilization, and
 convergence of the restarted momentum is not.
 
-With either preconditioner, `lowest_error` stops both solvers with an error when the momentum error
+With any preconditioner, `lowest_error` stops both solvers with an error when the momentum error
 at a check exceeds `RESIDUAL_GROWTH_LIMIT` times its smallest value in the same velocity solve. It
 uses the reduced error of the check, so every rank stops at the same iteration.
+
+`BPX()` runs the same iteration with `M = Jacobi + Σ P_ℓ C_ℓ P_ℓᵀ` (`src/preconditioner/bpx.jl`): linear
+interpolation, its exact transpose as restriction, and rediscretized coarse diagonals that are at least
+1.25 times the Galerkin diagonal, which keeps `λmax` below 9 in the tests, viscosity jumps included. Coarse rows between two void cells get no
+correction, because the coarse coefficients miss the stiffness their interpolation reaches. All stencils are
+products of 1D tables computed on the host, which hold walls, spacing and the merged last cell of odd
+grids. `λmax` comes from ten Lanczos steps at each build (viscosity change 1.5×); `limit_step!` shrinks the
+step until then. With a free surface, `add_surface_shift!` adds a bound of the eigenvalue shift by the horizontal
+stabilization and errors where it exceeds `SURFACE_SHIFT_LIMIT` times the estimate. The 3D form (`bpx3D.jl`) stores no edge viscosity: the coarse diagonals take the harmonic mean of the four
+cells around an edge, from cell arrays with two extra layers per side. Along a periodic axis
+(one rank only) the tables wrap, the seam is the last face of every grid, and coarsening needs an even cell count. On several ranks each level is a
+global grid of its own; the local tables are slices of the global ones, and `set_table!` errors when a stencil reads an
+entry that neither the rank nor the exchange supplies. `restrict_residual!` exchanges once per level, and the
+interpolation covers the halo. `coarse_sizes` sets the depth from the local size, so rank-count comparisons
+need equal `nlevels`. Gathering the small levels on all ranks would remove their exchanges; it is not implemented.
 
 The loop is two-level: an outer Powell–Hestenes loop on the pressure/plastic multiplier
 (`iterMax_PH`, `λ_relaxation_PH`, `pressure_relaxation`) around an inner dynamic-relaxation

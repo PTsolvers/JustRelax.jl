@@ -182,7 +182,8 @@ correction, because the coarse coefficients miss the stiffness their interpolati
 products of 1D tables computed on the host, which hold walls, spacing and the merged last cell of odd
 grids. `λmax` comes from ten Lanczos steps at each build (viscosity change 1.5×); `limit_step!` shrinks the
 step until then. With a free surface, `add_surface_shift!` adds a bound of the eigenvalue shift by the horizontal
-stabilization and errors where it exceeds `SURFACE_SHIFT_LIMIT` times the estimate. It is 2D. Along a periodic axis
+stabilization and errors where it exceeds `SURFACE_SHIFT_LIMIT` times the estimate. The 3D form (`bpx3D.jl`) stores no edge viscosity: the coarse diagonals take the harmonic mean of the four
+cells around an edge, from cell arrays with two extra layers per side. Along a periodic axis
 (one rank only) the tables wrap, the seam is the last face of every grid, and coarsening needs an even cell count. On several ranks each level is a
 global grid of its own; the local tables are slices of the global ones, and `set_table!` errors when a stencil reads an
 entry that neither the rank nor the exchange supplies. `restrict_residual!` exchanges once per level, and the

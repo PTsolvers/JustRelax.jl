@@ -593,7 +593,6 @@ end
         for (ni, periodic, d) in (((2, 8), (true, false), 1), ((8, 2), (true, true), 2))
             @test_throws ArgumentError("the `FSAI` preconditioner needs at least 3 cells along a periodic direction; direction $d has 2") DYREL(backend, ni, periodic; preconditioner = FSAI())
         end
-        @test_throws ArgumentError("the `BPX` preconditioner supports 2D grids only") DYREL(backend, (8, 8, 8); preconditioner = BPX())
         for (name, preconditioner) in (("FSAI", FSAI()), ("BPX", BPX()))
 
             m = 8

@@ -1,4 +1,4 @@
-# Additive multilevel (BPX) preconditioner of the 2D momentum operator A,
+# Additive multilevel (BPX) preconditioner of the momentum operator A,
 # `M = (D⁻¹ S⁻¹ + Σ_ℓ P_ℓ C_ℓ P_ℓᵀ) S ≈ A⁻¹`, with `S` the control volumes. `P_ℓ` interpolates linearly from
 # level ℓ to the fine grid and `C_ℓ` is diagonal, so `M S⁻¹` is symmetric positive definite.
 #
@@ -29,7 +29,7 @@ const LANCZOS_STEPS = 10
 # 0.1 and a stepped one can diverge from 0.02; the check of the residual growth stops those solves.
 const SURFACE_SHIFT_LIMIT = 0.1
 
-function preconditioner_state(option::BPX, ni::NTuple{2, Integer}, periodic)
+function preconditioner_state(option::BPX, ni::NTuple{N, Integer}, periodic) where {N}
     grid = rank_grid()
     any(periodic) && !isnothing(grid) && throw(ArgumentError("the `BPX` preconditioner supports periodic boundaries on one MPI rank only"))
     η_build = @zeros(ni...), @zeros((ni .+ 1)...)
@@ -37,24 +37,29 @@ function preconditioner_state(option::BPX, ni::NTuple{2, Integer}, periodic)
     R, d, z = ntuple(_ -> velocity_arrays(ni), Val(3))
     sizes = coarse_sizes(ni, option.nlevels, grid, periodic)
     validate_depth(grid, ni, option.nlevels, sizes)
-    extents = (map(size, R), map(N -> map(size, face_arrays(N, periodic)), sizes)...)
+    extents = (map(size, R), map(n -> map(size, face_arrays(n, periodic)), sizes)...)
     levels = ntuple(length(sizes)) do l
-        N = sizes[l]
-        BPXLevel(face_arrays(N, periodic), face_arrays(N, periodic), coefficients(N)..., bpx_tables(η_build[1], N, extents[l], periodic), coarse_grid(grid, N))
+        n = sizes[l]
+        BPXLevel(face_arrays(n, periodic), face_arrays(n, periodic), coefficients(n)..., bpx_tables(η_build[1], n, extents[l], periodic), coarse_grid(grid, n))
     end
-    return BPXState(R, d, z, coefficients(ni)..., @zeros((ni .+ 2)...), levels, η_build, iteration, grid, periodic)
+    return BPXState(R, d, z, fine_coefficients(ni)..., @zeros((ni .+ 2 .* coefficient_layers(Val(N)))...), levels, η_build, iteration, grid, periodic)
 end
 
 preconditioner_name(::BPXState) = "BPX"
 rebuild_factor(::BPXState) = 1.5
 
-velocity_arrays((nx, ny)) = (@zeros(nx + 1, ny + 2), @zeros(nx + 2, ny + 1))
+velocity_arrays((nx, ny)::NTuple{2, Integer}) = (@zeros(nx + 1, ny + 2), @zeros(nx + 2, ny + 1))
 # Without the last face along a nonperiodic axis, which is a wall or lies beyond the overlap. Two ranks then
 # share an even number of entries, all of which the exchange covers. Along a periodic axis the last face is
 # the seam, and the first is not used.
-face_arrays((nx, ny), (px, py)) = (@zeros(nx + px, ny + 2), @zeros(nx + 2, ny + py))
+face_arrays((nx, ny)::NTuple{2, Integer}, (px, py)) = (@zeros(nx + px, ny + 2), @zeros(nx + 2, ny + py))
 # Cell and vertex arrays with one layer more on each side
-coefficients(ni) = (@zeros((ni .+ 2)...), @zeros((ni .+ 3)...))
+coefficients(ni::NTuple{2, Integer}) = (@zeros((ni .+ 2)...), @zeros((ni .+ 3)...))
+fine_coefficients(ni::NTuple{2, Integer}) = coefficients(ni)
+# Layers of the coefficient arrays on each side of the cells
+@inline coefficient_layers(::Val{2}) = 1
+# Number of cells of a coefficient array
+@inline cell_counts(A::AbstractArray{<:Any, N}) where {N} = size(A) .- 2 * coefficient_layers(Val(N))
 
 ## Coarse grids
 
@@ -65,15 +70,15 @@ function rank_grid()
     return grid.nprocs > 1 ? grid : nothing
 end
 
-rank_dims(::Nothing) = (1, 1)
-rank_dims(grid) = (grid.dims[1], grid.dims[2])
+rank_dims(::Nothing, dim::Val) = ntuple(_ -> 1, dim)
+rank_dims(grid, dim::Val) = ntuple(d -> grid.dims[d], dim)
 # global index of a local one minus the latter
-rank_offset(::Nothing) = (0, 0)
-rank_offset(grid) = ntuple(d -> grid.coords[d] * (grid.nxyz[d] - grid.overlaps[d]), Val(2))
-has_lower_neighbor(::Nothing) = (false, false)
-has_lower_neighbor(grid) = ntuple(d -> grid.neighbors[1, d] != MPI.PROC_NULL, Val(2))
-has_upper_neighbor(::Nothing) = (false, false)
-has_upper_neighbor(grid) = ntuple(d -> grid.neighbors[2, d] != MPI.PROC_NULL, Val(2))
+rank_offset(::Nothing, dim::Val) = ntuple(_ -> 0, dim)
+rank_offset(grid, dim::Val) = ntuple(d -> grid.coords[d] * (grid.nxyz[d] - grid.overlaps[d]), dim)
+has_lower_neighbor(::Nothing, dim::Val) = ntuple(_ -> false, dim)
+has_lower_neighbor(grid, dim::Val) = ntuple(d -> grid.neighbors[1, d] != MPI.PROC_NULL, dim)
+has_upper_neighbor(::Nothing, dim::Val) = ntuple(_ -> false, dim)
+has_upper_neighbor(grid, dim::Val) = ntuple(d -> grid.neighbors[2, d] != MPI.PROC_NULL, dim)
 
 # Halves `n` local cells on `D` ranks, the overlap excluded
 coarse_size(n, D) = D == 1 ? n ÷ 2 : (n - 2) ÷ 2 + 2
@@ -84,8 +89,8 @@ coarse_size(n, D) = D == 1 ? n ÷ 2 : (n - 2) ÷ 2 + 2
 has_coarser(n, n_g, D, periodic) = periodic ? iseven(n) && n ≥ 8 : D == 1 ? n ≥ 8 : iseven(n) && coarse_size(n, D) ≥ (isodd(n_g) ? 5 : 4)
 
 # Local cell counts of the coarser grids, for at most `nlevels` grids
-function coarse_sizes(ni, nlevels, grid, periodic)
-    dims = rank_dims(grid)
+function coarse_sizes(ni::NTuple{N, Integer}, nlevels, grid, periodic) where {N}
+    dims = rank_dims(grid, Val(N))
     sizes = typeof(ni)[]
     n_g = @. dims * (ni - 2) + 2
     while length(sizes) + 1 < nlevels && all(map(has_coarser, ni, n_g, dims, periodic))
@@ -97,11 +102,12 @@ end
 
 validate_depth(::Nothing, ni, nlevels, sizes) = nothing
 function validate_depth(grid, ni, nlevels, sizes)
-    all(==(2), grid.overlaps[1:2]) || throw(ArgumentError("the `BPX` preconditioner requires an ImplicitGlobalGrid overlap of 2 on several ranks; got $(grid.overlaps[1:2])"))
-    ni == Tuple(grid.nxyz[1:2]) || throw(DimensionMismatch("the `BPX` preconditioner is built for $ni cells, but the global grid has $(Tuple(grid.nxyz[1:2])) local ones"))
+    N = length(ni)
+    all(==(2), grid.overlaps[1:N]) || throw(ArgumentError("the `BPX` preconditioner requires an ImplicitGlobalGrid overlap of 2 on several ranks; got $(grid.overlaps[1:N])"))
+    ni == Tuple(grid.nxyz[1:N]) || throw(DimensionMismatch("the `BPX` preconditioner is built for $ni cells, but the global grid has $(Tuple(grid.nxyz[1:N])) local ones"))
     isempty(sizes) && nlevels > 1 && throw(
         ArgumentError(
-            "the `BPX` preconditioner finds no coarser grid for $ni local cells on $(rank_dims(grid)) ranks. An axis divided among ranks needs an even number of at least 6 local cells, the overlap of 2 included, and an undivided one at least 8. Each further level halves the local cells minus 2, so use local sizes `m * 2^k + 2` with a small `m`"
+            "the `BPX` preconditioner finds no coarser grid for $ni local cells on $(rank_dims(grid, Val(N))) ranks. An axis divided among ranks needs an even number of at least 6 local cells, the overlap of 2 included, and an undivided one at least 8. Each further level halves the local cells minus 2, so use local sizes `m * 2^k + 2` with a small `m`"
         )
     )
     return nothing
@@ -109,7 +115,7 @@ end
 
 coarse_grid(::Nothing, N) = nothing
 coarse_grid(grid, N) = create_global_grid(
-    N..., 1; dimx = grid.dims[1], dimy = grid.dims[2], dimz = 1, overlaps = (2, 2, 2), halowidths = (1, 1, 1), reorder = 0, grid.comm, quiet = true,
+    ntuple(d -> get(N, d, 1), Val(3))...; dimx = grid.dims[1], dimy = grid.dims[2], dimz = grid.dims[3], overlaps = (2, 2, 2), halowidths = (1, 1, 1), reorder = 0, grid.comm, quiet = true,
 )
 
 # The arrays of a preconditioner built without the ranks lack the coarse global grids
@@ -119,7 +125,7 @@ function validate_ranks(state::BPXState)
     return nothing
 end
 
-exchange_level!(::BPXLevel{<:Any, <:Any, Nothing}, A...) = nothing
+exchange_level!(::BPXLevel{<:Any, <:Any, <:Any, Nothing}, A...) = nothing
 function exchange_level!(level::BPXLevel, A...)
     @synchronize
     update_overlap_halo!(A...; level.grid)
@@ -136,15 +142,15 @@ end
 ## 1D tables
 
 # Tables between a grid with `N` local cells per axis and the one above, whose face arrays have the sizes
-# `extents`. Entry `c` of a pair belongs to velocity component `c` and holds the tables along x and y. A
-# component sits on faces along its own axis and on cells along the other. Row `i` of a table belongs to face,
+# `extents`. Entry `c` of a pair belongs to velocity component `c` and holds the tables along each axis. A
+# component sits on faces along its own axis and on cells along the others. Row `i` of a table belongs to face,
 # cell or vertex `i`, but to array index `i` in `prolongation`, which also interpolates to the halo. A
 # periodic axis has `N` faces with an unknown, a nonperiodic one `N - 1`.
-function bpx_tables(A, N, extents, periodic)
+function bpx_tables(A, N::NTuple{D, Integer}, extents, periodic) where {D}
     T = eltype(A)
     table(W, m) = similar(A, NTuple{W, Tuple{Int, T}}, m)
     faces = N .- 1 .+ periodic
-    components(face, cell) = ((table(face, faces[1]), table(cell, N[2])), (table(cell, N[1]), table(face, faces[2])))
+    components(face, cell) = ntuple(c -> ntuple(d -> d == c ? table(face, faces[d]) : table(cell, N[d]), Val(D)), Val(D))
     energies(face, cell) = (; normal = components(face[1], cell[1]), shear = components(face[2], cell[2]))
     return (;
         restriction = components(4, 5),
@@ -156,17 +162,21 @@ function bpx_tables(A, N, extents, periodic)
     )
 end
 
-function set_tables!(state::BPXState, grid, flow_bcs)
+# Sides at the lower and the upper end of each axis
+wall_sides(::Val{2}) = (:left, :right), (:bot, :top)
+wall_sides(::Val{3}) = (:left, :right), (:front, :back), (:bot, :top)
+
+function set_tables!(state::BPXState{N}, grid, flow_bcs) where {N}
     (; free_slip, no_slip) = flow_bcs
     # ghost value of a tangential velocity over its neighbor
     ghost(side) = Int(free_slip[side]) - Int(no_slip[side])
-    ghosts = (ghost(:left), ghost(:right)), (ghost(:bot), ghost(:top))
-    xvi = map((x, d) -> global_vertices(state.grid, x, d), grid.xvi, (1, 2))
-    fine = (; state.R, state.normal, state.shear, offset = rank_offset(state.grid))
+    ghosts = map(sides -> map(ghost, sides), wall_sides(Val(N)))
+    xvi = ntuple(d -> global_vertices(state.grid, grid.xvi[d], d), Val(N))
+    fine = (; state.R, state.normal, offset = rank_offset(state.grid, Val(N)))
     for level in state.levels
-        offset = rank_offset(level.grid)
+        offset = rank_offset(level.grid, Val(N))
         set_level_tables!(level, fine, map(axis_rows, xvi, ghosts, state.periodic), offset)
-        fine = (; R = level.r, level.normal, level.shear, offset)
+        fine = (; R = level.r, level.normal, offset)
         xvi = map(coarse_vertices, xvi)
     end
     return nothing
@@ -176,27 +186,32 @@ end
 global_vertices(::Nothing, x, d) = collect(Array(x))
 function global_vertices(grid, x, d)
     x_g = fill(typemin(eltype(x)), grid.nxyz_g[d] + 1)
-    x_g[rank_offset(grid)[d] .+ eachindex(x)] .= Array(x)
+    x_g[rank_offset(grid, Val(3))[d] .+ eachindex(x)] .= Array(x)
     return MPI.Allreduce!(x_g, MPI.MAX, grid.comm)
 end
 
 # `fine` holds the arrays of the grid above
-function set_level_tables!(level::BPXLevel, fine, rows, offset)
-    (; r, normal, shear, tables) = level
-    for axis in 1:2
-        x, at, above, remote = rows[axis], offset[axis], fine.offset[axis], has_upper_neighbor(level.grid)[axis]
-        from_fine!(table, rows, A) = set_table!(table, rows, at, above, size(A, axis), remote)
-        from_level!(table, rows, A) = set_table!(table, rows, at, at, size(A, axis), remote)
-        from_fine!(tables.cell_mean[axis], x.cell_mean, fine.normal)
-        from_fine!(tables.vertex_mean[axis], x.vertex_mean, fine.shear)
-        for c in 1:2
+function set_level_tables!(level::BPXLevel{N}, fine, rows, offset) where {N}
+    (; r, normal, tables) = level
+    # the rows of `axis_rows` assume one layer in front of the first cell
+    extra = coefficient_layers(Val(N)) - 1
+    for axis in 1:N
+        x, at, above, remote = rows[axis], offset[axis], fine.offset[axis], has_upper_neighbor(level.grid, Val(N))[axis]
+        from_fine!(table, rows, width) = set_table!(table, rows, at, above - extra, width, remote)
+        from_level!(table, rows, width) = set_table!(table, rows, at, at - extra, width, remote)
+        fine_cells, cells = size(fine.normal, axis), size(normal, axis)
+        # vertices 0 to n + 2 for n cells
+        fine_vertices, vertices = fine_cells + 1 - extra, cells + 1 - extra
+        from_fine!(tables.cell_mean[axis], x.cell_mean, fine_cells)
+        from_fine!(tables.vertex_mean[axis], x.vertex_mean, fine_vertices)
+        for c in 1:N
             face = c == axis
             set_table!(tables.prolongation[c][axis], face ? x.face_parents : x.cell_parents, above - 1, at, size(r[c], axis), false)
-            from_fine!(tables.restriction[c][axis], face ? x.face_children : x.cell_children, fine.R[c])
-            from_level!(tables.diagonal.normal[c][axis], face ? x.face_stiffness : x.cell_mass, normal)
-            from_level!(tables.diagonal.shear[c][axis], face ? x.face_mass : x.cell_stiffness, shear)
-            from_fine!(tables.galerkin.normal[c][axis], face ? x.face_galerkin_stiffness : x.cell_galerkin_mass, fine.normal)
-            from_fine!(tables.galerkin.shear[c][axis], face ? x.face_galerkin_mass : x.cell_galerkin_stiffness, fine.shear)
+            set_table!(tables.restriction[c][axis], face ? x.face_children : x.cell_children, at, above, size(fine.R[c], axis), remote)
+            from_level!(tables.diagonal.normal[c][axis], face ? x.face_stiffness : x.cell_mass, cells)
+            from_level!(tables.diagonal.shear[c][axis], face ? x.face_mass : x.cell_stiffness, vertices)
+            from_fine!(tables.galerkin.normal[c][axis], face ? x.face_galerkin_stiffness : x.cell_galerkin_mass, fine_cells)
+            from_fine!(tables.galerkin.shear[c][axis], face ? x.face_galerkin_mass : x.cell_galerkin_stiffness, fine_vertices)
         end
     end
     return nothing
@@ -381,7 +396,7 @@ end
 
 ## Build
 
-function build!(state::BPXState, ctx)
+function build!(state::BPXState{2}, ctx)
     (; stokes, ϕ, air_phase, dyrel, fields, rheology, phase_ratios, grid, flow_bcs, dt, dirichlet) = ctx
     (; R, d, normal, shear, coupling, levels, η_build) = state
     (; di) = grid
@@ -406,7 +421,7 @@ function build!(state::BPXState, ctx)
     foreach(A -> fill!(A, 0), R)
     @parallel (@idx ni) bpx_extra_diagonal!(
         R, d, normal, shear, stabilization(ctx)..., ϕ, di.center, di.vertex, di.velocity,
-        has_lower_neighbor(state.grid) .| state.periodic, has_upper_neighbor(state.grid) .| state.periodic, state.periodic,
+        has_lower_neighbor(state.grid, Val(2)) .| state.periodic, has_upper_neighbor(state.grid, Val(2)) .| state.periodic, state.periodic,
     )
     update_overlap_halo_synced!(R...)
     for level in levels
@@ -457,8 +472,8 @@ Base.@propagate_inbounds @inline active_vertex_part(::Nothing, shear, i, j) = !i
 Base.@propagate_inbounds @inline active_vertex_part(fractions, shear, i, j) = fractions[2][i, j]
 
 # Rock fractions of the active cells and vertices, stored like the coefficients
-active_fractions(::Nothing, ni) = nothing
-function active_fractions(ϕ, ni)
+active_fractions(::Nothing, ::NTuple{2, Integer}) = nothing
+function active_fractions(ϕ, ni::NTuple{2, Integer})
     fractions = coefficients(ni)
     @parallel (@idx ni .+ 1) bpx_fractions!(fractions..., ϕ)
     update_overlap_halo_synced!(fractions...)
@@ -567,7 +582,7 @@ end
 
 # `Σ_ℓ P_ℓ C_ℓ P_ℓᵀ R` without its last prolongation: the coarse velocity and the tables that
 # interpolate it to the fine grid. Overwrites the arrays `r` of the levels.
-coarse_correction!(state::BPXState{<:Any, <:Any, Tuple{}}) = nothing, nothing
+coarse_correction!(state::BPXState{<:Any, <:Any, <:Any, <:Any, Tuple{}}) = nothing, nothing
 function coarse_correction!(state::BPXState)
     (; levels, R) = state
     for level in levels
@@ -584,18 +599,18 @@ end
 # r = Pᵀ R, with `R` the residual of the level above. It must vanish in rows without an unknown, as the
 # residual kernels of the solvers ensure.
 function restrict_residual!(level::BPXLevel, R)
-    @parallel (@idx size(level.normal) .- 2) bpx_restrict!(level.r, R, level.tables.restriction)
+    @parallel (@idx cell_counts(level.normal)) bpx_restrict!(level.r, R, level.tables.restriction)
     exchange_level!(level, level.r...)
     return nothing
 end
 
 # r = C r + P z on all entries, halo included, with `z` the velocity of the level below
 function prolong_correction!(level::BPXLevel, z, prolongation)
-    @parallel (@idx size(level.normal)) bpx_prolong!(level.r, level.d, z, prolongation)
+    @parallel (@idx cell_counts(level.normal) .+ 2) bpx_prolong!(level.r, level.d, z, prolongation)
     return nothing
 end
 
-@parallel_indices (i, j) function bpx_restrict!(r, R, restriction)
+@parallel_indices (i, j) function bpx_restrict!(r::NTuple{2, Any}, R, restriction)
     ntuple(Val(2)) do c
         @inline
         x, y = restriction[c]
@@ -609,7 +624,7 @@ end
 @inline interpolated(::Nothing, prolongation, c, i, j) = false
 Base.@propagate_inbounds @inline interpolated(z, prolongation, c, i, j) = table_sum(z[c], prolongation[c][1][i], prolongation[c][2][j])
 
-@parallel_indices (i, j) function bpx_prolong!(r, d, z, prolongation)
+@parallel_indices (i, j) function bpx_prolong!(r::NTuple{2, Any}, d, z, prolongation)
     ntuple(Val(2)) do c
         @inline
         @inbounds if i ≤ size(r[c], 1) && j ≤ size(r[c], 2)
@@ -627,7 +642,7 @@ function update!(state::BPXState, V, dVdτ, m, β, dirichlet)
 end
 
 # dVdτ = m dVdτ + d R + P z, V += β dVdτ. Rows without an unknown have `d = 0`.
-@parallel_indices (i, j) function bpx_update_V!(V, dVdτ, R, d, z, prolongation, m, β, dirichlet)
+@parallel_indices (i, j) function bpx_update_V!(V::NTuple{2, Any}, dVdτ, R, d, z, prolongation, m, β, dirichlet)
     I, J = i + 1, j + 1
     ntuple(Val(2)) do c
         @inline
@@ -649,7 +664,7 @@ end
 
 # Upper estimate of λmax(M A) from Lanczos steps in the inner product of `M S⁻¹`: the largest Ritz value
 # plus the last off-diagonal entry. Overwrites `state.R` and scratch arrays of the Jacobi iteration.
-function largest_eigenvalue!(state::BPXState, ctx)
+function largest_eigenvalue!(state::BPXState{N}, ctx) where {N}
     (; R, d, z, periodic) = state
     (; fields) = ctx
     r, y = momentum_views(R, periodic), momentum_views(z, periodic)
@@ -659,7 +674,7 @@ function largest_eigenvalue!(state::BPXState, ctx)
     q, q_old = fields.dτV, fields.dV
     foreach(A -> fill!(A, 0), (R..., q...))
     # a rough vector: the largest eigenvalues belong to oscillating velocities
-    @parallel (@idx size(ctx.stokes.P)) bpx_start_vector!(R, d, rank_offset(state.grid), periodic)
+    @parallel (@idx size(ctx.stokes.P)) bpx_start_vector!(R, d, rank_offset(state.grid, Val(N)), periodic)
     apply_preconditioner!(z, state)
     β = sqrt(inner(r, y))
     a, b = typeof(β)[], typeof(β)[]
@@ -683,8 +698,8 @@ function largest_eigenvalue!(state::BPXState, ctx)
 end
 
 # Momentum rows of velocity-shaped arrays, the seam of a periodic axis included
-momentum_views(A, periodic) = ntuple(Val(2)) do c
-    view(A[c], 2:(size(A[c], 1) - 1 + (c == 1 && periodic[1])), 2:(size(A[c], 2) - 1 + (c == 2 && periodic[2])))
+momentum_views(A::NTuple{N, Any}, periodic) where {N} = ntuple(Val(N)) do c
+    view(A[c], ntuple(d -> 2:(size(A[c], d) - 1 + (c == d && periodic[d])), Val(N))...)
 end
 
 # The values follow the global index, so they do not depend on the ranks
@@ -722,7 +737,7 @@ end
 
 # R = S A V for the viscoelastic operator without plasticity and without the horizontal part of the
 # free-surface stabilization, which `add_surface_shift!` bounds. Overwrites the ghost and halo values of `V`.
-function apply_operator!(R, state::BPXState, ctx, V)
+function apply_operator!(R, state::BPXState{2}, ctx, V)
     (; d, normal, coupling, shear) = state
     (; ϕ, flow_bcs) = ctx
     (; di) = ctx.grid
@@ -765,8 +780,8 @@ end
 
 # The operator is `A - E`, with `E` the horizontal part of the stabilization, which `λ` leaves out. Its
 # eigenvalues `p + i q` satisfy `p ≤ λmax(M A) + δ` and `|q| ≤ δ`, with `δ = √(max(N k) max(N r)) / 2`,
-# `N = M S⁻¹`, and `r` and `k` the absolute row and column sums of `S E`: `r` belongs to the `Vy` rows and
-# `k` to the `Vx` columns. The bound needs an `N` that is symmetric, has no negative entries and does not
+# `N = M S⁻¹`, and `r` and `k` the absolute row and column sums of `S E`: `r` belongs to the rows of
+# the vertical velocity and `k` to the columns of the horizontal ones. The bound needs an `N` that is symmetric, has no negative entries and does not
 # couple the velocity components. Returns `λ + δ`. Overwrites `state.R` and `state.z`.
 function add_surface_shift!(state::BPXState, ctx, λ)
     iszero(ctx.free_surface) && return λ
@@ -775,12 +790,13 @@ function add_surface_shift!(state::BPXState, ctx, λ)
     foreach(A -> fill!(A, 0), R)
     @parallel (@idx size(ctx.stokes.P)) bpx_surface_sums!(R, d, stabilization(ctx)..., ctx.ϕ, di.center, di.vertex, periodic)
     apply_preconditioner!(z, state)
-    δ = sqrt(prod(map(maximum_mpi, momentum_views(z, periodic)))) / 2
+    maxima = map(maximum_mpi, momentum_views(z, periodic))
+    δ = sqrt(maximum(Base.front(maxima)) * last(maxima)) / 2
     δ ≤ SURFACE_SHIFT_LIMIT * λ || error("the horizontal part of the free-surface stabilization can shift the eigenvalues of the momentum operator by $δ with the `BPX` preconditioner, more than $SURFACE_SHIFT_LIMIT times the largest one, $λ; use a smaller time step `dt` or a smaller `free_surface`")
     return λ + δ
 end
 
-@parallel_indices (i, j) function bpx_surface_sums!(R, d, ρgy, θdt, ϕ, di_center, di_vertex, periodic)
+@parallel_indices (i, j) function bpx_surface_sums!(R::NTuple{2, Any}, d, ρgy, θdt, ϕ, di_center, di_vertex, periodic)
     I, J = i + 1, j + 1
     ny = size(ρgy, 2)
     @inbounds begin

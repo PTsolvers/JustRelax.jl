@@ -21,7 +21,6 @@ const MOMENTUM_GROWTH_LIMIT = 2.0^2
 
 # Constructor option -> state stored in `DYREL`
 preconditioner_state(::Jacobi, ni, periodic) = Jacobi()
-preconditioner_state(::BPX, ::NTuple{3, Integer}, periodic) = throw(ArgumentError("the `BPX` preconditioner supports 2D grids only"))
 
 # Rejects unsupported problems. The solvers call it before they change any field. A free surface needs
 # the `RockRatio` of the variational solver, which passes no `free_surface`.

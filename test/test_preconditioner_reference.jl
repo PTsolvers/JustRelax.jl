@@ -259,7 +259,8 @@ end
 
 @testset "Lean reference cases of the DYREL preconditioners" begin
     init_global_grid(8, 8, 1; init_MPI = !JustRelax.MPI.Initialized(), quiet = true)
-    cases = read_reference(joinpath(@__DIR__, "fixtures", "lean_preconditioners.tsv"))
+    # the fixture also holds the 3D transfers of the BPX preconditioner
+    cases = read_reference(joinpath(@__DIR__, "fixtures", "lean_preconditioners.tsv"); keep = !startswith("transfer3D-"))
     transfers = filter(startswith("transfer-") ∘ first, cases)
     operators = setdiff(cases, transfers)
     @test length(operators) == 23

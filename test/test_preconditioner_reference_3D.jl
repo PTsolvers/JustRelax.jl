@@ -1,6 +1,6 @@
 # Compare the 3D momentum operator of the DYREL velocity solve, its diagonal, the row sums behind the
-# pseudo-time steps and the FSAI factor with the exact values of the Lean model in `verification/JustRelax/Reference3D.lean`
-# (see `verification/README.md`). The inputs are dyadic rationals, which `Float64` holds exactly, so
+# pseudo-time steps, the FSAI factor and the transfers of the BPX preconditioner with the exact values of the
+# Lean models in `verification/JustRelax/` (see `verification/README.md`). The inputs are dyadic rationals, which `Float64` holds exactly, so
 # every difference is round-off of the kernels.
 push!(LOAD_PATH, "..")
 @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
@@ -249,6 +249,50 @@ function test_reference_case(data)
     return nothing
 end
 
+# Prolongation and restriction of the BPX preconditioner between `ni` cells and the grid below, from the
+# kernels applied to unit vectors. The restriction is the exact transpose.
+function test_transfer(data)
+    nodes = data["x"], data["y"], data["z"]
+    ni = length.(nodes) .- 1
+    n = ni .÷ 2
+    periodic = Tuple(data["periodic"] .== 1)
+    ghosts = ntuple(d -> Tuple(Int.(data["ghosts"][(2d - 1):(2d)])), 3)
+    R, d, z = JR3D.velocity_arrays(ni), JR3D.velocity_arrays(ni), JR3D.face_arrays(n, periodic)
+    normal, offset = first(JR3D.fine_coefficients(ni)), (0, 0, 0)
+    level = JR3D.BPXLevel(
+        JR3D.face_arrays(n, periodic), JR3D.face_arrays(n, periodic), JR3D.coefficients(n)...,
+        JR3D.bpx_tables(normal, n, map(size, R), periodic), nothing,
+    )
+    JR3D.set_level_tables!(level, (; R, normal, offset), map(JR3D.axis_rows, nodes, ghosts, periodic), offset)
+
+    # array indices of the unknowns on a grid with `m` cells
+    unknowns(m) = ntuple(c -> CartesianIndices(ntuple(a -> 2:(m[a] + (a != c || periodic[a])), 3)), 3)
+    fine, coarse = unknowns(ni), unknowns(n)
+    # matrix of `apply!`, which maps `input` to `output`, for each component
+    function matrices(apply!, output, rows, input, columns)
+        M = map((i, j) -> zeros(length(i), length(j)), rows, columns)
+        for m in 1:maximum(length, columns)
+            foreach(input, columns) do A, j
+                unit = zeros(size(A))
+                m ≤ length(j) && (unit[j[m]] = 1)
+                copyto!(A, device(unit))
+            end
+            foreach(A -> fill!(A, 0.0), output)
+            apply!()
+            foreach((B, A, i, j) -> m ≤ length(j) && (B[:, m] .= vec(Array(A)[i])), M, output, rows, columns)
+        end
+        return M
+    end
+    prolong!() = @parallel (@idx ni .+ 2) JR3D.bpx_prolong!(R, d, z, level.tables.prolongation)
+    prolongation = matrices(prolong!, R, fine, z, coarse)
+    restriction = matrices(() -> JR3D.restrict_residual!(level, R), level.r, coarse, R, fine)
+    for (key, P, Pᵀ) in zip(("Px", "Py", "Pz"), prolongation, restriction)
+        @test maximum(abs, vec(P) - data[key]) ≤ RTOL
+        @test Pᵀ == P'
+    end
+    return nothing
+end
+
 @testset "Lean reference cases of the 3D DYREL operator" begin
     # the global reductions of the FSAI build need MPI
     JustRelax.MPI.Initialized() || JustRelax.MPI.Init()
@@ -256,5 +300,10 @@ end
     @test length(cases) == 16
     @testset "$name" for (name, data) in cases
         test_reference_case(data)
+    end
+    transfers = read_reference(joinpath(@__DIR__, "fixtures", "lean_preconditioners.tsv"); keep = startswith("transfer3D-"))
+    @test length(transfers) == 3
+    @testset "$name" for (name, data) in transfers
+        test_transfer(data)
     end
 end

@@ -394,6 +394,19 @@ the weights lie in `[0, 1]` and every row adds to 1 (`ptCell_mem`, `rowSum_cycli
 `BPXBound.bpx_eigenvalue_le` on the doubly periodic grid of `FSAIPeriodic.lean`. The mass, stiffness and mean
 tables of `periodic_axis_rows`, which build the coarse diagonals, are not covered.
 
+`BPX3D.lean` covers the transfers of `src/preconditioner/bpx3D.jl`. Every 3D stencil `table_sum(A, x, y, z)` is
+the product of three of the 1D tables above, one per axis, and applies their Kronecker product
+(`stencilSum3_eq_mulVec`). The restriction is the transpose of the prolongation (`kronecker3_eq_transpose`),
+and the rows of the prolongation are nonnegative and add to at most 1 (`kronecker3_substochastic`), whenever
+this holds along each axis: for any mix of periodic and bounded axes, with or without a merged last cell.
+`BPX3D.bpx_eigenvalue_le` is the bound of `BPXPeriodic.bpx_eigenvalue_le` on the wrapped 3D grid of
+`Operator3D.lean`, with the constant 6 of `FSAIBound3D.eigenvalue_le_six` for a fine level with the FSAI factor.
+`BPX3D.bpx_overlap_independent` gives the halo exchange of `Decomposition.bpx_overlap_independent` for any number
+of axes and every velocity component; the reach it assumes is proven for the tables of a uniform bounded grid
+(`restrict_dependsOn`, `prolong_dependsOn`). `BPX.lean`, `BPXBound.lean` except for `BPXBound.bpx_eigenvalue_le`, and
+`BPXDiagonal.lean` except for its statements about tables make no assumption on the dimension. The coarse
+coefficients and diagonals of `bpx3D.jl` are not covered.
+
 `BPXDiagonal.lean` covers two rules of `bpx_diagonal!`. The part `e ≥ 0` of the fine diagonal that the
 coefficients of the levels miss is restricted with the weights of `P`, not with their squares. The result
 bounds the energy `Σ e v²` of every interpolated `v` over any number of levels (`energy_extra_le`), because
@@ -425,6 +438,9 @@ direct neighbors and is complete after one pass (`extend_idem`, `extend_ranks`).
 | `multilevel_posSemidef`, `multilevel_posDef_of_fine` | `BPX` | `Σ P_ℓ B_ℓ P_ℓᵀ` is positive semidefinite, and positive definite together with a positive definite fine level. |
 | `multilevel_posDef` | `BPX` | The same for a diagonal fine level, the case of the solver. |
 | `energy_restrict_le`, `energy_extra_le` | `BPXDiagonal` | `Pᵀ diag(e) P ⪯ diag(Pᵀ e)` for `e ≥ 0` and rows of `P` that are nonnegative with a sum of at most 1, over one or any number of levels. |
+| `kronecker3_eq_transpose`, `kronecker3_substochastic` | `BPX3D` | Transposed 1D transfers give transposed 3D transfers, and 1D weights that are nonnegative with row sums of at most 1 give such 3D weights. |
+| `BPX3D.bpx_eigenvalue_le` | `BPX3D` | `λmax(M A) ≤ 6 + Σ m_ℓ ρ_ℓ` in 3D with an FSAI fine level, for periodic and bounded axes. |
+| `BPX3D.bpx_overlap_independent` | `BPX3D` | With an overlap of 2 and one residual exchange per level, every rank computes the global correction, in any dimension. |
 | `squared_weights_underestimate` | `BPXDiagonal` | Over two levels, squared weights give 5/16 for an energy of 9/16. |
 | `eigenvalue_le_of_dominated` | `BPXDiagonal` | `λmax(M A) ≤ φ + Σ κ_ℓ` if `S A ⪯ φ diag(d)` and `P_ℓᵀ S A P_ℓ ⪯ κ_ℓ diag(c_ℓ)` on the rows with a correction. |
 | `eigenvalue_le_of_diagonal` | `BPXDiagonal` | The same with `κ_ℓ = m_ℓ ρ_ℓ` if `(P_ℓᵀ S A P_ℓ)ᵢᵢ ≤ ρ_ℓ c_ℓᵢ` in these rows. |
@@ -457,7 +473,10 @@ cells and eliminated rows. The square root of the factor is avoided by exporting
 these inputs, which `Float64` holds exactly, and compares with a relative tolerance of `1e-13`, scaled by
 the sum of the absolute terms of an entry and by the cancellation in the pivot. The `transfer-*` rows hold
 prolongation matrices of `BPXTransfers.lean` and `BPXPeriodic.lean` for 2 to 4 coarse cells or faces, which the
-test compares with the tables of `BPX()`.
+test compares with the tables of `BPX()`. The `transfer3D-*` rows hold the 3D prolongation matrices of the three
+velocity components (`Px`, `Py`, `Pz`) between 4, 5 and 6 cells and 2, 2 and 3: one periodic nonuniform axis, one
+nonuniform axis with a merged last cell and one uniform axis, in three orders. `test/test_preconditioner_reference_3D.jl`
+compares them with the matrices of `bpx_prolong!` and `bpx_restrict!`, probed with unit vectors.
 
 `Reference3D.lean` holds the rational versions for the 3D `Jacobi` iteration: the rows of the operator
 (`rowX_cast`, `rowY_cast`, `rowZ_cast`, `advection_cast`), the diagonal (`diagX_cast`, `diagY_cast`,

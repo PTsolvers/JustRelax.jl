@@ -41,6 +41,7 @@ public import JustRelax.Operator3D
 public import JustRelax.FSAIBound3D
 public import JustRelax.FSAIPeriodic
 public import JustRelax.BPXPeriodic
+public import JustRelax.BPX3D
 public import JustRelax.Box3D
 public import JustRelax.Gershgorin3D
 public import JustRelax.FreeSurfaceTerm3D

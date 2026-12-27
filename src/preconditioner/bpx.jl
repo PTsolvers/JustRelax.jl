@@ -599,14 +599,14 @@ end
 # r = Pᵀ R, with `R` the residual of the level above. It must vanish in rows without an unknown, as the
 # residual kernels of the solvers ensure.
 function restrict_residual!(level::BPXLevel, R)
-    @parallel (@idx cell_counts(level.normal)) bpx_restrict!(level.r, R, level.tables.restriction)
+    @parallel_async (@idx cell_counts(level.normal)) bpx_restrict!(level.r, R, level.tables.restriction)
     exchange_level!(level, level.r...)
     return nothing
 end
 
 # r = C r + P z on all entries, halo included, with `z` the velocity of the level below
 function prolong_correction!(level::BPXLevel, z, prolongation)
-    @parallel (@idx cell_counts(level.normal) .+ 2) bpx_prolong!(level.r, level.d, z, prolongation)
+    @parallel_async (@idx cell_counts(level.normal) .+ 2) bpx_prolong!(level.r, level.d, z, prolongation)
     return nothing
 end
 

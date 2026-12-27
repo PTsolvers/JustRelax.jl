@@ -11,19 +11,19 @@ surface_height(x, H) = H + 0.1 * cospi(2x)
 # Part of the box [a, b] × [c, d] below the surface
 rock_fraction(a, b, c, d, H; m = 32) = sum(clamp((surface_height(a + (b - a) * (k - 0.5) / m, H) - c) / (d - c), 0, 1) for k in 1:m) / m
 
-@parallel_indices (i, j) function init_surface_phases!(phases, x, y, H)
+@parallel_indices (i, j) function init_surface_phases!(phases, x, y, H, x0)
     air = y[j] > surface_height(x[i], H)
-    inside = (x[i] - 0.5)^2 + (y[j] - 0.35)^2 ≤ 0.2^2
+    inside = (x[i] - x0)^2 + (y[j] - 0.35)^2 ≤ 0.2^2
     @index phases[1, i, j] = !air && !inside ? 1.0 : 0.0
     @index phases[2, i, j] = !air && inside ? 1.0 : 0.0
     @index phases[AIR, i, j] = air ? 1.0 : 0.0
     return nothing
 end
 
-function surface_phases(grid, ni, H)
+function surface_phases(grid, ni, H; x0 = 0.5)
     phase_ratios = PhaseRatios(backend_JP, 3, ni)
-    @parallel (@idx ni) init_surface_phases!(phase_ratios.center, grid.xci..., H)
-    @parallel (@idx ni .+ 1) init_surface_phases!(phase_ratios.vertex, grid.xvi..., H)
+    @parallel (@idx ni) init_surface_phases!(phase_ratios.center, grid.xci..., H, x0)
+    @parallel (@idx ni .+ 1) init_surface_phases!(phase_ratios.vertex, grid.xvi..., H, x0)
     return phase_ratios
 end
 
@@ -50,10 +50,10 @@ surface_rheology(matrix, inclusion) = (
     surface_material(1, matrix, 1.0), surface_material(2, inclusion, 0.5), surface_material(AIR, LinearViscous(; η = 1.0e-3), 0.0),
 )
 
-# Rise of the inclusion and relaxation of the surface, whose mean height is `H`
-function solve_surface(igg, ni, xv, yv; rheology, preconditioner, ϵ, dt = 0.1, steps = 2, part = identity, free_surface = true, H = 0.75, dyrel_kwargs = (;), kwargs...)
+# Rise of the inclusion, centered at x = `x0`, and relaxation of the surface, whose mean height is `H`
+function solve_surface(igg, ni, xv, yv; rheology, preconditioner, ϵ, dt = 0.1, steps = 2, part = identity, free_surface = true, H = 0.75, x0 = 0.5, dyrel_kwargs = (;), kwargs...)
     grid = Geometry(device, xv, yv)
-    phase_ratios = surface_phases(grid, ni, H)
+    phase_ratios = surface_phases(grid, ni, H; x0)
     ϕ = surface_rock_ratio(ni, xv, yv, H; part)
     stokes = StokesArrays(backend, ni)
     ρg = @zeros(ni...), @zeros(ni...)

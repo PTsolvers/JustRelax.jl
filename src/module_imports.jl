@@ -26,7 +26,7 @@ import JustRelax:
     reject_periodic_bcs
 
 import JustRelax: normal_stress, shear_stress, shear_vorticity, grid_stress, unwrap
-import JustRelax: Jacobi, FSAI, FSAIState, AcceleratedIteration
+import JustRelax: Jacobi, FSAI, BPX, FSAIState, BPXState, BPXLevel, AcceleratedIteration
 import JustRelax: @dxi, @dx, @dy, @dz
 import JustRelax: @timed_section, solve_begin!, solve_end!, reject_timer
 import JustRelax: GlobalPenalty, LocalPenalty, BoundedPenalty

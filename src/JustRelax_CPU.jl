@@ -75,6 +75,7 @@ module JustRelax3D
     include("common.jl")
     include("DYREL/variational3D.jl")
     include("preconditioner/fsai3D.jl")
+    include("preconditioner/bpx3D.jl")
     include("stokes/Stokes3D.jl")
     export solve!
 

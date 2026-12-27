@@ -53,6 +53,10 @@ where a stencil is about to read a neighbor's data:
   the factor spreads the one-sided stabilization of a rank's outermost rows inward. `G S R` is
   evaluated one row into the high-side halo (on the fly in 2D, by the forward pass in 3D), so it
   needs no exchange. It reads the residual at diagonal neighbors, which the halo corners supply;
+- with the `BPX` preconditioner: the same residual, then the restricted residual of every coarse level, in
+  every iteration; the diagonals and coefficients of every level at each build. A level is its own global
+  grid (`create_global_grid`, overlap 2, same process layout), passed as
+  `update_overlap_halo!(A...; grid)`. The fine grid stays the active one;
 - `@velocity(stokes)...` after each velocity update and `flow_bcs!`; the DYREL solvers
   exchange the whole overlap (`update_overlap_halo_synced!`), because the horizontal density
   gradients of the free-surface stabilization are one-sided in the outermost cells of a rank;
@@ -148,7 +152,8 @@ Existing coverage: `test_periodic_boundary_conditions_MPI.jl`,
 `test_dyrel_penalty_MPI.jl`, `test_diffusion2D_multiphase_MPI.jl`, `test_diffusion3D_multiphase_MPI.jl`,
 `test_lithostatic_pressure2D_MPI.jl`, `test_lithostatic_pressure3D_MPI.jl`,
 `test_shearband2D_MPI.jl`, `test_shearband3D_MPI.jl`, `test_IO_MPI.jl`,
-`test_preconditioners_MPI.jl` (same operator, solution and iterations as on one rank).
+`test_preconditioners_MPI.jl` (same operator, solution and iterations as on one rank; run it on 4 ranks too for
+the 2 × 2 layout).
 
 The periodicity test is the pattern to copy for a halo change: it fills each rank's field
 with a rank-dependent constant, calls `update_halo!`, and asserts that the boundary rows

@@ -17,7 +17,7 @@ Creates a new `DYREL` struct with fields initialized to zero.
 - `γfact`: Penalty scaling factor. Default: `20.0`.
 - `penalty`: Viscosity that scales the numerical penalty, [`BoundedPenalty`](@ref)`()`, [`GlobalPenalty`](@ref)`()` or [`LocalPenalty`](@ref)`()`. Default: `BoundedPenalty()`.
 - `global_penalty`: `true` selects `GlobalPenalty()` and `false` selects `LocalPenalty()`; unset by default.
-- `preconditioner`: Preconditioner of the velocity solve, [`Jacobi`](@ref)`()` or [`FSAI`](@ref)`()`. Default: `Jacobi()`.
+- `preconditioner`: Preconditioner of the velocity solve, [`Jacobi`](@ref)`()`, [`FSAI`](@ref)`()` or [`BPX`](@ref)`()`. Default: `Jacobi()`.
 """
 function DYREL(ni::NTuple{2}, periodic::NTuple{2, Bool} = (false, false); ϵ = 1.0e-6, ϵ_vel = 1.0e-6, CFL = 0.99, c_fact = 0.5, γfact = 20.0, global_penalty = nothing, penalty = nothing, preconditioner = Jacobi())
     nx, ny = ni
@@ -182,7 +182,7 @@ This function:
 - `γfact`: Factor for the penalty parameter calculation. Default: `20.0`.
 - `penalty`: Viscosity that scales the numerical penalty, [`BoundedPenalty`](@ref)`()`, [`GlobalPenalty`](@ref)`()` or [`LocalPenalty`](@ref)`()`. Default: `BoundedPenalty()`.
 - `global_penalty`: `true` selects `GlobalPenalty()` and `false` selects `LocalPenalty()`; unset by default.
-- `preconditioner`: Preconditioner of the velocity solve, [`Jacobi`](@ref)`()` or [`FSAI`](@ref)`()`. Default: `Jacobi()`.
+- `preconditioner`: Preconditioner of the velocity solve, [`Jacobi`](@ref)`()`, [`FSAI`](@ref)`()` or [`BPX`](@ref)`()`. Default: `Jacobi()`.
 """
 function DYREL(stokes::JustRelax.StokesArrays, rheology, phase_ratios, di, dt; ϵ = 1.0e-6, ϵ_vel = 1.0e-6, CFL = 0.99, c_fact = 0.5, γfact = 20.0, global_penalty = nothing, penalty = nothing, preconditioner = Jacobi())
 

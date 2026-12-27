@@ -784,14 +784,14 @@ end
 # owner. The default halo width refreshes only the outermost layer, which leaves the two inner
 # shared layers of a ghosted array (one ghost per side, e.g. `thermal.T`, or a velocity component
 # transverse to its own direction) to be computed by both ranks, each with a one-sided stencil at
-# its own edge. The middle layer of an odd overlap is not exchanged.
-function update_overlap_halo!(A::Vararg{AbstractArray, N}) where {N}
-    grid = ImplicitGlobalGrid.global_grid()
+# its own edge. The middle layer of an odd overlap is not exchanged. `grid` is the global grid the
+# arrays belong to.
+function update_overlap_halo!(A::Vararg{AbstractArray, N}; grid = ImplicitGlobalGrid.global_grid()) where {N}
     halowidths(B) = ntuple(Val(3)) do d
         nshared = grid.overlaps[d] + (d ≤ ndims(B) ? size(B, d) : 1) - grid.nxyz[d]
         max(1, nshared ÷ 2)
     end
-    update_halo!(map(B -> (A = B, halowidths = halowidths(B)), A)...)
+    update_halo!(map(B -> (A = B, halowidths = halowidths(B)), A)...; active_global_grid = grid)
     return nothing
 end
 

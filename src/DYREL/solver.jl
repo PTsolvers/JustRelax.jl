@@ -250,7 +250,7 @@ function _solve_DYREL!(
     # solver state read by the preconditioner
     (; preconditioner) = dyrel
     ctx = (;
-        stokes, momentum_pressure = stokes.P, ϕ = nothing, air_phase = 0, viscosities, dyrel, fields, residuals, θc, ρg, grid, rheology, phase_ratios, dt, dirichlet,
+        stokes, momentum_pressure = stokes.P, ϕ = nothing, air_phase = 0, viscosities, dyrel, fields, residuals, θc, ρg, flow_bcs, grid, rheology, phase_ratios, dt, dirichlet,
         free_surface, linear_viscosity, η_bound, weightR, nR, trim = (A, d) -> A, lx, nout, dim, timer,
     )
     setup!(preconditioner, ctx)

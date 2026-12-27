@@ -130,7 +130,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
         dt = Inf
         rheology = (_linear_phase(1.0, 1), _linear_phase(100.0, 2))
 
-        function solve_shifted(shift)
+        function solve_shifted(shift; preconditioner = Jacobi())
             grid = shifted_grid(shift)
             phase_ratios = PhaseRatios(backend_JP, 2, ni)
             @parallel (@idx size(phase_ratios.center)) _init_x_center_phases_2D!(
@@ -158,7 +158,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
 
             ρg = @zeros(ni...), @zeros(ni...)
             dyrel = JustRelax2D.DYREL(
-                backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-10, CFL = 0.99, penalty
+                backend, stokes, rheology, phase_ratios, grid.di, dt; ϵ = 1.0e-10, CFL = 0.99, penalty, preconditioner
             )
             solve_DYREL!(
                 stokes, ρg, dyrel, flow_bcs, phase_ratios, rheology, args, grid, dt, igg;
@@ -195,6 +195,12 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
         # the two x-seam planes carry the same strain rate and the same stress
         @test a.εxy[1, :] ≈ a.εxy[end, :]
         @test a.τxy[1, :] ≈ a.τxy[end, :]
+
+        # the multilevel preconditioner, whose coarse grids do not shift with the material, converges to the
+        # same translated solution
+        c = solve_shifted(m; preconditioner = BPX())
+        @test maximum(abs, c.Vx .- b.Vx) / scale < 1.0e-8
+        @test maximum(abs, c.Vy .- b.Vy) / scale < 1.0e-8
     end
 
     @testset "variational solver" begin
@@ -231,7 +237,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
             return ϕ
         end
 
-        function solve_variational(shift; contrast = true, cut = false, geometry = grid)
+        function solve_variational(shift; contrast = true, cut = false, geometry = grid, preconditioner = Jacobi())
             rheology = contrast ? (_linear_phase(1.0, 1), _linear_phase(100.0, 2)) :
                 (_linear_phase(1.0, 1), _linear_phase(1.0, 2))
             phase_ratios = PhaseRatios(backend_JP, 2, ni)
@@ -261,7 +267,7 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
 
             ρg = @zeros(ni...), @zeros(ni...)
             dyrel = JustRelax2D.DYREL(
-                backend, stokes, rheology, phase_ratios, ϕ, geometry.di, dt; ϵ = 1.0e-10
+                backend, stokes, rheology, phase_ratios, ϕ, geometry.di, dt; ϵ = 1.0e-10, preconditioner
             )
             out = solve_VariationalDYREL!(
                 stokes, ρg, dyrel, flow_bcs, phase_ratios, ϕ, rheology, args, geometry, dt, igg;
@@ -320,6 +326,11 @@ _linear_phase(η, phase = 1) = SetMaterialParams(;
             abs, circshift(unwrap_ghosted(a.Vy), (m, 0)) .- unwrap_ghosted(b.Vy)
         ) / scale < 1.0e-10
         @test a.εxy[1, :] ≈ a.εxy[end, :]
+
+        c = solve_variational(m; cut = true, geometry = _shifted_periodic_grid(widths, m, n, li[2]), preconditioner = BPX())
+        @test c.converged
+        @test maximum(abs, c.Vx .- b.Vx) / scale < 1.0e-8
+        @test maximum(abs, c.Vy .- b.Vy) / scale < 1.0e-8
     end
 end
 

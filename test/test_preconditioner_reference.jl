@@ -1,6 +1,7 @@
-# Compare the 2D momentum operator, its diagonal and the FSAI preconditioner with the exact values of
-# the Lean model in `verification/JustRelax/Reference.lean` (see `verification/README.md`). The inputs
-# are dyadic rationals, which `Float64` holds exactly, so every difference is round-off of the kernels.
+# Compare the 2D momentum operator, its diagonal, the FSAI preconditioner and the transfers of the BPX
+# preconditioner with the exact values of the Lean models in `verification/JustRelax/` (see
+# `verification/README.md`). The inputs are dyadic rationals, which `Float64` holds exactly, so every
+# difference is round-off of the kernels.
 push!(LOAD_PATH, "..")
 @static if ENV["JULIA_JUSTRELAX_BACKEND"] === "AMDGPU"
     using AMDGPU
@@ -239,12 +240,36 @@ function test_reference_case(data)
     return nothing
 end
 
+# 1D prolongation of the BPX preconditioner, and its restriction, the exact transpose. A case without
+# `nodes` is on a uniform grid.
+function test_transfer(name, data)
+    periodic = startswith(name, "transfer-periodic")
+    kind = occursin("-faces", name) ? :face : :cell
+    m, N = Int.(data["size"])
+    P = reshape(data["P"], m, N)
+    x = get(data, "nodes", collect(0.0:(kind === :face && !periodic ? m + 1 : m)))
+    rows = JR2D.axis_rows(x, get(data, "ghosts", (1, 1)), periodic)
+    # the tables index arrays shaped like the velocity
+    dense(table, n) = [sum(w for (k, w) in row if k == i + 1; init = 0.0) for row in table, i in 1:n]
+    parents, children = kind === :face ? (rows.face_parents, rows.face_children) : (rows.cell_parents, rows.cell_children)
+    @test maximum(abs, dense(parents, N) - P) ≤ RTOL
+    @test dense(children, m) == dense(parents, N)'
+    return nothing
+end
+
 @testset "Lean reference cases of the DYREL preconditioners" begin
     init_global_grid(8, 8, 1; init_MPI = !JustRelax.MPI.Initialized(), quiet = true)
-    cases = read_reference(joinpath(@__DIR__, "fixtures", "lean_preconditioners.tsv"))
-    @test length(cases) == 23
-    @testset "$name" for (name, data) in cases
+    # the fixture also holds the 3D transfers of the BPX preconditioner
+    cases = read_reference(joinpath(@__DIR__, "fixtures", "lean_preconditioners.tsv"); keep = !startswith("transfer3D-"))
+    transfers = filter(startswith("transfer-") ∘ first, cases)
+    operators = setdiff(cases, transfers)
+    @test length(operators) == 23
+    @test length(transfers) == 57
+    @testset "$name" for (name, data) in operators
         test_reference_case(data)
+    end
+    @testset "$name" for (name, data) in transfers
+        test_transfer(name, data)
     end
     finalize_global_grid(; finalize_MPI = false)
 end
